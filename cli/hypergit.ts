@@ -1,0 +1,162 @@
+#!/usr/bin/env node
+import { createServer } from 'node:http';
+import { executeHyperAction } from '../src/core/engine.js';
+import type { ActionParams, HyperActionName } from '../src/core/types.js';
+import { startMcpServer } from '../mcp/server.js';
+import { loadRepoSnapshot } from './gitLoader.js';
+
+function printHelp(): void {
+  process.stdout.write(`hypergit — superhypersource Hyper Open-Source Git CLI & MCP Server (AGPLv3)
+
+Usage:
+  hypergit <command> [options]
+
+Commands:
+  inspect       Inspect repository branches, HEAD, and working tree
+  diff [rev]    Show structured diff for a commit or ref
+  graph         Render DAG branch/commit graph
+  pr-review     Run PR risk analysis and automated gates
+  secret-check  Run secret & Shannon entropy check on changes
+  mcp           Start stdio JSON-RPC 2.0 MCP server
+  bridge        Start local HTTP bridge for browser workbench live Git access
+
+Options:
+  --repo <path>   Target local Git repository (defaults to cwd or demo fallback)
+  --port <n>      Port for bridge server (default: 7420)
+  --demo          Force clean-room superhypersource/hypergit demo repository
+  --file <path>   Filter diff to matching file path
+  --limit <n>     Limit graph rows
+  --staged        Check staged delta only
+  --json          Emit structured JSON output
+  --tui           Emit TUI terminal view (default)
+  --help, -h      Show help
+`);
+}
+
+function getFlagValue(args: string[], flag: string): string | undefined {
+  const idx = args.indexOf(flag);
+  if (idx !== -1 && idx + 1 < args.length) {
+    return args[idx + 1];
+  }
+  return undefined;
+}
+
+function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: number }): void {
+  const server = createServer((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    const urlPath = (req.url ?? '/').split('?')[0];
+    if (req.method === 'GET' && urlPath === '/api/snapshot') {
+      const snapshot = loadRepoSnapshot({ repoPath: options.repoPath, demo: options.demo });
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(snapshot));
+      return;
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/action') {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += String(chunk);
+      });
+      req.on('end', () => {
+        try {
+          const parsed = JSON.parse(body || '{}') as {
+            action?: HyperActionName;
+            params?: ActionParams;
+          };
+          const snapshot = loadRepoSnapshot({ repoPath: options.repoPath, demo: options.demo });
+          const result = executeHyperAction(
+            snapshot,
+            parsed.action ?? 'inspect_repo',
+            parsed.params ?? {}
+          );
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: (err as Error).message }));
+        }
+      });
+      return;
+    }
+
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Not found' }));
+  });
+
+  server.listen(options.port, '127.0.0.1', () => {
+    process.stdout.write(
+      `hypergit bridge listening on http://127.0.0.1:${options.port} (repo: ${options.repoPath ?? process.cwd()})\n`
+    );
+  });
+}
+
+async function main(): Promise<void> {
+  const argv = process.argv.slice(2);
+  const subcommand = argv[0];
+
+  if (!subcommand || subcommand === '--help' || subcommand === '-h') {
+    printHelp();
+    return;
+  }
+
+  const demo = argv.includes('--demo');
+  const repoPath = getFlagValue(argv, '--repo');
+
+  if (subcommand === 'mcp') {
+    startMcpServer({ repoPath, demo });
+    return;
+  }
+
+  if (subcommand === 'bridge') {
+    const port = Number(getFlagValue(argv, '--port') ?? '7420') || 7420;
+    startBridgeServer({ repoPath, demo, port });
+    return;
+  }
+
+  const actionMap: Record<string, HyperActionName> = {
+    inspect: 'inspect_repo',
+    diff: 'visual_diff',
+    graph: 'branch_graph',
+    'pr-review': 'pr_review',
+    'secret-check': 'secret_check'
+  };
+
+  const action = actionMap[subcommand];
+  if (!action) {
+    process.stderr.write(`Unknown hypergit command: ${subcommand}\n`);
+    printHelp();
+    process.exitCode = 1;
+    return;
+  }
+
+  const positionalRev = argv[1] && !argv[1].startsWith('--') ? argv[1] : undefined;
+  const limitRaw = getFlagValue(argv, '--limit');
+  const params: ActionParams = {
+    rev: positionalRev,
+    file: getFlagValue(argv, '--file'),
+    limit: limitRaw ? Number(limitRaw) : undefined,
+    base: getFlagValue(argv, '--base'),
+    head: getFlagValue(argv, '--head'),
+    stagedOnly: argv.includes('--staged')
+  };
+
+  const snapshot = loadRepoSnapshot({ repoPath, demo });
+  const result = executeHyperAction(snapshot, action, params);
+
+  if (argv.includes('--json')) {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  } else {
+    process.stdout.write(`${result.tuiText}\n`);
+  }
+}
+
+void main();

@@ -1,0 +1,36 @@
+/* hypergit Obsidian Design Tokens — CC-BY-SA 4.0 (superhypersource) */
+:root {
+  --hg-bg-void: #050608;
+  --hg-bg-base: #090b0f;
+  --hg-bg-elevated: #0e1218;
+  --hg-bg-interactive: #131922;
+  --hg-bg-overlay: rgba(5, 6, 8, 0.86);
+
+  --hg-border-subtle: #1a212d;
+  --hg-border-default: #232c3b;
+  --hg-border-focus: #22d3ee;
+
+  --hg-text-primary: #e6edf3;
+  --hg-text-secondary: #9aa6b8;
+  --hg-text-muted: #667387;
+  --hg-text-dim: #434e61;
+
+  --hg-cyan: #22d3ee;
+  --hg-cyan-soft: rgba(34, 211, 238, 0.13);
+  --hg-emerald: #34d399;
+  --hg-emerald-soft: rgba(52, 211, 153, 0.11);
+  --hg-rose: #fb7185;
+  --hg-rose-soft: rgba(251, 113, 133, 0.11);
+  --hg-amber: #fbbf24;
+  --hg-amber-soft: rgba(251, 191, 36, 0.12);
+  --hg-violet: #a78bfa;
+  --hg-violet-soft: rgba(167, 139, 250, 0.13);
+
+  --hg-font-sans: 'Inter', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --hg-font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --hg-radius-xs: 3px;
+  --hg-radius-sm: 5px;
+  --hg-radius-md: 8px;
+  --hg-radius-lg: 12px;
+}

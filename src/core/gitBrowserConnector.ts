@@ -1,0 +1,777 @@
+import { detectLanguage, parseUnifiedDiff } from './engine.js';
+import type {
+  BranchRef,
+  CommitNode,
+  DiffFile,
+  DiffHunk,
+  DiffLine,
+  RepoSnapshot
+} from './types.js';
+
+function relativeTimeFromIso(iso: string): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return iso;
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  return `${diffDays}d ago`;
+}
+
+function buildHunkFromPatch(patch: string): DiffHunk[] {
+  if (!patch) return [];
+  const wrapped = `diff --git a/file b/file\n${patch}`;
+  return parseUnifiedDiff(wrapped)[0]?.hunks ?? [];
+}
+
+export function parseGitHubSlug(raw: string): { owner: string; repo: string } | null {
+  const cleaned = raw.trim().replace(/\.git$/i, '').replace(/\/+$/, '');
+  const urlMatch = /github\.com[:/]([^/]+)\/([^/\s]+)/i.exec(cleaned);
+  if (urlMatch) {
+    return { owner: urlMatch[1], repo: urlMatch[2] };
+  }
+  const slugMatch = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(cleaned);
+  if (slugMatch) {
+    return { owner: slugMatch[1], repo: slugMatch[2] };
+  }
+  return null;
+}
+
+export function parseGitHubOrg(raw: string): string | null {
+  const cleaned = raw.trim().replace(/\/+$/, '');
+  const orgUrlMatch = /^https?:\/\/github\.com\/([A-Za-z0-9_.-]+)$/i.exec(cleaned);
+  if (orgUrlMatch) return orgUrlMatch[1];
+  if (/^[A-Za-z0-9_.-]+$/.test(cleaned) && !cleaned.includes('/')) {
+    return cleaned;
+  }
+  return null;
+}
+
+interface GhRepoMeta {
+  name: string;
+  full_name: string;
+  default_branch: string;
+  license?: { spdx_id?: string | null } | null;
+  owner?: { login?: string };
+}
+
+interface GhBranch {
+  name: string;
+  commit: { sha: string };
+}
+
+interface GhCommitListItem {
+  sha: string;
+  parents: { sha: string }[];
+  commit: {
+    message: string;
+    author: { name: string; email: string; date: string };
+    verification?: { verified?: boolean };
+  };
+  author?: { login?: string } | null;
+}
+
+interface GhCommitDetail extends GhCommitListItem {
+  files?: {
+    filename: string;
+    previous_filename?: string;
+    status: string;
+    additions: number;
+    deletions: number;
+    patch?: string;
+  }[];
+}
+
+interface GhPull {
+  number: number;
+  title: string;
+  body: string | null;
+  base: { ref: string };
+  head: { ref: string };
+  user?: { login?: string } | null;
+}
+
+async function fetchJson<T>(url: string): Promise<T> {
+  const res = await fetch(url, {
+    headers: { Accept: 'application/vnd.github+json' }
+  });
+  if (!res.ok) {
+    const msg =
+      res.status === 404
+        ? 'Repository not found or is private.'
+        : res.status === 403
+          ? 'GitHub API rate limit reached; try again shortly or connect a local folder.'
+          : `GitHub API error (${res.status})`;
+    throw new Error(msg);
+  }
+  return (await res.json()) as T;
+}
+
+/**
+ * Connects directly to a GitHub organization/user URL (e.g. https://github.com/superhypersource)
+ * and loads snapshots for its public repositories.
+ */
+export async function connectGitHubOrg(orgInput: string): Promise<RepoSnapshot[]> {
+  const org = parseGitHubOrg(orgInput);
+  if (!org) {
+    throw new Error('Enter a valid GitHub organization name or URL.');
+  }
+  const list = await fetchJson<{ full_name: string }[]>(
+    `https://api.github.com/users/${encodeURIComponent(org)}/repos?per_page=8&sort=updated`
+  );
+  if (!Array.isArray(list) || list.length === 0) {
+    throw new Error(`No public repositories found for "${org}".`);
+  }
+  const snapshots = await Promise.all(list.slice(0, 5).map((r) => connectGitHubRepo(r.full_name)));
+  return snapshots;
+}
+
+/**
+ * Connects directly to a live public GitHub repository over REST API.
+ */
+export async function connectGitHubRepo(input: string): Promise<RepoSnapshot> {
+  const slug = parseGitHubSlug(input);
+  if (!slug) {
+    throw new Error('Enter a valid GitHub slug (e.g. vitejs/vite) or repository URL.');
+  }
+
+  const base = `https://api.github.com/repos/${encodeURIComponent(slug.owner)}/${encodeURIComponent(slug.repo)}`;
+  const [repoMeta, ghBranches, ghCommits, ghPulls] = await Promise.all([
+    fetchJson<GhRepoMeta>(base),
+    fetchJson<GhBranch[]>(`${base}/branches?per_page=15`),
+    fetchJson<GhCommitListItem[]>(`${base}/commits?per_page=14`),
+    fetchJson<GhPull[]>(`${base}/pulls?state=open&per_page=5`).catch(() => [] as GhPull[])
+  ]);
+
+  const branchRefsBySha = new Map<string, string[]>();
+  const defaultBranch = repoMeta.default_branch || 'main';
+  const branches: BranchRef[] = ghBranches.map((b, idx) => {
+    const list = branchRefsBySha.get(b.commit.sha) ?? [];
+    list.push(b.name === defaultBranch ? `HEAD -> ${b.name}` : b.name);
+    branchRefsBySha.set(b.commit.sha, list);
+    return {
+      name: b.name,
+      sha: b.commit.sha,
+      isHead: b.name === defaultBranch,
+      laneColorIndex: idx % 6
+    };
+  });
+
+  // Fetch detailed file diffs for the newest 6 commits
+  const detailMap = new Map<string, GhCommitDetail>();
+  await Promise.all(
+    ghCommits.slice(0, 6).map(async (c) => {
+      try {
+        const detail = await fetchJson<GhCommitDetail>(`${base}/commits/${c.sha}`);
+        detailMap.set(c.sha, detail);
+      } catch {
+        // Non-fatal if an individual commit detail fails
+      }
+    })
+  );
+
+  const commits: CommitNode[] = ghCommits.map((c) => {
+    const detail = detailMap.get(c.sha);
+    const lines = c.commit.message.split(/\r?\n/);
+    const subject = lines[0] || '(no commit message)';
+    const body = lines.slice(1).join('\n').trim() || undefined;
+    const files: DiffFile[] = (detail?.files ?? []).map((f) => {
+      const statusMap: Record<string, DiffFile['status']> = {
+        added: 'added',
+        removed: 'deleted',
+        renamed: 'renamed',
+        modified: 'modified'
+      };
+      return {
+        path: f.filename,
+        oldPath: f.previous_filename,
+        status: statusMap[f.status] ?? 'modified',
+        language: detectLanguage(f.filename),
+        additions: f.additions,
+        deletions: f.deletions,
+        hunks: buildHunkFromPatch(f.patch ?? '')
+      };
+    });
+    const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
+    const totalDeletions = files.reduce((s, f) => s + f.deletions, 0);
+
+    return {
+      sha: c.sha,
+      shortSha: c.sha.slice(0, 7),
+      parents: c.parents.map((p) => p.sha),
+      author: c.commit.author.name,
+      authorHandle: c.author?.login
+        ? `@${c.author.login}`
+        : `@${c.commit.author.name.toLowerCase().replace(/\s+/g, '-')}`,
+      timestamp: c.commit.author.date,
+      relativeTime: relativeTimeFromIso(c.commit.author.date),
+      subject,
+      body,
+      refs: branchRefsBySha.get(c.sha) ?? [],
+      signed: Boolean(c.commit.verification?.verified),
+      files,
+      totalAdditions,
+      totalDeletions
+    };
+  });
+
+  const activePr = ghPulls[0];
+  const headSha = commits[0]?.sha ?? ghBranches[0]?.commit.sha ?? '';
+
+  return {
+    id: `gh:${repoMeta.full_name}`,
+    org: repoMeta.owner?.login ?? slug.owner,
+    name: repoMeta.name,
+    fullName: repoMeta.full_name,
+    defaultBranch,
+    headBranch: defaultBranch,
+    headSha,
+    license: repoMeta.license?.spdx_id || 'Open Source',
+    dirtyCount: 0,
+    workingTree: [],
+    branches,
+    commits,
+    pr: activePr
+      ? {
+          number: activePr.number,
+          title: activePr.title,
+          baseRef: activePr.base.ref,
+          headRef: activePr.head.ref,
+          author: activePr.user?.login ?? 'contributor',
+          summary: activePr.body?.slice(0, 280) || 'Live GitHub Pull Request.',
+          comments: []
+        }
+      : {
+          number: 0,
+          title: `Live branch inspection (${defaultBranch})`,
+          baseRef: defaultBranch,
+          headRef: defaultBranch,
+          author: commits[0]?.author ?? slug.owner,
+          summary: `Connected live to github.com/${repoMeta.full_name} via hypergit GitHub connector.`,
+          comments: []
+        }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Clean-room Browser `.git` Folder Parser (File System Access + webkitdirectory)
+// ---------------------------------------------------------------------------
+
+export interface LocalFileEntry {
+  path: string;
+  readBytes: () => Promise<Uint8Array>;
+}
+
+async function inflateZlib(compressed: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('Browser DecompressionStream is required to decode .git objects.');
+  }
+  const copy = new Uint8Array(compressed.byteLength);
+  copy.set(compressed);
+  const stream = new Blob([copy]).stream().pipeThrough(new DecompressionStream('deflate'));
+  const buf = await new Response(stream).arrayBuffer();
+  return new Uint8Array(buf);
+}
+
+interface ParsedGitObject {
+  type: 'commit' | 'tree' | 'blob' | 'tag';
+  body: Uint8Array;
+}
+
+function parseRawGitObject(raw: Uint8Array): ParsedGitObject {
+  const nulIdx = raw.indexOf(0);
+  if (nulIdx === -1) throw new Error('Malformed Git object header');
+  const header = new TextDecoder().decode(raw.subarray(0, nulIdx));
+  const [type] = header.split(' ') as [ParsedGitObject['type'], string];
+  return { type, body: raw.subarray(nulIdx + 1) };
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+interface GitTreeItem {
+  mode: string;
+  name: string;
+  sha: string;
+}
+
+function parseTreeEntries(body: Uint8Array): GitTreeItem[] {
+  const items: GitTreeItem[] = [];
+  const decoder = new TextDecoder();
+  let offset = 0;
+  while (offset < body.length) {
+    const spaceIdx = body.indexOf(0x20, offset);
+    if (spaceIdx === -1) break;
+    const mode = decoder.decode(body.subarray(offset, spaceIdx));
+    const nulIdx = body.indexOf(0, spaceIdx + 1);
+    if (nulIdx === -1) break;
+    const name = decoder.decode(body.subarray(spaceIdx + 1, nulIdx));
+    const shaBytes = body.subarray(nulIdx + 1, nulIdx + 21);
+    if (shaBytes.length < 20) break;
+    items.push({ mode, name, sha: bytesToHex(shaBytes) });
+    offset = nulIdx + 21;
+  }
+  return items;
+}
+
+interface ParsedCommitObj {
+  sha: string;
+  tree: string;
+  parents: string[];
+  authorName: string;
+  authorEmail: string;
+  timestampIso: string;
+  subject: string;
+  body?: string;
+  signed: boolean;
+}
+
+function parseCommitBody(sha: string, bytes: Uint8Array): ParsedCommitObj {
+  const text = new TextDecoder().decode(bytes);
+  const splitIdx = text.indexOf('\n\n');
+  const headerBlock = splitIdx === -1 ? text : text.slice(0, splitIdx);
+  const message = splitIdx === -1 ? '' : text.slice(splitIdx + 2).trim();
+  const msgLines = message.split(/\r?\n/);
+
+  let tree = '';
+  const parents: string[] = [];
+  let authorName = 'Git Author';
+  let authorEmail = 'dev@local';
+  let timestampIso = new Date().toISOString();
+  let signed = false;
+
+  for (const line of headerBlock.split('\n')) {
+    if (line.startsWith('tree ')) {
+      tree = line.slice(5).trim();
+    } else if (line.startsWith('parent ')) {
+      parents.push(line.slice(7).trim());
+    } else if (line.startsWith('gpgsig ')) {
+      signed = true;
+    } else if (line.startsWith('author ')) {
+      const m = /^author (.+?) <([^>]+)> (\d+)/.exec(line);
+      if (m) {
+        authorName = m[1];
+        authorEmail = m[2];
+        timestampIso = new Date(Number(m[3]) * 1000).toISOString();
+      }
+    }
+  }
+
+  return {
+    sha,
+    tree,
+    parents,
+    authorName,
+    authorEmail,
+    timestampIso,
+    subject: msgLines[0] || '(no message)',
+    body: msgLines.slice(1).join('\n').trim() || undefined,
+    signed
+  };
+}
+
+function computeLineDiff(oldText: string, newText: string): {
+  additions: number;
+  deletions: number;
+  hunks: DiffHunk[];
+} {
+  const a = oldText === '' ? [] : oldText.split(/\r?\n/);
+  const b = newText === '' ? [] : newText.split(/\r?\n/);
+  const maxLines = 220;
+  const aSlice = a.slice(0, maxLines);
+  const bSlice = b.slice(0, maxLines);
+
+  const m = aSlice.length;
+  const n = bSlice.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i][j] =
+        aSlice[i] === bSlice[j] ? 1 + dp[i + 1][j + 1] : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+
+  const rawLines: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  let oldLn = 1;
+  let newLn = 1;
+  let additions = 0;
+  let deletions = 0;
+
+  while (i < m && j < n) {
+    if (aSlice[i] === bSlice[j]) {
+      rawLines.push({ type: 'context', oldLine: oldLn++, newLine: newLn++, content: aSlice[i] });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      rawLines.push({ type: 'del', oldLine: oldLn++, newLine: null, content: aSlice[i] });
+      deletions++;
+      i++;
+    } else {
+      rawLines.push({ type: 'add', oldLine: null, newLine: newLn++, content: bSlice[j] });
+      additions++;
+      j++;
+    }
+  }
+  while (i < m) {
+    rawLines.push({ type: 'del', oldLine: oldLn++, newLine: null, content: aSlice[i++] });
+    deletions++;
+  }
+  while (j < n) {
+    rawLines.push({ type: 'add', oldLine: null, newLine: newLn++, content: bSlice[j++] });
+    additions++;
+  }
+
+  if (additions === 0 && deletions === 0) {
+    return { additions: 0, deletions: 0, hunks: [] };
+  }
+
+  // Keep context compact around changes
+  const changedIndices = new Set<number>();
+  rawLines.forEach((l, idx) => {
+    if (l.type !== 'context') {
+      for (let k = Math.max(0, idx - 2); k <= Math.min(rawLines.length - 1, idx + 2); k++) {
+        changedIndices.add(k);
+      }
+    }
+  });
+  const compact = rawLines.filter((_, idx) => changedIndices.has(idx)).slice(0, 90);
+  const hunk: DiffHunk = {
+    header: `@@ -1,${aSlice.length} +1,${bSlice.length} @@`,
+    oldStart: 1,
+    oldCount: aSlice.length,
+    newStart: 1,
+    newCount: bSlice.length,
+    lines: compact
+  };
+
+  return { additions, deletions, hunks: [hunk] };
+}
+
+/**
+ * Connects directly to a local `.git` repository folder selected in the browser.
+ */
+export async function connectLocalGitFiles(
+  entries: LocalFileEntry[],
+  folderName: string
+): Promise<RepoSnapshot> {
+  const byPath = new Map<string, LocalFileEntry>();
+  for (const entry of entries) {
+    const norm = entry.path.replace(/\\/g, '/');
+    const gitIdx = norm.indexOf('.git/');
+    if (gitIdx !== -1) {
+      byPath.set(norm.slice(gitIdx), entry);
+    }
+  }
+
+  const readText = async (gitPath: string): Promise<string | null> => {
+    const item = byPath.get(gitPath);
+    if (!item) return null;
+    const bytes = await item.readBytes();
+    return new TextDecoder().decode(bytes);
+  };
+
+  const headRaw = await readText('.git/HEAD');
+  if (!headRaw) {
+    throw new Error('No .git/HEAD found in the selected folder. Pick a Git repository root.');
+  }
+
+  let headBranch = 'HEAD';
+  let headRefPath: string | null = null;
+  let headSha = '';
+  const trimmedHead = headRaw.trim();
+  if (trimmedHead.startsWith('ref:')) {
+    headRefPath = trimmedHead.slice(4).trim();
+    headBranch = headRefPath.replace(/^refs\/heads\//, '');
+  } else {
+    headSha = trimmedHead;
+  }
+
+  // Gather branch refs from loose refs + packed-refs
+  const refMap = new Map<string, string>();
+  for (const [path] of byPath.entries()) {
+    if (path.startsWith('.git/refs/heads/')) {
+      const val = (await readText(path))?.trim();
+      if (val && /^[0-9a-f]{40}$/i.test(val)) {
+        refMap.set(path.slice('.git/refs/heads/'.length), val);
+      }
+    }
+  }
+
+  const packedRefs = await readText('.git/packed-refs');
+  if (packedRefs) {
+    for (const line of packedRefs.split(/\r?\n/)) {
+      if (!line || line.startsWith('#') || line.startsWith('^')) continue;
+      const [sha, refName] = line.split(' ');
+      if (sha && refName?.startsWith('refs/heads/')) {
+        const shortName = refName.slice('refs/heads/'.length);
+        if (!refMap.has(shortName)) refMap.set(shortName, sha.trim());
+      }
+    }
+  }
+
+  if (headRefPath && !headSha) {
+    const shortName = headRefPath.replace(/^refs\/heads\//, '');
+    headSha = refMap.get(shortName) ?? '';
+  }
+
+  const branches: BranchRef[] = Array.from(refMap.entries()).map(([name, sha], idx) => ({
+    name,
+    sha,
+    isHead: name === headBranch,
+    laneColorIndex: idx % 6
+  }));
+
+  const objectCache = new Map<string, ParsedGitObject | null>();
+  const loadObject = async (sha: string): Promise<ParsedGitObject | null> => {
+    if (objectCache.has(sha)) return objectCache.get(sha) ?? null;
+    if (sha.length < 40) return null;
+    const objPath = `.git/objects/${sha.slice(0, 2)}/${sha.slice(2)}`;
+    const entry = byPath.get(objPath);
+    if (!entry) {
+      objectCache.set(sha, null);
+      return null;
+    }
+    try {
+      const compressed = await entry.readBytes();
+      const raw = await inflateZlib(compressed);
+      const parsed = parseRawGitObject(raw);
+      objectCache.set(sha, parsed);
+      return parsed;
+    } catch {
+      objectCache.set(sha, null);
+      return null;
+    }
+  };
+
+  // Walk loose commit objects from branch tips
+  const commitMap = new Map<string, ParsedCommitObj>();
+  const queue: string[] = [headSha, ...branches.map((b) => b.sha)].filter(Boolean);
+  const visited = new Set<string>();
+
+  while (queue.length > 0 && commitMap.size < 18) {
+    const sha = queue.shift()!;
+    if (visited.has(sha)) continue;
+    visited.add(sha);
+    const obj = await loadObject(sha);
+    if (!obj || obj.type !== 'commit') continue;
+    const parsed = parseCommitBody(sha, obj.body);
+    commitMap.set(sha, parsed);
+    for (const p of parsed.parents) {
+      if (!visited.has(p)) queue.push(p);
+    }
+  }
+
+  const collectTreeFiles = async (treeSha: string, prefix = ''): Promise<Map<string, string>> => {
+    const out = new Map<string, string>();
+    const obj = await loadObject(treeSha);
+    if (!obj || obj.type !== 'tree') return out;
+    for (const item of parseTreeEntries(obj.body)) {
+      const fullPath = prefix ? `${prefix}/${item.name}` : item.name;
+      if (item.mode === '40000' || item.mode === '040000') {
+        const sub = await collectTreeFiles(item.sha, fullPath);
+        for (const [k, v] of sub) out.set(k, v);
+      } else {
+        out.set(fullPath, item.sha);
+      }
+    }
+    return out;
+  };
+
+  const readBlobText = async (blobSha: string): Promise<string> => {
+    const obj = await loadObject(blobSha);
+    if (!obj || obj.type !== 'blob') return '';
+    return new TextDecoder().decode(obj.body);
+  };
+
+  const branchRefsBySha = new Map<string, string[]>();
+  for (const b of branches) {
+    const list = branchRefsBySha.get(b.sha) ?? [];
+    list.push(b.isHead ? `HEAD -> ${b.name}` : b.name);
+    branchRefsBySha.set(b.sha, list);
+  }
+
+  const orderedParsed = Array.from(commitMap.values()).sort((a, b) =>
+    b.timestampIso.localeCompare(a.timestampIso)
+  );
+
+  const commits: CommitNode[] = [];
+  for (let idx = 0; idx < orderedParsed.length; idx++) {
+    const c = orderedParsed[idx];
+    const files: DiffFile[] = [];
+
+    if (idx < 6 && c.tree) {
+      const currentTree = await collectTreeFiles(c.tree);
+      const parentTreeSha = c.parents[0] ? commitMap.get(c.parents[0])?.tree : undefined;
+      const parentTree = parentTreeSha ? await collectTreeFiles(parentTreeSha) : new Map<string, string>();
+      const allPaths = new Set([...currentTree.keys(), ...parentTree.keys()]);
+
+      for (const path of allPaths) {
+        if (files.length >= 8) break;
+        const newBlob = currentTree.get(path);
+        const oldBlob = parentTree.get(path);
+        if (newBlob === oldBlob) continue;
+        const oldText = oldBlob ? await readBlobText(oldBlob) : '';
+        const newText = newBlob ? await readBlobText(newBlob) : '';
+        const diff = computeLineDiff(oldText, newText);
+        files.push({
+          path,
+          status: !oldBlob ? 'added' : !newBlob ? 'deleted' : 'modified',
+          language: detectLanguage(path),
+          additions: diff.additions,
+          deletions: diff.deletions,
+          hunks: diff.hunks
+        });
+      }
+    }
+
+    commits.push({
+      sha: c.sha,
+      shortSha: c.sha.slice(0, 7),
+      parents: c.parents,
+      author: c.authorName,
+      authorHandle: `@${c.authorEmail.split('@')[0] || c.authorName.toLowerCase()}`,
+      timestamp: c.timestampIso,
+      relativeTime: relativeTimeFromIso(c.timestampIso),
+      subject: c.subject,
+      body: c.body,
+      refs: branchRefsBySha.get(c.sha) ?? [],
+      signed: c.signed,
+      files,
+      totalAdditions: files.reduce((s, f) => s + f.additions, 0),
+      totalDeletions: files.reduce((s, f) => s + f.deletions, 0)
+    });
+  }
+
+  // Fallback to .git/logs/HEAD if objects are pack-only
+  if (commits.length === 0) {
+    const reflog = await readText('.git/logs/HEAD');
+    if (reflog) {
+      const rows = reflog.split(/\r?\n/).filter(Boolean).reverse().slice(0, 12);
+      rows.forEach((row) => {
+        const tabIdx = row.indexOf('\t');
+        const meta = tabIdx === -1 ? row : row.slice(0, tabIdx);
+        const msg = tabIdx === -1 ? 'reflog entry' : row.slice(tabIdx + 1);
+        const parts = meta.split(' ');
+        const sha = parts[1] || headSha || '0000000';
+        const parent = parts[0] && !/^0+$/.test(parts[0]) ? [parts[0]] : [];
+        commits.push({
+          sha,
+          shortSha: sha.slice(0, 7),
+          parents: parent,
+          author: parts[2] || 'Local Git',
+          authorHandle: '@local',
+          timestamp: new Date().toISOString(),
+          relativeTime: 'reflog',
+          subject: msg,
+          refs: branchRefsBySha.get(sha) ?? [],
+          signed: false,
+          files: [],
+          totalAdditions: 0,
+          totalDeletions: 0
+        });
+      });
+    }
+  }
+
+  if (commits.length === 0 && headSha) {
+    commits.push({
+      sha: headSha,
+      shortSha: headSha.slice(0, 7),
+      parents: [],
+      author: 'Local Git',
+      authorHandle: '@local',
+      timestamp: new Date().toISOString(),
+      relativeTime: 'now',
+      subject: `HEAD at ${headBranch} (objects are packed; run hypergit bridge for packed diffs)`,
+      refs: [`HEAD -> ${headBranch}`],
+      signed: false,
+      files: [],
+      totalAdditions: 0,
+      totalDeletions: 0
+    });
+  }
+
+  return {
+    id: `local:${folderName}`,
+    org: 'local',
+    name: folderName,
+    fullName: `local/${folderName}`,
+    defaultBranch: branches.some((b) => b.name === 'main') ? 'main' : headBranch,
+    headBranch,
+    headSha: headSha || commits[0]?.sha || '0000000',
+    license: 'Local Git Repository',
+    dirtyCount: 0,
+    workingTree: [],
+    branches: branches.length
+      ? branches
+      : [{ name: headBranch, sha: headSha, isHead: true, laneColorIndex: 0 }],
+    commits,
+    pr: {
+      number: 1,
+      title: `Local Repository: ${headBranch}`,
+      baseRef: 'main',
+      headRef: headBranch,
+      author: commits[0]?.author ?? 'local',
+      summary: `Connected directly to local .git folder "${folderName}" in-browser.`,
+      comments: []
+    }
+  };
+}
+
+export async function readDirectoryPickerGitEntries(
+  dirHandle: FileSystemDirectoryHandle
+): Promise<LocalFileEntry[]> {
+  const out: LocalFileEntry[] = [];
+  const gitHandle = await dirHandle.getDirectoryHandle('.git').catch(() => null);
+  if (!gitHandle) {
+    throw new Error('Selected folder does not contain a .git directory.');
+  }
+
+  async function walk(handle: FileSystemDirectoryHandle, prefix: string): Promise<void> {
+    const iter = (handle as unknown as {
+      entries(): AsyncIterableIterator<[string, FileSystemHandle]>;
+    }).entries();
+    for await (const [name, child] of iter) {
+      const nextPath = `${prefix}/${name}`;
+      if (child.kind === 'file') {
+        const fileHandle = child as FileSystemFileHandle;
+        out.push({
+          path: nextPath,
+          readBytes: async () => {
+            const file = await fileHandle.getFile();
+            return new Uint8Array(await file.arrayBuffer());
+          }
+        });
+      } else if (child.kind === 'directory') {
+        if (name === 'pack' && prefix.endsWith('objects')) continue;
+        await walk(child as FileSystemDirectoryHandle, nextPath);
+      }
+    }
+  }
+
+  await walk(gitHandle, '.git');
+  return out;
+}
+
+export async function connectLocalBridge(bridgeUrl: string): Promise<RepoSnapshot> {
+  const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
+  const res = await fetch(`${cleanUrl}/api/snapshot`);
+  if (!res.ok) {
+    throw new Error(`hypergit bridge returned HTTP ${res.status}`);
+  }
+  const snapshot = (await res.json()) as RepoSnapshot;
+  return {
+    ...snapshot,
+    id: `bridge:${snapshot.fullName}`
+  };
+}

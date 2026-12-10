@@ -1,0 +1,29 @@
+SPDX-License-Identifier: AGPL-3.0-or-later
+Copyright (C) 2026 superhypersource organization
+
+hypergit — Hyper Open-Source Git Workbench, CLI, and MCP Server
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+Network Interaction Clause (AGPLv3 Section 13):
+If you modify this program and run it on a server or provide its
+functionality to users or agents over a network (including hosted web
+workbenches or remote MCP endpoints), you must make the Complete
+Corresponding Source of your modified version publicly available under
+the GNU Affero General Public License v3.0.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/agpl-3.0.txt>.
+
+Dual-License Note for Design Assets:
+Files under `/design` (SVG marks, branch glyphs, and design tokens) are
+licensed separately under Creative Commons Attribution-ShareAlike 4.0
+International (CC-BY-SA 4.0). See `design/LICENSE`.

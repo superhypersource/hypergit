@@ -1,0 +1,10 @@
+[package]
+name = "hypergit_core"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Clean-room Phase 2 Rust core engine for hypergit (DAG graph lanes, diff parser, entropy secret gate)"
+
+[lib]
+name = "hypergit_core"
+path = "src/lib.rs"

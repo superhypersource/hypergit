@@ -1,0 +1,30 @@
+{
+  "name": "@superhypersource/hypergit",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "license": "AGPL-3.0-or-later",
+  "description": "Clean-room, Hyper Open-Source, futuristic Git workbench, TUI, CLI, and MCP server for superhypersource.",
+  "bin": {
+    "hypergit": "./dist-cli/cli/hypergit.js"
+  },
+  "scripts": {
+    "build": "tsc -b && vite build",
+    "build:cli": "tsc -p tsconfig.cli.json",
+    "build:all": "npm run build && npm run build:cli",
+    "typecheck": "tsc -b --noEmit && tsc -p tsconfig.cli.json --noEmit",
+    "mcp": "node dist-cli/mcp/server.js --demo"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}

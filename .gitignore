@@ -1,0 +1,27 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+dist-cli/
+coverage/
+*.tsbuildinfo
+
+# Phase 2 Rust native artifacts
+rust/target/
+target/
+*.node
+
+# Environment & secrets (Zero-Secrets policy)
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.secret
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
