@@ -1,14 +1,17 @@
-/* hypergit Obsidian Design Tokens — CC-BY-SA 4.0 (superhypersource) */
+/* hypergit Obsidian Design Tokens — CC-BY-SA-4.0 (superhypersource) */
+/* AUTO-GENERATED from design/tokens.json via scripts/sync-tokens.mjs — do not edit manually */
 :root {
   --hg-bg-void: #050608;
   --hg-bg-base: #090b0f;
   --hg-bg-elevated: #0e1218;
   --hg-bg-interactive: #131922;
+  --hg-bg-terminal: #040507;
   --hg-bg-overlay: rgba(5, 6, 8, 0.86);
-  --hg-bg-glass: rgba(14, 18, 24, 0.82);
+  --hg-bg-glass: rgba(9, 11, 15, 0.92);
 
   --hg-border-subtle: #1a212d;
   --hg-border-default: #232c3b;
+  --hg-border-strong: #36455e;
   --hg-border-focus: #22d3ee;
 
   --hg-glow-cyan: 0 0 14px rgba(34, 211, 238, 0.25);
@@ -19,17 +22,25 @@
   --hg-text-secondary: #9aa6b8;
   --hg-text-muted: #667387;
   --hg-text-dim: #434e61;
+  --hg-text-code: #cbd5e1;
+  --hg-text-danger: #fecdd3;
+  --hg-text-violet-light: #ede9fe;
 
   --hg-cyan: #22d3ee;
-  --hg-cyan-soft: rgba(34, 211, 238, 0.13);
+  --hg-cyan-soft: rgba(34, 211, 238, 0.14);
+  --hg-cyan-border: rgba(34, 211, 238, 0.4);
   --hg-emerald: #34d399;
-  --hg-emerald-soft: rgba(52, 211, 153, 0.11);
+  --hg-emerald-soft: rgba(52, 211, 153, 0.12);
+  --hg-emerald-border: rgba(52, 211, 153, 0.35);
   --hg-rose: #fb7185;
-  --hg-rose-soft: rgba(251, 113, 133, 0.11);
+  --hg-rose-soft: rgba(251, 113, 133, 0.12);
+  --hg-rose-border: rgba(251, 113, 133, 0.4);
   --hg-amber: #fbbf24;
   --hg-amber-soft: rgba(251, 191, 36, 0.12);
+  --hg-amber-border: rgba(251, 191, 36, 0.35);
   --hg-violet: #a78bfa;
-  --hg-violet-soft: rgba(167, 139, 250, 0.13);
+  --hg-violet-soft: rgba(167, 139, 250, 0.14);
+  --hg-violet-border: rgba(167, 139, 250, 0.4);
 
   --hg-font-sans: 'Inter', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --hg-font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -38,4 +49,9 @@
   --hg-radius-sm: 5px;
   --hg-radius-md: 8px;
   --hg-radius-lg: 12px;
+  --hg-radius-pill: 9999px;
+
+  --hg-topbar-height: 48px;
+  --hg-statusbar-height: 26px;
+  --hg-pane-min-width: 280px;
 }

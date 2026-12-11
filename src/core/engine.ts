@@ -15,15 +15,9 @@ import type {
   SecretScanReport,
   SecretSeverity
 } from './types.js';
+import { GRAPH_LANE_COLORS } from './tokens.generated.js';
 
-export const GRAPH_COLORS = [
-  '#22d3ee', // cyan (main)
-  '#a78bfa', // violet (feature)
-  '#34d399', // emerald (fix/verify)
-  '#fbbf24', // amber (rust/core)
-  '#fb7185', // rose (alert/hotfix)
-  '#60a5fa'  // blue (release)
-];
+export const GRAPH_COLORS: readonly string[] = GRAPH_LANE_COLORS;
 
 /**
  * Computes deterministic topological DAG lanes and parent/merge edges.

@@ -33,7 +33,7 @@ node dist-cli/mcp/server.js --repo .
 
 ## Design & Code Invariants
 1. **Command-Palette First**: Every view, diff mode, Git connector, and agent tool must remain reachable via `⌘K` / `Ctrl+K` or `/`.
-2. **Obsidian Palette**: Use tokens from `design/tokens.css` (`--bg-void: #050608`, `--bg-surface: #090b0f`, `--accent-cyan: #22d3ee`).
+2. **Obsidian Palette & Shared UI Primitives**: Use tokens from `design/tokens.css` (`--hg-bg-void: #050608`, `--hg-bg-base: #090b0f`, `--hg-cyan: #22d3ee`) and import shared controls (`Button`, `Input`, `Textarea`, `Dialog`, `Badge`, `Panel`) from `src/components/ui/`. Edit `design/tokens.json` as the single source of truth and run `npm run tokens:sync` (verified by `npm run tokens:check`) to regenerate `design/tokens.css` and `src/core/tokens.generated.ts`.
 3. **Single Source of Truth**: Keep graph layout, diff parsing, secret detection, PR scoring, and TUI rendering inside `src/core/engine.ts` so Web, CLI, and MCP never drift.
 4. **Zero Secrets, Always**: Never commit API tokens, `.env` files, private keys, or credentials. Run `hypergit secret-check` before every push.
 5. **License Compliance**: Code files follow `AGPL-3.0-or-later`; `/design` assets follow `CC-BY-SA-4.0`.

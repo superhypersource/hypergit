@@ -19,6 +19,7 @@ import { McpConsoleView } from './components/McpConsoleView';
 import { PrReviewView } from './components/PrReviewView';
 import { SecretCheckView } from './components/SecretCheckView';
 import { TuiMirror } from './components/TuiMirror';
+import { Button, Dialog } from './components/ui';
 
 type PrimaryView = 'workbench' | 'pr' | 'secrets' | 'mcp';
 
@@ -348,26 +349,23 @@ export function App() {
         </button>
 
         <div className="hg-topbar-actions">
-          <button
-            type="button"
-            className={`hg-pill-btn ${tuiMode ? 'active' : ''}`}
+          <Button
+            variant={tuiMode ? 'active' : 'default'}
             onClick={() => setTuiMode((v) => !v)}
             title="Toggle TUI Terminal Mirror (t)"
           >
             <TerminalIcon size={13} />
             <span className="hg-hide-tablet">TUI</span>
-          </button>
-          <button
-            type="button"
-            className="hg-pill-btn hg-hide-mobile"
+          </Button>
+          <Button
+            className="hg-hide-mobile"
             onClick={() => setShortcutsOpen(true)}
             title="Keyboard shortcuts (?)"
           >
             <span className="mono">?</span>
-          </button>
-          <button
-            type="button"
-            className={`hg-pill-btn hg-connect-cta ${repo.id.includes(':') ? 'success' : ''}`}
+          </Button>
+          <Button
+            variant={repo.id.includes(':') ? 'success' : 'cta'}
             onClick={() => setConnectOpen(true)}
             title="Connect GitHub repo, local .git folder, or local CLI bridge"
           >
@@ -381,7 +379,7 @@ export function App() {
                     ? 'Git Bridge'
                     : 'Connect Git'}
             </span>
-          </button>
+          </Button>
         </div>
       </header>
 
@@ -585,22 +583,20 @@ export function App() {
         ) : view === 'workbench' ? (
           <div className="hg-cockpit">
             <div className="hg-mobile-pane-bar">
-              <button
-                type="button"
-                className={`hg-pill-btn ${mobilePane === 'graph' ? 'active' : ''}`}
-                style={{ flex: 1, justifyContent: 'center' }}
+              <Button
+                variant={mobilePane === 'graph' ? 'active' : 'default'}
+                style={{ flex: 1 }}
                 onClick={() => setMobilePane('graph')}
               >
                 Branch Graph ({repo.commits.length})
-              </button>
-              <button
-                type="button"
-                className={`hg-pill-btn ${mobilePane === 'diff' ? 'active' : ''}`}
-                style={{ flex: 1, justifyContent: 'center' }}
+              </Button>
+              <Button
+                variant={mobilePane === 'diff' ? 'active' : 'default'}
+                style={{ flex: 1 }}
                 onClick={() => setMobilePane('diff')}
               >
                 Diff ({effectiveSelectedCommit.shortSha})
-              </button>
+              </Button>
             </div>
 
             <div className={mobilePane === 'graph' ? 'hg-pane' : 'hg-pane hg-pane-hidden-mobile'}>
@@ -690,57 +686,37 @@ export function App() {
         onConnected={handleRepoConnected}
       />
 
-      {shortcutsOpen && (
-        <div
-          className="hg-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShortcutsOpen(false);
-          }}
-        >
-          <div className="hg-palette" style={{ maxWidth: 460, padding: 16 }}>
+      <Dialog
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        ariaLabel="hypergit Keyboard Map"
+        maxWidth={460}
+        title="hypergit Keyboard Map"
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
+          {[
+            ['⌘K / /', 'Open Command Palette'],
+            ['1 – 4', 'Switch Graph&Diff / PR / Secrets / MCP'],
+            ['j / k', 'Select next / previous commit'],
+            ['d', 'Toggle Split vs Unified diff'],
+            ['t', 'Toggle TUI Terminal Mirror'],
+            ['?', 'Toggle this keyboard reference']
+          ].map(([key, label]) => (
             <div
+              key={key}
               style={{
                 display: 'flex',
                 justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: 12
+                padding: '6px 0',
+                borderBottom: '1px solid var(--hg-border-subtle)'
               }}
             >
-              <span className="mono" style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}>
-                hypergit Keyboard Map
-              </span>
-              <button type="button" className="hg-kbd" onClick={() => setShortcutsOpen(false)}>
-                ESC
-              </button>
+              <span style={{ color: 'var(--hg-text-secondary)' }}>{label}</span>
+              <span className="hg-kbd">{key}</span>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
-              {[
-                ['⌘K / /', 'Open Command Palette'],
-                ['1 – 4', 'Switch Graph&Diff / PR / Secrets / MCP'],
-                ['j / k', 'Select next / previous commit'],
-                ['d', 'Toggle Split vs Unified diff'],
-                ['t', 'Toggle TUI Terminal Mirror'],
-                ['?', 'Toggle this keyboard reference']
-              ].map(([key, label]) => (
-                <div
-                  key={key}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    padding: '6px 0',
-                    borderBottom: '1px solid var(--hg-border-subtle)'
-                  }}
-                >
-                  <span style={{ color: 'var(--hg-text-secondary)' }}>{label}</span>
-                  <span className="hg-kbd">{key}</span>
-                </div>
-              ))}
-            </div>
-          </div>
+          ))}
         </div>
-      )}
+      </Dialog>
     </div>
   );
 }

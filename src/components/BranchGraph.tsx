@@ -1,6 +1,7 @@
 import { GRAPH_COLORS, analyzeSecretRisk, computeGraphLanes } from '../core/engine';
 import type { BranchRef, CommitNode } from '../core/types';
 import { BranchIcon } from './Icons';
+import { Badge, Button, Panel } from './ui';
 
 interface BranchGraphProps {
   commits: CommitNode[];
@@ -27,7 +28,7 @@ export function BranchGraph({
   const svgWidth = maxLaneCount * LANE_WIDTH + 10;
 
   return (
-    <div className="hg-pane">
+    <Panel variant="pane">
       <div className="hg-pane-header">
         <span className="hg-pane-title">
           <BranchIcon size={13} />
@@ -38,15 +39,13 @@ export function BranchGraph({
           <span className="mono" style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>
             j/k nav
           </span>
-          <button
-            type="button"
-            className="hg-pill-btn"
-            style={{ height: 22, padding: '0 7px', fontSize: 11 }}
+          <Button
+            size="xs"
             onClick={onRunCliGraph}
             title="Inspect DAG via hypergit graph CLI / MCP"
           >
             CLI/MCP
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -170,7 +169,7 @@ export function BranchGraph({
                     cx={cx}
                     cy={cy}
                     r={isHead ? 4.5 : 3.8}
-                    fill={isSelected || isHead ? nodeColor : '#090b0f'}
+                    fill={isSelected || isHead ? nodeColor : 'var(--hg-bg-base)'}
                     stroke={nodeColor}
                     strokeWidth={2}
                   />
@@ -196,12 +195,13 @@ export function BranchGraph({
                     -{row.commit.totalDeletions}
                   </span>
                   {!secretScan.passed && (
-                    <span
-                      className="hg-badge-count alert"
+                    <Badge
+                      variant="rose"
+                      pill
                       title={`${secretScan.criticalCount + secretScan.highCount} secret alert(s)`}
                     >
                       !secret
-                    </span>
+                    </Badge>
                   )}
                   {row.commit.refs.map((refName) => (
                     <span
@@ -217,6 +217,6 @@ export function BranchGraph({
           );
         })}
       </div>
-    </div>
+    </Panel>
   );
 }
