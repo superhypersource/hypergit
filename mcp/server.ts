@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { executeHyperAction } from '../src/core/engine.js';
 import type { ActionParams, HyperActionName } from '../src/core/types.js';
 import { createSnapshotLoader } from '../cli/gitLoader.js';
+import { createMcpLifecycle, type McpLifecycle } from '../cli/lifecycle.js';
 
 interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -78,15 +79,51 @@ const TOOL_TO_ACTION: Record<string, HyperActionName> = {
   hypergit_secret_check: 'secret_check'
 };
 
-function sendMessage(msg: unknown): void {
-  process.stdout.write(`${JSON.stringify(msg)}\n`);
+export interface StartMcpServerOptions {
+  repoPath?: string;
+  demo?: boolean;
+  input?: NodeJS.ReadableStream;
+  output?: Pick<NodeJS.WriteStream, 'write'>;
+  stderr?: Pick<NodeJS.WriteStream, 'write'>;
+  shutdownTimeoutMs?: number | string;
+  registerSignals?: boolean;
 }
 
-export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } = {}): void {
+export function startMcpServer(defaults: StartMcpServerOptions = {}): McpLifecycle {
   const snapshotLoader = createSnapshotLoader();
-  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const input = defaults.input ?? process.stdin;
+  const output = defaults.output ?? process.stdout;
+  const stderr = defaults.stderr ?? process.stderr;
+  const rl = createInterface({ input, crlfDelay: Infinity });
+  const inFlight = new Set<Promise<void>>();
+
+  const writeMessage = (msg: unknown): void => {
+    output.write(`${JSON.stringify(msg)}\n`);
+  };
+
+  const lifecycle = createMcpLifecycle({
+    serviceName: 'hypergit-mcp',
+    rl,
+    stderr,
+    shutdownTimeoutMs: defaults.shutdownTimeoutMs,
+    waitForDrain: async () => {
+      if (inFlight.size > 0) {
+        await Promise.allSettled([...inFlight]);
+      }
+    }
+  });
+
+  if (defaults.registerSignals !== false) {
+    lifecycle.attachSignals();
+  }
+
+  rl.on('close', () => {
+    lifecycle.detachSignals();
+  });
 
   rl.on('line', (line) => {
+    if (lifecycle.isShuttingDown()) return;
+
     const trimmed = line.trim();
     if (!trimmed) return;
 
@@ -94,7 +131,7 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
     try {
       req = JSON.parse(trimmed) as JsonRpcRequest;
     } catch {
-      sendMessage({
+      writeMessage({
         jsonrpc: '2.0',
         id: null,
         error: { code: -32700, message: 'Parse error: invalid JSON-RPC payload' }
@@ -106,8 +143,17 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
       return;
     }
 
+    if (req.method === 'ping') {
+      writeMessage({
+        jsonrpc: '2.0',
+        id: req.id ?? null,
+        result: {}
+      });
+      return;
+    }
+
     if (req.method === 'initialize') {
-      sendMessage({
+      writeMessage({
         jsonrpc: '2.0',
         id: req.id ?? null,
         result: {
@@ -125,7 +171,7 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
     }
 
     if (req.method === 'tools/list') {
-      sendMessage({
+      writeMessage({
         jsonrpc: '2.0',
         id: req.id ?? null,
         result: { tools: MCP_TOOL_DEFINITIONS }
@@ -139,7 +185,7 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
       const action = TOOL_TO_ACTION[toolName];
 
       if (!action) {
-        sendMessage({
+        writeMessage({
           jsonrpc: '2.0',
           id: req.id ?? null,
           result: {
@@ -161,7 +207,7 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
       };
 
       const requestId = req.id ?? null;
-      void snapshotLoader
+      const task = snapshotLoader
         .load({
           repoPath: typeof toolArgs.repoPath === 'string' ? toolArgs.repoPath : defaults.repoPath,
           demo: typeof toolArgs.demo === 'boolean' ? toolArgs.demo : defaults.demo,
@@ -171,7 +217,7 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
         })
         .then((snapshot) => {
           const result = executeHyperAction(snapshot, action, params);
-          sendMessage({
+          writeMessage({
             jsonrpc: '2.0',
             id: requestId,
             result: {
@@ -181,23 +227,29 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
           });
         })
         .catch((err: unknown) => {
-          sendMessage({
+          writeMessage({
             jsonrpc: '2.0',
             id: requestId,
             error: { code: -32603, message: (err as Error).message }
           });
+        })
+        .finally(() => {
+          inFlight.delete(task);
         });
+      inFlight.add(task);
       return;
     }
 
     if (req.id !== undefined) {
-      sendMessage({
+      writeMessage({
         jsonrpc: '2.0',
         id: req.id,
         error: { code: -32601, message: `Method not found: ${req.method}` }
       });
     }
   });
+
+  return lifecycle;
 }
 
 const isDirectEntry =
