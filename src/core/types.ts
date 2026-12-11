@@ -58,6 +58,7 @@ export interface CommitNode {
   files: DiffFile[];
   totalAdditions: number;
   totalDeletions: number;
+  detailsLoaded?: boolean;
 }
 
 export interface GraphEdge {
@@ -169,6 +170,7 @@ export interface RepoSnapshot {
   branches: BranchRef[];
   commits: CommitNode[];
   pr: PullRequestContext;
+  hydrated?: boolean;
 }
 
 export interface ActionParams {
