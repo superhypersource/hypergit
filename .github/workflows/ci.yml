@@ -1,13 +1,23 @@
 name: CI
 
 on:
-  pull_request:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  typescript-and-cli:
+  node:
+    name: Node.js typecheck, test & build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -24,21 +34,32 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test TypeScript, shared secret vectors, and CLI
+      - name: Run tests
         run: npm test
 
-      - name: Build web and CLI
-        run: npm run build:all
+      - name: Build
+        run: npm run build
 
-  rust-core:
+  rust:
+    name: Rust core tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            rust/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
 
-      - name: Run Rust unit and shared secret vector tests
-        working-directory: rust
-        run: cargo test
+      - name: Run Rust tests
+        run: cargo test --manifest-path rust/Cargo.toml
