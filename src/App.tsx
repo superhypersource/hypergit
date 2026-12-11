@@ -115,6 +115,16 @@ export function App() {
     setView('mcp');
   }, []);
 
+  const handleSelectCommit = useCallback((sha: string) => {
+    setSelectedSha(sha);
+    setSelectedFile(null);
+    setMobilePane('diff');
+  }, []);
+
+  const handleRunCliGraph = useCallback(() => {
+    openActionInMcp('branch_graph');
+  }, [openActionInMcp]);
+
   const stepCommit = useCallback(
     (delta: number) => {
       const idx = repo.commits.findIndex((c) => c.sha === selectedSha);
@@ -609,12 +619,8 @@ export function App() {
                 branches={repo.branches}
                 headSha={repo.headSha}
                 selectedSha={effectiveSelectedCommit.sha}
-                onSelectCommit={(sha) => {
-                  setSelectedSha(sha);
-                  setSelectedFile(null);
-                  setMobilePane('diff');
-                }}
-                onRunCliGraph={() => openActionInMcp('branch_graph')}
+                onSelectCommit={handleSelectCommit}
+                onRunCliGraph={handleRunCliGraph}
               />
             </div>
 
