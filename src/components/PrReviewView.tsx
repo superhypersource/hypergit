@@ -16,7 +16,7 @@ export function PrReviewView({
   headCommit,
   secretRemediated,
   onToggleSecretRemediation,
-  onRunCliPrReview
+  onRunCliPrReview,
 }: PrReviewViewProps) {
   const [comments, setComments] = useState<PrReviewComment[]>(repo.pr.comments);
   const [draftBody, setDraftBody] = useState('');
@@ -31,20 +31,20 @@ export function PrReviewView({
         ...f,
         hunks: f.hunks.map((h) => ({
           ...h,
-          lines: h.lines.filter((l) => !l.content.includes('DEV_RELAY_TOKEN'))
-        }))
-      }))
+          lines: h.lines.filter((l) => !l.content.includes('DEV_RELAY_TOKEN')),
+        })),
+      })),
     };
   }, [headCommit, secretRemediated]);
 
   const secretReport = useMemo(
     () => analyzeSecretRisk(effectiveCommit.files, { commitSha: effectiveCommit.shortSha }),
-    [effectiveCommit]
+    [effectiveCommit],
   );
 
   const report = useMemo(
     () => evaluatePrReview(repo, effectiveCommit, secretReport),
-    [repo, effectiveCommit, secretReport]
+    [repo, effectiveCommit, secretReport],
   );
 
   const submitComment = () => {
@@ -59,9 +59,9 @@ export function PrReviewView({
         line: 1,
         severity: 'note',
         body,
-        timestamp: 'just now'
+        timestamp: 'just now',
       },
-      ...prev
+      ...prev,
     ]);
     setDraftBody('');
   };
@@ -187,12 +187,14 @@ export function PrReviewView({
                       border: '1px solid var(--hg-border-subtle)',
                       display: 'flex',
                       justifyContent: 'space-between',
-                      gap: 10
+                      gap: 10,
                     }}
                   >
                     <div>
                       <div style={{ fontWeight: 600, fontSize: 12.5 }}>{gate.label}</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--hg-text-secondary)', marginTop: 2 }}>
+                      <div
+                        style={{ fontSize: 11.5, color: 'var(--hg-text-secondary)', marginTop: 2 }}
+                      >
                         {gate.detail}
                       </div>
                     </div>
@@ -239,7 +241,7 @@ export function PrReviewView({
                   background: 'var(--hg-bg-void)',
                   border: '1px solid var(--hg-border-default)',
                   fontSize: 12,
-                  resize: 'vertical'
+                  resize: 'vertical',
                 }}
               />
               <button
@@ -260,7 +262,7 @@ export function PrReviewView({
                     padding: '9px 10px',
                     borderRadius: 6,
                     background: 'var(--hg-bg-void)',
-                    border: '1px solid var(--hg-border-subtle)'
+                    border: '1px solid var(--hg-border-subtle)',
                   }}
                 >
                   <div
@@ -269,15 +271,20 @@ export function PrReviewView({
                       display: 'flex',
                       justifyContent: 'space-between',
                       fontSize: 11,
-                      color: 'var(--hg-text-muted)'
+                      color: 'var(--hg-text-muted)',
                     }}
                   >
-                    <span style={{ color: c.role === 'agent' ? 'var(--hg-cyan)' : 'var(--hg-violet)' }}>
+                    <span
+                      style={{ color: c.role === 'agent' ? 'var(--hg-cyan)' : 'var(--hg-violet)' }}
+                    >
                       {c.author} ({c.role})
                     </span>
                     <span>{c.timestamp}</span>
                   </div>
-                  <div className="mono" style={{ fontSize: 10.5, color: 'var(--hg-text-dim)', marginTop: 2 }}>
+                  <div
+                    className="mono"
+                    style={{ fontSize: 10.5, color: 'var(--hg-text-dim)', marginTop: 2 }}
+                  >
                     {c.file}:{c.line}
                   </div>
                   <div style={{ marginTop: 4, fontSize: 12, color: 'var(--hg-text-primary)' }}>

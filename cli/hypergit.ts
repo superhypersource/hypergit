@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { createServer } from 'node:http';
+import { startMcpServer } from '../mcp/server.js';
 import { executeHyperAction } from '../src/core/engine.js';
 import type { ActionParams, HyperActionName, RepoSnapshot } from '../src/core/types.js';
-import { startMcpServer } from '../mcp/server.js';
 import { createSnapshotLoader, loadRepoSnapshot } from './gitLoader.js';
 
 function printHelp(): void {
@@ -94,12 +94,12 @@ function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: n
               demo: options.demo,
               stagedOnly: parsed.params?.stagedOnly,
               base: parsed.params?.base,
-              head: parsed.params?.head
+              head: parsed.params?.head,
             });
             const result = executeHyperAction(
               snapshot,
               parsed.action ?? 'inspect_repo',
-              parsed.params ?? {}
+              parsed.params ?? {},
             );
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify(result));
@@ -118,7 +118,7 @@ function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: n
 
   server.listen(options.port, '127.0.0.1', () => {
     process.stdout.write(
-      `hypergit bridge listening on http://127.0.0.1:${options.port} (repo: ${options.repoPath ?? process.cwd()})\n`
+      `hypergit bridge listening on http://127.0.0.1:${options.port} (repo: ${options.repoPath ?? process.cwd()})\n`,
     );
   });
 }
@@ -151,7 +151,7 @@ async function main(): Promise<void> {
     diff: 'visual_diff',
     graph: 'branch_graph',
     'pr-review': 'pr_review',
-    'secret-check': 'secret_check'
+    'secret-check': 'secret_check',
   };
 
   const action = actionMap[subcommand];
@@ -170,7 +170,7 @@ async function main(): Promise<void> {
     limit: limitRaw ? Number(limitRaw) : undefined,
     base: getFlagValue(argv, '--base'),
     head: getFlagValue(argv, '--head'),
-    stagedOnly: argv.includes('--staged')
+    stagedOnly: argv.includes('--staged'),
   };
 
   const snapshot = await loadRepoSnapshot({
@@ -178,7 +178,7 @@ async function main(): Promise<void> {
     demo,
     stagedOnly: params.stagedOnly,
     base: params.base,
-    head: params.head
+    head: params.head,
   });
   const result = executeHyperAction(snapshot, action, params);
 

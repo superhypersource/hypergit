@@ -48,9 +48,7 @@ fn is_word_byte(b: u8) -> bool {
 }
 
 fn is_ignored_candidate(candidate: &str) -> bool {
-    candidate.contains("****")
-        || candidate.contains("EXAMPLE")
-        || candidate.contains("PLACEHOLDER")
+    candidate.contains("****") || candidate.contains("EXAMPLE") || candidate.contains("PLACEHOLDER")
 }
 
 fn has_left_word_boundary(bytes: &[u8], pos: usize) -> bool {
@@ -531,7 +529,12 @@ mod tests {
             let hits = scan_text_for_secrets(&vector.input);
             let actual: Vec<(String, String)> = hits
                 .iter()
-                .map(|h| (h.rule_id.to_string(), severity_label(h.severity).to_string()))
+                .map(|h| {
+                    (
+                        h.rule_id.to_string(),
+                        severity_label(h.severity).to_string(),
+                    )
+                })
                 .collect();
             assert_eq!(
                 actual, vector.expected,

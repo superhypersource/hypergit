@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
+import { createSnapshotLoader } from '../cli/gitLoader.js';
 import { executeHyperAction } from '../src/core/engine.js';
 import type { ActionParams, HyperActionName } from '../src/core/types.js';
-import { createSnapshotLoader } from '../cli/gitLoader.js';
 
 interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -20,9 +20,12 @@ export const MCP_TOOL_DEFINITIONS = [
       type: 'object',
       properties: {
         repoPath: { type: 'string', description: 'Optional local path to a Git repository.' },
-        demo: { type: 'boolean', description: 'Use built-in superhypersource/hypergit demo dataset.' }
-      }
-    }
+        demo: {
+          type: 'boolean',
+          description: 'Use built-in superhypersource/hypergit demo dataset.',
+        },
+      },
+    },
   },
   {
     name: 'hypergit_visual_diff',
@@ -31,9 +34,9 @@ export const MCP_TOOL_DEFINITIONS = [
       type: 'object',
       properties: {
         rev: { type: 'string', description: 'Commit SHA prefix or branch ref.' },
-        file: { type: 'string', description: 'Optional file path filter.' }
-      }
-    }
+        file: { type: 'string', description: 'Optional file path filter.' },
+      },
+    },
   },
   {
     name: 'hypergit_branch_graph',
@@ -41,9 +44,9 @@ export const MCP_TOOL_DEFINITIONS = [
     inputSchema: {
       type: 'object',
       properties: {
-        limit: { type: 'number', description: 'Maximum commit nodes to return.' }
-      }
-    }
+        limit: { type: 'number', description: 'Maximum commit nodes to return.' },
+      },
+    },
   },
   {
     name: 'hypergit_pr_review',
@@ -52,22 +55,23 @@ export const MCP_TOOL_DEFINITIONS = [
       type: 'object',
       properties: {
         base: { type: 'string', description: 'Base branch ref.' },
-        head: { type: 'string', description: 'Head branch ref.' }
-      }
-    }
+        head: { type: 'string', description: 'Head branch ref.' },
+      },
+    },
   },
   {
     name: 'hypergit_secret_check',
-    description: 'Scan commit diff or provided code snippet for leaked tokens and high-entropy secrets.',
+    description:
+      'Scan commit diff or provided code snippet for leaked tokens and high-entropy secrets.',
     inputSchema: {
       type: 'object',
       properties: {
         rev: { type: 'string', description: 'Optional commit SHA prefix to scan.' },
         snippet: { type: 'string', description: 'Optional inline text snippet to scan.' },
-        stagedOnly: { type: 'boolean', description: 'Restrict check to staged changes.' }
-      }
-    }
-  }
+        stagedOnly: { type: 'boolean', description: 'Restrict check to staged changes.' },
+      },
+    },
+  },
 ];
 
 const TOOL_TO_ACTION: Record<string, HyperActionName> = {
@@ -75,7 +79,7 @@ const TOOL_TO_ACTION: Record<string, HyperActionName> = {
   hypergit_visual_diff: 'visual_diff',
   hypergit_branch_graph: 'branch_graph',
   hypergit_pr_review: 'pr_review',
-  hypergit_secret_check: 'secret_check'
+  hypergit_secret_check: 'secret_check',
 };
 
 function sendMessage(msg: unknown): void {
@@ -97,7 +101,7 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
       sendMessage({
         jsonrpc: '2.0',
         id: null,
-        error: { code: -32700, message: 'Parse error: invalid JSON-RPC payload' }
+        error: { code: -32700, message: 'Parse error: invalid JSON-RPC payload' },
       });
       return;
     }
@@ -117,9 +121,9 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
             name: 'hypergit-mcp',
             version: '0.1.0',
             organization: 'superhypersource',
-            license: 'AGPL-3.0-or-later'
-          }
-        }
+            license: 'AGPL-3.0-or-later',
+          },
+        },
       });
       return;
     }
@@ -128,7 +132,7 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
       sendMessage({
         jsonrpc: '2.0',
         id: req.id ?? null,
-        result: { tools: MCP_TOOL_DEFINITIONS }
+        result: { tools: MCP_TOOL_DEFINITIONS },
       });
       return;
     }
@@ -144,8 +148,8 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
           id: req.id ?? null,
           result: {
             isError: true,
-            content: [{ type: 'text', text: `Unknown MCP tool: ${toolName}` }]
-          }
+            content: [{ type: 'text', text: `Unknown MCP tool: ${toolName}` }],
+          },
         });
         return;
       }
@@ -157,7 +161,7 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
         base: typeof toolArgs.base === 'string' ? toolArgs.base : undefined,
         head: typeof toolArgs.head === 'string' ? toolArgs.head : undefined,
         stagedOnly: typeof toolArgs.stagedOnly === 'boolean' ? toolArgs.stagedOnly : undefined,
-        snippet: typeof toolArgs.snippet === 'string' ? toolArgs.snippet : undefined
+        snippet: typeof toolArgs.snippet === 'string' ? toolArgs.snippet : undefined,
       };
 
       const requestId = req.id ?? null;
@@ -167,7 +171,7 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
           demo: typeof toolArgs.demo === 'boolean' ? toolArgs.demo : defaults.demo,
           stagedOnly: params.stagedOnly,
           base: params.base,
-          head: params.head
+          head: params.head,
         })
         .then((snapshot) => {
           const result = executeHyperAction(snapshot, action, params);
@@ -176,15 +180,15 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
             id: requestId,
             result: {
               content: [{ type: 'text', text: result.tuiText }],
-              structuredContent: result
-            }
+              structuredContent: result,
+            },
           });
         })
         .catch((err: unknown) => {
           sendMessage({
             jsonrpc: '2.0',
             id: requestId,
-            error: { code: -32603, message: (err as Error).message }
+            error: { code: -32603, message: (err as Error).message },
           });
         });
       return;
@@ -194,7 +198,7 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
       sendMessage({
         jsonrpc: '2.0',
         id: req.id,
-        error: { code: -32601, message: `Method not found: ${req.method}` }
+        error: { code: -32601, message: `Method not found: ${req.method}` },
       });
     }
   });

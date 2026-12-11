@@ -1,4 +1,4 @@
-import { GRAPH_COLORS, analyzeSecretRisk, computeGraphLanes } from '../core/engine';
+import { analyzeSecretRisk, computeGraphLanes, GRAPH_COLORS } from '../core/engine';
 import type { BranchRef, CommitNode } from '../core/types';
 import { BranchIcon } from './Icons';
 
@@ -20,7 +20,7 @@ export function BranchGraph({
   headSha,
   selectedSha,
   onSelectCommit,
-  onRunCliGraph
+  onRunCliGraph,
 }: BranchGraphProps) {
   const rows = computeGraphLanes(commits);
   const maxLaneCount = Math.max(2, ...rows.map((r) => r.maxLanes));
@@ -67,7 +67,7 @@ export function BranchGraph({
                   height: 7,
                   borderRadius: '50%',
                   background: color,
-                  boxShadow: b.isHead ? `0 0 8px ${color}` : undefined
+                  boxShadow: b.isHead ? `0 0 8px ${color}` : undefined,
                 }}
               />
               <span>{b.name}</span>
@@ -84,33 +84,33 @@ export function BranchGraph({
           const isSelected = row.commit.sha === selectedSha;
           const isHead = row.commit.sha === headSha;
           const nodeColor = GRAPH_COLORS[row.colorIndex];
-          const secretScan = analyzeSecretRisk(row.commit.files, { commitSha: row.commit.shortSha });
+          const secretScan = analyzeSecretRisk(row.commit.files, {
+            commitSha: row.commit.shortSha,
+          });
           const cx = row.lane * LANE_WIDTH + 12;
           const cy = ROW_HEIGHT / 2;
 
           return (
-            <div
+            <button
+              type="button"
               key={row.commit.sha}
-              role="button"
-              tabIndex={0}
               className={`hg-graph-row ${isSelected ? 'selected' : ''}`}
               onClick={() => onSelectCommit(row.commit.sha)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onSelectCommit(row.commit.sha);
-                }
-              }}
             >
               <div className="hg-graph-svg-cell" style={{ width: svgWidth }}>
-                <svg width={svgWidth} height={ROW_HEIGHT} viewBox={`0 0 ${svgWidth} ${ROW_HEIGHT}`}>
+                <svg
+                  aria-hidden="true"
+                  width={svgWidth}
+                  height={ROW_HEIGHT}
+                  viewBox={`0 0 ${svgWidth} ${ROW_HEIGHT}`}
+                >
                   {/* Active vertical rails passing through */}
                   {row.activeLanes.map((tipSha, laneIdx) => {
                     if (!tipSha) return null;
                     const x = laneIdx * LANE_WIDTH + 12;
                     return (
                       <line
-                        key={`${row.commit.sha}-rail-${laneIdx}`}
+                        key={`${row.commit.sha}-rail-${tipSha}`}
                         x1={x}
                         y1={laneIdx === row.lane ? cy : 0}
                         x2={x}
@@ -213,7 +213,7 @@ export function BranchGraph({
                   ))}
                 </div>
               </div>
-            </div>
+            </button>
           );
         })}
       </div>

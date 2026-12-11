@@ -1,0 +1,44 @@
+#!/usr/bin/env sh
+set -eu
+
+STAGED_FILES=$(git diff --cached --name-only --diff-filter=ACMR)
+if [ -z "$STAGED_FILES" ]; then
+  exit 0
+fi
+
+# 1. Biome lint & format check on staged JS/TS/JSON/CSS files
+BIOME_FILES=$(printf '%s\n' "$STAGED_FILES" | grep -E '\.(js|jsx|mjs|cjs|ts|tsx|mts|cts|json|jsonc|css)$' || true)
+if [ -n "$BIOME_FILES" ]; then
+  if [ ! -x "./node_modules/.bin/biome" ]; then
+    echo "pre-commit: Biome is not installed. Run 'npm ci' first." >&2
+    exit 1
+  fi
+  printf '%s\n' "$BIOME_FILES" | tr '\n' '\0' | xargs -0 ./node_modules/.bin/biome check --no-errors-on-unmatched --files-ignore-unknown=true || {
+    echo "" >&2
+    echo "pre-commit: Biome check failed on staged files." >&2
+    echo "Fix formatting/lint issues with: npx biome check --write ." >&2
+    exit 1
+  }
+fi
+
+# 2. Rust format check on staged Rust files
+RUST_FILES=$(printf '%s\n' "$STAGED_FILES" | grep -E '^rust/.*\.rs$' || true)
+if [ -n "$RUST_FILES" ]; then
+  cargo fmt --manifest-path rust/Cargo.toml --check || {
+    echo "" >&2
+    echo "pre-commit: Rust formatting check failed." >&2
+    echo "Fix formatting with: cargo fmt --manifest-path rust/Cargo.toml" >&2
+    exit 1
+  }
+fi
+
+# 3. Scan staged diffs for secrets with hypergit secret-check --staged
+if [ ! -f "./dist-cli/cli/hypergit.js" ]; then
+  npm run build:cli >/dev/null
+fi
+node ./dist-cli/cli/hypergit.js secret-check --staged || {
+  echo "" >&2
+  echo "pre-commit: hypergit secret-check --staged failed. Remove any secrets before committing." >&2
+  echo "Re-run locally with: npm run secret-check:staged" >&2
+  exit 1
+}

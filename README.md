@@ -54,6 +54,7 @@ npx serve dist
 ```
 
 ### Workbench Shortcuts
+
 - `Cmd/Ctrl + K` or `/` — Open Command Palette
 - `1`–`4` — Switch between **Workbench (Graph & Diff)**, **PR Gates**, **Secret Check**, and **MCP Console**
 - `j` / `k` — Step commits · `d` — Toggle Split/Unified diff · `t` — Toggle TUI Mirror · `?` — Keyboard map

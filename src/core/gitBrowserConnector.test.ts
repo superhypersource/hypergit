@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import {
-  clearGitHubCache,
-  connectGitHubOrg,
-  connectGitHubRepo
-} from './gitBrowserConnector.js';
+import { clearGitHubCache, connectGitHubOrg, connectGitHubRepo } from './gitBrowserConnector.js';
 
 interface RecordedCall {
   url: string;
@@ -23,11 +19,11 @@ function makeCommits(repoName: string, count = 8) {
       author: {
         name: 'Hyper Dev',
         email: 'dev@superhypersource.org',
-        date: new Date(Date.now() - idx * 3600_000).toISOString()
+        date: new Date(Date.now() - idx * 3600_000).toISOString(),
       },
-      verification: { verified: idx === 0 }
+      verification: { verified: idx === 0 },
     },
-    author: { login: 'hyperdev' }
+    author: { login: 'hyperdev' },
   }));
 }
 
@@ -45,10 +41,10 @@ function buildMockGitHubFetch(repoNames: string[], options?: { support304?: bool
           full_name: `superhypersource/${name}`,
           default_branch: 'main',
           license: { spdx_id: 'AGPL-3.0' },
-          owner: { login: 'superhypersource' }
+          owner: { login: 'superhypersource' },
         },
         branches: [
-          { name: 'main', commit: { sha: `${name.slice(0, 4).padEnd(4, '0')}${'0'.repeat(36)}` } }
+          { name: 'main', commit: { sha: `${name.slice(0, 4).padEnd(4, '0')}${'0'.repeat(36)}` } },
         ],
         commits: makeCommits(name, 8),
         pulls: [
@@ -58,15 +54,16 @@ function buildMockGitHubFetch(repoNames: string[], options?: { support304?: bool
             body: 'Automated PR summary',
             base: { ref: 'main' },
             head: { ref: 'feat/update' },
-            user: { login: 'hyperdev' }
-          }
-        ]
-      }
-    ])
+            user: { login: 'hyperdev' },
+          },
+        ],
+      },
+    ]),
   );
 
   const mockFetch: typeof fetch = async (input, init) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const url =
+      typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     const rawHeaders = (init?.headers ?? {}) as Record<string, string>;
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(rawHeaders)) {
@@ -83,7 +80,7 @@ function buildMockGitHubFetch(repoNames: string[], options?: { support304?: bool
         headers: new Headers({ etag: existingEtag }),
         json: async () => {
           throw new Error('res.json() must not be called on 304 Not Modified');
-        }
+        },
       } as unknown as Response;
     }
 
@@ -91,7 +88,9 @@ function buildMockGitHubFetch(repoNames: string[], options?: { support304?: bool
     if (url.startsWith('https://api.github.com/users/superhypersource/repos')) {
       payload = repoNames.map((name) => ({ full_name: `superhypersource/${name}` }));
     } else {
-      const repoMatch = /^https:\/\/api\.github\.com\/repos\/superhypersource\/([^/?]+)(.*)$/.exec(url);
+      const repoMatch = /^https:\/\/api\.github\.com\/repos\/superhypersource\/([^/?]+)(.*)$/.exec(
+        url,
+      );
       if (repoMatch) {
         const [, name, rest] = repoMatch;
         const fixture = repoMap.get(name);
@@ -115,9 +114,10 @@ function buildMockGitHubFetch(repoNames: string[], options?: { support304?: bool
                   status: 'modified',
                   additions: 2,
                   deletions: 1,
-                  patch: '@@ -1,2 +1,3 @@\n-export const v = 1;\n+export const v = 2;\n+export const ok = true;'
-                }
-              ]
+                  patch:
+                    '@@ -1,2 +1,3 @@\n-export const v = 1;\n+export const v = 2;\n+export const ok = true;',
+                },
+              ],
             };
           }
         }
@@ -134,8 +134,8 @@ function buildMockGitHubFetch(repoNames: string[], options?: { support304?: bool
       status: 200,
       headers: {
         'content-type': 'application/json',
-        etag
-      }
+        etag,
+      },
     });
   };
 
@@ -155,7 +155,7 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
     Object.defineProperty(globalThis, 'sessionStorage', {
       value: originalSessionStorage,
       configurable: true,
-      writable: true
+      writable: true,
     });
     clearGitHubCache();
   });
@@ -236,8 +236,8 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
       new Response(JSON.stringify({ message: 'API rate limit exceeded' }), {
         status: 403,
         headers: {
-          'x-ratelimit-reset': String(futureResetSec)
-        }
+          'x-ratelimit-reset': String(futureResetSec),
+        },
       })) as typeof fetch;
 
     await assert.rejects(
@@ -249,7 +249,7 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
         assert.match(err.message, /optional GitHub token/i);
         assert.match(err.message, /local folder/i);
         return true;
-      }
+      },
     );
   });
 
@@ -266,12 +266,12 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
       removeItem() {},
       setItem() {
         throw new Error('QuotaExceededError');
-      }
+      },
     };
     Object.defineProperty(globalThis, 'sessionStorage', {
       value: throwingStorage,
       configurable: true,
-      writable: true
+      writable: true,
     });
 
     const repoNames = Array.from({ length: 22 }, (_, i) => `repo-${i}`);

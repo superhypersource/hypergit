@@ -1,4 +1,4 @@
-@import '../design/tokens.css';
+@import "../design/tokens.css";
 
 *,
 *::before,
@@ -65,7 +65,6 @@ button {
 .hg-shell {
   display: flex;
   flex-direction: column;
-  height: 100vh;
   height: 100dvh;
   width: 100%;
   background:
@@ -194,7 +193,10 @@ button {
   border-radius: var(--hg-radius-md);
   color: var(--hg-text-secondary);
   font-size: 12px;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease,
+    background 0.14s ease;
 }
 
 .hg-cmd-trigger:hover {
@@ -337,7 +339,9 @@ button {
   background: var(--hg-bg-void);
   border: 1px solid var(--hg-border-subtle);
   text-align: left;
-  transition: border-color 0.14s ease, background 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease;
 }
 
 .hg-kpi-card:hover {
@@ -681,7 +685,9 @@ button {
   border: 1px solid var(--hg-border-default);
   background: var(--hg-bg-elevated);
   color: var(--hg-text-secondary);
-  transition: border-color 0.12s ease, color 0.12s ease;
+  transition:
+    border-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .hg-ref-chip:hover,
@@ -1015,7 +1021,9 @@ button {
   background: var(--hg-bg-elevated);
   border: 1px solid var(--hg-border-default);
   border-radius: var(--hg-radius-lg);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(34, 211, 238, 0.12);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(34, 211, 238, 0.12);
   overflow: hidden;
   display: flex;
   flex-direction: column;

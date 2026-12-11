@@ -9,7 +9,7 @@ import type {
   CommitNode,
   DiffFile,
   RepoSnapshot,
-  WorkingTreeEntry
+  WorkingTreeEntry,
 } from '../src/core/types.js';
 
 const execFileAsync = promisify(execFile);
@@ -75,7 +75,7 @@ async function runGit(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await execFileAsync('git', args, {
     cwd,
     encoding: 'utf8',
-    maxBuffer: GIT_META_MAX_BUFFER
+    maxBuffer: GIT_META_MAX_BUFFER,
   });
   return stdout.trimEnd();
 }
@@ -84,7 +84,7 @@ async function runGitStreaming(cwd: string, args: string[], maxBytes: number): P
   return new Promise<string>((resolvePromise, rejectPromise) => {
     const child = spawn('git', args, {
       cwd,
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
 
     const stdoutChunks: Buffer[] = [];
@@ -112,8 +112,8 @@ async function runGitStreaming(cwd: string, args: string[], maxBytes: number): P
         child.kill('SIGTERM');
         finishReject(
           new DiffLoadError(
-            `Git diff size exceeded limit of ${maxBytes} bytes while running: git ${args.join(' ')}`
-          )
+            `Git diff size exceeded limit of ${maxBytes} bytes while running: git ${args.join(' ')}`,
+          ),
         );
         return;
       }
@@ -137,8 +137,8 @@ async function runGitStreaming(cwd: string, args: string[], maxBytes: number): P
         const stderrText = Buffer.concat(stderrChunks).toString('utf8').trim();
         finishReject(
           new DiffLoadError(
-            `git ${args.join(' ')} failed with exit code ${code}${stderrText ? `: ${stderrText}` : ''}`
-          )
+            `git ${args.join(' ')} failed with exit code ${code}${stderrText ? `: ${stderrText}` : ''}`,
+          ),
         );
         return;
       }
@@ -202,7 +202,9 @@ function classifyLicenseText(content: string): string | null {
     }
     return 'BSD-2-Clause';
   }
-  if (normalized.includes('this is free and unencumbered software released into the public domain')) {
+  if (
+    normalized.includes('this is free and unencumbered software released into the public domain')
+  ) {
     return 'Unlicense';
   }
 
@@ -234,7 +236,7 @@ async function detectPackageMetadataLicense(root: string): Promise<string | null
 }
 
 export async function detectRepoLicense(
-  root: string
+  root: string,
 ): Promise<{ license: string; licenseFile: string | null }> {
   const candidates = [
     'license',
@@ -242,7 +244,7 @@ export async function detectRepoLicense(
     'license.txt',
     'copying',
     'copying.md',
-    'copying.txt'
+    'copying.txt',
   ];
 
   try {
@@ -298,7 +300,9 @@ function splitBatchedCommitPatches(rawLogPatches: string): Map<string, string> {
   return patchBySha;
 }
 
-async function findGitLocations(startDir: string): Promise<{ repoRoot: string; gitDir: string } | null> {
+async function findGitLocations(
+  startDir: string,
+): Promise<{ repoRoot: string; gitDir: string } | null> {
   let currentDir: string;
   try {
     currentDir = await realpath(resolve(startDir));
@@ -413,12 +417,12 @@ async function computeSnapshotCacheKey(repoPath?: string): Promise<SnapshotCache
             return 'no-index';
           }
           throw err;
-        })
+        }),
     ]);
 
     return {
       repoRoot: locations.repoRoot,
-      key: `${locations.repoRoot}\0${headToken}\0${indexToken}`
+      key: `${locations.repoRoot}\0${headToken}\0${indexToken}`,
     };
   } catch {
     return null;
@@ -429,21 +433,21 @@ async function loadBranchRangeDiff(
   root: string,
   baseRef: string,
   headRef: string,
-  maxDiffBytes: number
+  maxDiffBytes: number,
 ): Promise<DiffFile[]> {
   // Verify both refs resolve to valid commits so invalid refs fail closed immediately.
   try {
     await runGit(root, ['rev-parse', '--verify', `${baseRef}^{commit}`]);
   } catch (err) {
     throw new DiffLoadError(
-      `Invalid base ref "${baseRef}": ${err instanceof Error ? err.message : String(err)}`
+      `Invalid base ref "${baseRef}": ${err instanceof Error ? err.message : String(err)}`,
     );
   }
   try {
     await runGit(root, ['rev-parse', '--verify', `${headRef}^{commit}`]);
   } catch (err) {
     throw new DiffLoadError(
-      `Invalid head ref "${headRef}": ${err instanceof Error ? err.message : String(err)}`
+      `Invalid head ref "${headRef}": ${err instanceof Error ? err.message : String(err)}`,
     );
   }
 
@@ -451,7 +455,7 @@ async function loadBranchRangeDiff(
     const rawRangeDiff = await runGitStreaming(
       root,
       ['diff', '--unified=3', '--no-color', '--no-ext-diff', `${baseRef}...${headRef}`],
-      maxDiffBytes
+      maxDiffBytes,
     );
     return parseUnifiedDiff(rawRangeDiff);
   } catch (err) {
@@ -460,7 +464,7 @@ async function loadBranchRangeDiff(
       const rawTwoDot = await runGitStreaming(
         root,
         ['diff', '--unified=3', '--no-color', '--no-ext-diff', `${baseRef}..${headRef}`],
-        maxDiffBytes
+        maxDiffBytes,
       );
       return parseUnifiedDiff(rawTwoDot);
     }
@@ -491,12 +495,12 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
 
   const [headBranchRaw, headShaRaw, statusOut, branchOut, licenseInfo] = await Promise.all([
     runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() =>
-      runGit(root, ['symbolic-ref', '--short', 'HEAD']).catch(() => 'HEAD')
+      runGit(root, ['symbolic-ref', '--short', 'HEAD']).catch(() => 'HEAD'),
     ),
     runGit(root, ['rev-parse', 'HEAD']).catch(() => ''),
     runGit(root, ['--no-optional-locks', 'status', '--porcelain']),
     runGit(root, ['for-each-ref', '--format=%(refname:short)|%(objectname)|%(HEAD)', 'refs/heads']),
-    detectRepoLicense(root)
+    detectRepoLicense(root),
   ]);
 
   const hasHeadCommit = headShaRaw.length > 0;
@@ -504,25 +508,34 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
   const headSha = hasHeadCommit ? headShaRaw : '0000000000000000000000000000000000000000';
 
   const workingTree: WorkingTreeEntry[] = statusOut
-    ? statusOut.split(/\r?\n/).filter(Boolean).map((line) => {
-        const code = line.slice(0, 2);
-        const filePath = line.slice(3).trim();
-        const status: WorkingTreeEntry['status'] =
-          code.startsWith('?') ? 'untracked' : code[0] !== ' ' ? 'staged' : 'modified';
-        return { path: filePath, status, additions: 0, deletions: 0 };
-      })
+    ? statusOut
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => {
+          const code = line.slice(0, 2);
+          const filePath = line.slice(3).trim();
+          const status: WorkingTreeEntry['status'] = code.startsWith('?')
+            ? 'untracked'
+            : code[0] !== ' '
+              ? 'staged'
+              : 'modified';
+          return { path: filePath, status, additions: 0, deletions: 0 };
+        })
     : [];
 
   const branches: BranchRef[] = branchOut
-    ? branchOut.split(/\r?\n/).filter(Boolean).map((row, idx) => {
-        const [name, sha, headFlag] = row.split('|');
-        return {
-          name,
-          sha,
-          isHead: headFlag === '*',
-          laneColorIndex: idx % 6
-        };
-      })
+    ? branchOut
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((row, idx) => {
+          const [name, sha, headFlag] = row.split('|');
+          return {
+            name,
+            sha,
+            isHead: headFlag === '*',
+            laneColorIndex: idx % 6,
+          };
+        })
     : [{ name: headBranch, sha: headSha, isHead: true, laneColorIndex: 0 }];
 
   const defaultBranch = branches.some((b) => b.name === 'main')
@@ -534,55 +547,68 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
   const needCommitPatches = hasHeadCommit && !options.stagedOnly && !options.base && !options.head;
 
   const [logOut, batchedPatchesOut, stagedFiles, prRangeFiles] = await Promise.all([
-    hasHeadCommit ? runGit(root, ['log', '-n', '12', `--format=${logFormat}`]) : Promise.resolve(''),
+    hasHeadCommit
+      ? runGit(root, ['log', '-n', '12', `--format=${logFormat}`])
+      : Promise.resolve(''),
     needCommitPatches
       ? runGitStreaming(
           root,
           ['log', '-n', '5', '-p', '--cc', '--unified=3', `--format=${COMMIT_PATCH_MARKER}%H`],
-          maxDiffBytes
+          maxDiffBytes,
         )
       : Promise.resolve(''),
     options.stagedOnly
       ? runGitStreaming(
           root,
           ['diff', '--cached', '--unified=3', '--no-color', '--no-ext-diff'],
-          maxDiffBytes
+          maxDiffBytes,
         ).then((raw) => parseUnifiedDiff(raw))
       : Promise.resolve(undefined),
     options.base || options.head
-      ? loadBranchRangeDiff(root, options.base ?? defaultBranch, options.head ?? 'HEAD', maxDiffBytes)
-      : Promise.resolve(undefined)
+      ? loadBranchRangeDiff(
+          root,
+          options.base ?? defaultBranch,
+          options.head ?? 'HEAD',
+          maxDiffBytes,
+        )
+      : Promise.resolve(undefined),
   ]);
 
   const patchBySha = splitBatchedCommitPatches(batchedPatchesOut);
   const commits: CommitNode[] = logOut
-    ? logOut.split(/\r?\n/).filter(Boolean).map((line, index) => {
-        const [sha, parentsRaw, author, email, timestamp, relativeTime, subject, refsRaw] =
-          line.split('\x1f');
-        const parents = parentsRaw ? parentsRaw.split(' ').filter(Boolean) : [];
-        const refs = refsRaw
-          ? refsRaw.split(',').map((r) => r.trim()).filter(Boolean)
-          : [];
-        const rawPatch = index < 5 ? (patchBySha.get(sha) ?? '') : '';
-        const files = parseUnifiedDiff(rawPatch);
-        const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
-        const totalDeletions = files.reduce((s, f) => s + f.deletions, 0);
-        return {
-          sha,
-          shortSha: sha.slice(0, 7),
-          parents,
-          author,
-          authorHandle: `@${email.split('@')[0] || author.toLowerCase().replace(/\s+/g, '-')}`,
-          timestamp,
-          relativeTime,
-          subject,
-          refs,
-          signed: false,
-          files,
-          totalAdditions,
-          totalDeletions
-        };
-      })
+    ? logOut
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line, index) => {
+          const [sha, parentsRaw, author, email, timestamp, relativeTime, subject, refsRaw] =
+            line.split('\x1f');
+          const parents = parentsRaw ? parentsRaw.split(' ').filter(Boolean) : [];
+          const refs = refsRaw
+            ? refsRaw
+                .split(',')
+                .map((r) => r.trim())
+                .filter(Boolean)
+            : [];
+          const rawPatch = index < 5 ? (patchBySha.get(sha) ?? '') : '';
+          const files = parseUnifiedDiff(rawPatch);
+          const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
+          const totalDeletions = files.reduce((s, f) => s + f.deletions, 0);
+          return {
+            sha,
+            shortSha: sha.slice(0, 7),
+            parents,
+            author,
+            authorHandle: `@${email.split('@')[0] || author.toLowerCase().replace(/\s+/g, '-')}`,
+            timestamp,
+            relativeTime,
+            subject,
+            refs,
+            signed: false,
+            files,
+            totalAdditions,
+            totalDeletions,
+          };
+        })
     : [];
 
   const fallbackCommit: CommitNode = {
@@ -598,7 +624,7 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
     signed: false,
     files: [],
     totalAdditions: 0,
-    totalDeletions: 0
+    totalDeletions: 0,
   };
 
   const resolvedBaseRef = options.base ?? defaultBranch;
@@ -625,10 +651,10 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
       headRef: resolvedHeadRef,
       author: commits[0]?.author ?? 'local',
       summary: 'Local Git repository inspection via hypergit CLI/MCP adapter.',
-      comments: []
+      comments: [],
     },
     stagedFiles,
-    prRangeFiles
+    prRangeFiles,
   };
 }
 
@@ -689,7 +715,7 @@ export function createSnapshotLoader(config: SnapshotLoaderOptions = {}): Snapsh
             cache.set(key, {
               repoRoot,
               snapshot,
-              expiresAt: completedAt + ttlMs
+              expiresAt: completedAt + ttlMs,
             });
           }
           return snapshot;
@@ -697,7 +723,7 @@ export function createSnapshotLoader(config: SnapshotLoaderOptions = {}): Snapsh
         (err) => {
           inFlight.delete(key);
           throw err;
-        }
+        },
       );
 
       inFlight.set(key, requestPromise);
@@ -707,6 +733,6 @@ export function createSnapshotLoader(config: SnapshotLoaderOptions = {}): Snapsh
     clear(): void {
       cache.clear();
       inFlight.clear();
-    }
+    },
   };
 }

@@ -15,46 +15,46 @@ const ACTION_CATALOG: { id: HyperActionName; cli: string; mcp: string; desc: str
     id: 'inspect_repo',
     cli: 'hypergit inspect --json',
     mcp: 'hypergit_inspect_repo',
-    desc: 'HEAD, branches, license, and working tree status'
+    desc: 'HEAD, branches, license, and working tree status',
   },
   {
     id: 'visual_diff',
     cli: 'hypergit diff <rev> --tui',
     mcp: 'hypergit_visual_diff',
-    desc: 'Structured hunk diff and file statistics'
+    desc: 'Structured hunk diff and file statistics',
   },
   {
     id: 'branch_graph',
     cli: 'hypergit graph --tui',
     mcp: 'hypergit_branch_graph',
-    desc: 'Deterministic topological DAG lane graph'
+    desc: 'Deterministic topological DAG lane graph',
   },
   {
     id: 'pr_review',
     cli: 'hypergit pr-review --json',
     mcp: 'hypergit_pr_review',
-    desc: 'Risk matrix, blast radius, and automated PR gates'
+    desc: 'Risk matrix, blast radius, and automated PR gates',
   },
   {
     id: 'secret_check',
     cli: 'hypergit secret-check --json',
     mcp: 'hypergit_secret_check',
-    desc: 'Shannon entropy and pattern leak scanner'
-  }
+    desc: 'Shannon entropy and pattern leak scanner',
+  },
 ];
 
 export function McpConsoleView({
   repo,
   selectedAction,
   onSelectAction,
-  selectedSha
+  selectedSha,
 }: McpConsoleViewProps) {
   const [outputTab, setOutputTab] = useState<'tui' | 'mcp' | 'agents'>('mcp');
   const [agentTarget, setAgentTarget] = useState<'opencode' | 'REA' | 'Gemini CLI'>('opencode');
 
   const result = useMemo(
     () => executeHyperAction(repo, selectedAction, { rev: selectedSha.slice(0, 7) }),
-    [repo, selectedAction, selectedSha]
+    [repo, selectedAction, selectedSha],
   );
 
   const mcpRequestJson = useMemo(
@@ -69,13 +69,13 @@ export function McpConsoleView({
             arguments:
               selectedAction === 'visual_diff' || selectedAction === 'secret_check'
                 ? { rev: selectedSha.slice(0, 7), demo: true }
-                : { demo: true }
-          }
+                : { demo: true },
+          },
         },
         null,
-        2
+        2,
       ),
-    [result.mcpTool, selectedAction, selectedSha]
+    [result.mcpTool, selectedAction, selectedSha],
   );
 
   const mcpResponseJson = useMemo(
@@ -86,19 +86,19 @@ export function McpConsoleView({
           id: 42,
           result: {
             content: [{ type: 'text', text: result.tuiText }],
-            structuredContent: result.data
-          }
+            structuredContent: result.data,
+          },
         },
         null,
-        2
+        2,
       ),
-    [result]
+    [result],
   );
 
   const agentConfigSnippet = useMemo(() => {
     const serverEntry = {
       command: 'node',
-      args: ['dist-cli/mcp/server.js', '--repo', '.']
+      args: ['dist-cli/mcp/server.js', '--repo', '.'],
     };
     if (agentTarget === 'opencode') {
       return JSON.stringify({ mcp: { hypergit: { type: 'local', ...serverEntry } } }, null, 2);
@@ -124,10 +124,10 @@ export function McpConsoleView({
               </span>
             </div>
             <div style={{ fontSize: 12, color: 'var(--hg-text-secondary)', marginTop: 4 }}>
-              Every Git action executes through the shared <span className="mono">src/core/engine.ts</span>{' '}
-              runtime—identical across the Web UI, Node CLI, and stdio MCP server for{' '}
-              <span className="mono">opencode</span>, <span className="mono">REA</span>, and{' '}
-              <span className="mono">Gemini CLI</span>.
+              Every Git action executes through the shared{' '}
+              <span className="mono">src/core/engine.ts</span> runtime—identical across the Web UI,
+              Node CLI, and stdio MCP server for <span className="mono">opencode</span>,{' '}
+              <span className="mono">REA</span>, and <span className="mono">Gemini CLI</span>.
             </div>
           </div>
 
@@ -157,7 +157,7 @@ export function McpConsoleView({
                       padding: '10px 12px',
                       borderRadius: 6,
                       background: active ? 'var(--hg-cyan-soft)' : 'var(--hg-bg-void)',
-                      border: `1px solid ${active ? 'var(--hg-cyan)' : 'var(--hg-border-subtle)'}`
+                      border: `1px solid ${active ? 'var(--hg-cyan)' : 'var(--hg-border-subtle)'}`,
                     }}
                   >
                     <div
@@ -166,13 +166,16 @@ export function McpConsoleView({
                         justifyContent: 'space-between',
                         alignItems: 'center',
                         gap: 8,
-                        flexWrap: 'wrap'
+                        flexWrap: 'wrap',
                       }}
                     >
                       <span className="mono" style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}>
                         {item.mcp}
                       </span>
-                      <span className="mono" style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>
+                      <span
+                        className="mono"
+                        style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}
+                      >
                         $ {item.cli}
                       </span>
                     </div>
@@ -192,7 +195,7 @@ export function McpConsoleView({
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 flexWrap: 'wrap',
-                gap: 8
+                gap: 8,
               }}
             >
               <div className="hg-nav-tabs">

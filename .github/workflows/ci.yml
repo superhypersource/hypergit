@@ -5,7 +5,41 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
+  lint-and-secrets:
+    name: Lint, format, and secret check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Biome lint
+        run: npm run lint
+
+      - name: Biome format check
+        run: npm run format:check
+
+      - name: Build CLI for secret check
+        run: npm run build:cli
+
+      - name: Secret check (staged and recent commits)
+        run: |
+          node ./dist-cli/cli/hypergit.js secret-check --staged
+          node ./dist-cli/cli/hypergit.js secret-check
+
   typescript-and-cli:
     runs-on: ubuntu-latest
     steps:
@@ -38,6 +72,16 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check Rust formatting
+        working-directory: rust
+        run: cargo fmt --check
+
+      - name: Run Clippy
+        working-directory: rust
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: Run Rust unit and shared secret vector tests
         working-directory: rust

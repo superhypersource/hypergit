@@ -27,7 +27,7 @@ describe('TypeScript secret scanner shared vector parity', () => {
       const report = analyzeSecretRisk([], { rawSnippet: input });
       const actual = report.findings.map((f) => ({
         ruleId: f.ruleId,
-        severity: f.severity
+        severity: f.severity,
       }));
 
       assert.deepEqual(actual, vector.expected);
@@ -35,12 +35,12 @@ describe('TypeScript secret scanner shared vector parity', () => {
       for (const finding of report.findings) {
         assert.ok(
           finding.redactedPreview.includes('****'),
-          `Expected redacted preview for ${vector.id}`
+          `Expected redacted preview for ${vector.id}`,
         );
       }
 
       const hasBlocking = vector.expected.some(
-        (e) => e.severity === 'CRITICAL' || e.severity === 'HIGH'
+        (e) => e.severity === 'CRITICAL' || e.severity === 'HIGH',
       );
       assert.equal(report.passed, !hasBlocking);
     });

@@ -12,12 +12,12 @@ const cliEntry = resolve(currentDir, 'hypergit.js');
 function runCli(args: string[], env?: Record<string, string>) {
   const res = spawnSync(process.execPath, [cliEntry, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, ...env }
+    env: { ...process.env, ...env },
   });
   return {
     status: res.status,
     stdout: res.stdout ?? '',
-    stderr: res.stderr ?? ''
+    stderr: res.stderr ?? '',
   };
 }
 
@@ -30,8 +30,8 @@ function git(cwd: string, args: string[]) {
       GIT_AUTHOR_NAME: 'Test Dev',
       GIT_AUTHOR_EMAIL: 'test@example.com',
       GIT_COMMITTER_NAME: 'Test Dev',
-      GIT_COMMITTER_EMAIL: 'test@example.com'
-    }
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    },
   });
 }
 
@@ -46,7 +46,11 @@ describe('hypergit CLI safety gates and diff loading', () => {
     const res = runCli(['secret-check', '--demo', '--json']);
     assert.equal(res.status, 1, `expected exit code 1, got ${res.status}; stderr=${res.stderr}`);
     const parsed = JSON.parse(res.stdout) as {
-      data: { passed: boolean; criticalCount: number; findings: Array<{ redactedPreview: string }> };
+      data: {
+        passed: boolean;
+        criticalCount: number;
+        findings: Array<{ redactedPreview: string }>;
+      };
     };
     assert.equal(parsed.data.passed, false);
     assert.ok(parsed.data.criticalCount >= 1);
@@ -104,7 +108,7 @@ describe('hypergit CLI safety gates and diff loading', () => {
     try {
       writeFileSync(
         join(repoDir, 'LICENSE'),
-        'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy.\n'
+        'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy.\n',
       );
       writeFileSync(join(repoDir, 'index.ts'), 'export const v = 1;\n');
       git(repoDir, ['add', 'LICENSE', 'index.ts']);
@@ -123,8 +127,21 @@ describe('hypergit CLI safety gates and diff loading', () => {
       git(repoDir, ['add', 'docs.md']);
       git(repoDir, ['commit', '-m', 'commit 2 clean docs']);
 
-      const res = runCli(['pr-review', '--repo', repoDir, '--base', 'main', '--head', 'HEAD', '--json']);
-      assert.equal(res.status, 1, `expected exit 1 on secret in earlier range commit, stderr=${res.stderr}`);
+      const res = runCli([
+        'pr-review',
+        '--repo',
+        repoDir,
+        '--base',
+        'main',
+        '--head',
+        'HEAD',
+        '--json',
+      ]);
+      assert.equal(
+        res.status,
+        1,
+        `expected exit 1 on secret in earlier range commit, stderr=${res.stderr}`,
+      );
       const parsed = JSON.parse(res.stdout) as {
         data: {
           baseRef: string;
@@ -189,10 +206,9 @@ describe('hypergit CLI safety gates and diff loading', () => {
       assert.ok(parsed.data.scannedLines > repeats);
 
       // Enforcing a smaller diff byte limit must fail closed with exit 1 and a clear size error.
-      const failClosed = runCli(
-        ['secret-check', '--repo', repoDir, '--staged', '--json'],
-        { HYPERGIT_MAX_DIFF_BYTES: String(256 * 1024) }
-      );
+      const failClosed = runCli(['secret-check', '--repo', repoDir, '--staged', '--json'], {
+        HYPERGIT_MAX_DIFF_BYTES: String(256 * 1024),
+      });
       assert.equal(failClosed.status, 1);
       assert.match(failClosed.stderr, /exceeded limit/i);
     } finally {

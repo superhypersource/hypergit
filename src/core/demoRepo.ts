@@ -1,12 +1,12 @@
-import type { CommitNode, RepoSnapshot } from './types.js';
 import { parseUnifiedDiff } from './engine.js';
+import type { CommitNode, RepoSnapshot } from './types.js';
 
 const DEMO_GH_TOKEN = ['ghp_', '9xHyperOpenSourceDemoToken2026AbCd'].join('');
 
 function buildCommit(
   input: Omit<CommitNode, 'shortSha' | 'files' | 'totalAdditions' | 'totalDeletions'> & {
     rawDiff: string;
-  }
+  },
 ): CommitNode {
   const files = parseUnifiedDiff(input.rawDiff);
   const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
@@ -25,7 +25,7 @@ function buildCommit(
     signed: input.signed,
     files,
     totalAdditions,
-    totalDeletions
+    totalDeletions,
   };
 }
 
@@ -78,11 +78,14 @@ diff --git a/src/core/engine.ts b/src/core/engine.ts
      repo.commits[0];
 +  // Parity guarantee: same TUI & JSON envelope returned to Web, CLI, and MCP
    return { action, repo: repo.fullName, cliCommand: '', mcpTool: '', executionMs: 1, tuiText: '', data: targetCommit };
- }`
+ }`,
   }),
   buildCommit({
     sha: '7c1d4029a8f2c11b90e4a12f7e8d9c01a3b455d2',
-    parents: ['5e2b9104c3a1e98f01b2c3d4e5f60718293a4b5c', '4b8e1102d9c7a65e32f1098b76a54321fedcba98'],
+    parents: [
+      '5e2b9104c3a1e98f01b2c3d4e5f60718293a4b5c',
+      '4b8e1102d9c7a65e32f1098b76a54321fedcba98',
+    ],
     author: 'REA Agent',
     authorHandle: '@rea-agent',
     timestamp: '2026-12-10T20:02:00Z',
@@ -103,7 +106,7 @@ new file mode 100644
 +pub fn assign_lanes(commits: &[CommitInput]) -> Vec<usize> {
 +    // Phase 2 native N-API target for 100k-commit DAGs
 +    commits.iter().enumerate().map(|(idx, _)| idx % 4).collect()
-+}`
++}`,
   }),
   buildCommit({
     sha: '4b8e1102d9c7a65e32f1098b76a54321fedcba98',
@@ -131,7 +134,7 @@ new file mode 100644
 +        let p = (c as f64) / len;
 +        acc - p * p.log2()
 +    })
- }`
+ }`,
   }),
   buildCommit({
     sha: '5e2b9104c3a1e98f01b2c3d4e5f60718293a4b5c',
@@ -155,7 +158,7 @@ new file mode 100644
 +      ))}
      </div>
    );
- }`
+ }`,
   }),
   buildCommit({
     sha: '3d9a7741b2c4e6f80123456789abcdef01234567',
@@ -174,7 +177,7 @@ new file mode 100644
    if (raw.length <= 8) return '****';
 -  return raw.slice(0, 6) + '****';
 +  return \`\${raw.slice(0, 4)}****\${raw.slice(-4)}\`;
- }`
+ }`,
   }),
   buildCommit({
     sha: '2a6f0098e1d2c3b4a5968778695a4b3c2d1e0f9a',
@@ -201,7 +204,7 @@ new file mode 100644
 +    "void": "#050608",
 +    "cyan": "#22d3ee"
 +  }
-+}`
++}`,
   }),
   buildCommit({
     sha: '19c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6',
@@ -223,7 +226,7 @@ new file mode 100644
 +const [subcommand = 'inspect', ...flags] = process.argv.slice(2);
 +const wantsJson = flags.includes('--json');
 +const result = executeHyperAction(repo, mapSubcommand(subcommand));
-+process.stdout.write(wantsJson ? JSON.stringify(result.data, null, 2) : result.tuiText + '\\n');`
++process.stdout.write(wantsJson ? JSON.stringify(result.data, null, 2) : result.tuiText + '\\n');`,
   }),
   buildCommit({
     sha: '08b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5',
@@ -244,8 +247,8 @@ new file mode 100644
 +
 +- Radical Copyleft (AGPLv3)
 +- Agent & Human Parity (CLI + MCP)
-+- Obsidian Speed, Zero Bloat`
-  })
++- Obsidian Speed, Zero Bloat`,
+  }),
 ];
 
 const REA_BUS_COMMITS: CommitNode[] = [
@@ -268,7 +271,7 @@ const REA_BUS_COMMITS: CommitNode[] = [
 +    throw new Error('Zero compatible MCP capabilities negotiated');
 +  }
    return { protocol: '2025-03-26', matched };
- }`
+ }`,
   }),
   buildCommit({
     sha: 'd2a78190b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6',
@@ -289,7 +292,7 @@ new file mode 100644
 +import { negotiateCapabilities } from '../src/negotiate.js';
 +
 +const res = negotiateCapabilities(['hypergit_visual_diff'], ['hypergit_visual_diff', 'hypergit_secret_check']);
-+assert.equal(res.matched.length, 1);`
++assert.equal(res.matched.length, 1);`,
   }),
   buildCommit({
     sha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
@@ -308,8 +311,8 @@ new file mode 100644
 @@ -0,0 +1,3 @@
 +# rea-agent-bus
 +
-+Zero-overhead capability router for superhypersource coding agents.`
-  })
++Zero-overhead capability router for superhypersource coding agents.`,
+  }),
 ];
 
 export const DEMO_REPOS: RepoSnapshot[] = [
@@ -326,13 +329,32 @@ export const DEMO_REPOS: RepoSnapshot[] = [
     workingTree: [
       { path: 'mcp/server.ts', status: 'staged', additions: 22, deletions: 0 },
       { path: 'src/core/engine.ts', status: 'modified', additions: 4, deletions: 1 },
-      { path: 'rust/src/graph.rs', status: 'untracked', additions: 14, deletions: 0 }
+      { path: 'rust/src/graph.rs', status: 'untracked', additions: 14, deletions: 0 },
     ],
     branches: [
-      { name: 'feat/mcp-stdio', sha: HYPERGIT_COMMITS[0].sha, isHead: true, ahead: 3, behind: 0, laneColorIndex: 0 },
+      {
+        name: 'feat/mcp-stdio',
+        sha: HYPERGIT_COMMITS[0].sha,
+        isHead: true,
+        ahead: 3,
+        behind: 0,
+        laneColorIndex: 0,
+      },
       { name: 'main', sha: HYPERGIT_COMMITS[5].sha, ahead: 0, behind: 0, laneColorIndex: 2 },
-      { name: 'feat/rust-dag-phase2', sha: HYPERGIT_COMMITS[1].sha, ahead: 2, behind: 1, laneColorIndex: 1 },
-      { name: 'fix/secret-entropy', sha: HYPERGIT_COMMITS[4].sha, ahead: 1, behind: 0, laneColorIndex: 3 }
+      {
+        name: 'feat/rust-dag-phase2',
+        sha: HYPERGIT_COMMITS[1].sha,
+        ahead: 2,
+        behind: 1,
+        laneColorIndex: 1,
+      },
+      {
+        name: 'fix/secret-entropy',
+        sha: HYPERGIT_COMMITS[4].sha,
+        ahead: 1,
+        behind: 0,
+        laneColorIndex: 3,
+      },
     ],
     commits: HYPERGIT_COMMITS,
     pr: {
@@ -352,7 +374,7 @@ export const DEMO_REPOS: RepoSnapshot[] = [
           line: 15,
           severity: 'blocker',
           body: 'HYP-SEC-001 triggered: literal GitHub token detected in DEV_RELAY_TOKEN. Replace with env lookup before merge.',
-          timestamp: '8m ago'
+          timestamp: '8m ago',
         },
         {
           id: 'c-2',
@@ -362,10 +384,10 @@ export const DEMO_REPOS: RepoSnapshot[] = [
           line: 192,
           severity: 'note',
           body: 'Verified CLI --json and MCP structuredContent schemas are byte-identical across all 5 actions.',
-          timestamp: '6m ago'
-        }
-      ]
-    }
+          timestamp: '6m ago',
+        },
+      ],
+    },
   },
   {
     id: 'rea-agent-bus',
@@ -379,8 +401,15 @@ export const DEMO_REPOS: RepoSnapshot[] = [
     dirtyCount: 0,
     workingTree: [],
     branches: [
-      { name: 'feat/capability-negotiation', sha: REA_BUS_COMMITS[0].sha, isHead: true, ahead: 1, behind: 0, laneColorIndex: 0 },
-      { name: 'main', sha: REA_BUS_COMMITS[1].sha, ahead: 0, behind: 0, laneColorIndex: 2 }
+      {
+        name: 'feat/capability-negotiation',
+        sha: REA_BUS_COMMITS[0].sha,
+        isHead: true,
+        ahead: 1,
+        behind: 0,
+        laneColorIndex: 0,
+      },
+      { name: 'main', sha: REA_BUS_COMMITS[1].sha, ahead: 0, behind: 0, laneColorIndex: 2 },
     ],
     commits: REA_BUS_COMMITS,
     pr: {
@@ -389,7 +418,8 @@ export const DEMO_REPOS: RepoSnapshot[] = [
       baseRef: 'main',
       headRef: 'feat/capability-negotiation',
       author: 'REA Agent',
-      summary: 'Adds strict MCP capability matching and replay verification for multi-agent tool handoffs.',
+      summary:
+        'Adds strict MCP capability matching and replay verification for multi-agent tool handoffs.',
       comments: [
         {
           id: 'c-bus-1',
@@ -399,9 +429,9 @@ export const DEMO_REPOS: RepoSnapshot[] = [
           line: 7,
           severity: 'suggestion',
           body: 'All secret gates and replay checks passed cleanly. Ready for fast-forward merge into main.',
-          timestamp: '22m ago'
-        }
-      ]
-    }
-  }
+          timestamp: '22m ago',
+        },
+      ],
+    },
+  },
 ];

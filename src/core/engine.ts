@@ -13,7 +13,7 @@ import type {
   RepoSnapshot,
   SecretFinding,
   SecretScanReport,
-  SecretSeverity
+  SecretSeverity,
 } from './types.js';
 
 export const GRAPH_COLORS = [
@@ -22,7 +22,7 @@ export const GRAPH_COLORS = [
   '#34d399', // emerald (fix/verify)
   '#fbbf24', // amber (rust/core)
   '#fb7185', // rose (alert/hotfix)
-  '#60a5fa'  // blue (release)
+  '#60a5fa', // blue (release)
 ];
 
 /**
@@ -30,7 +30,9 @@ export const GRAPH_COLORS = [
  */
 export function computeGraphLanes(commits: CommitNode[]): GraphRow[] {
   const indexBySha = new Map<string, number>();
-  commits.forEach((c, idx) => indexBySha.set(c.sha, idx));
+  for (let idx = 0; idx < commits.length; idx++) {
+    indexBySha.set(commits[idx].sha, idx);
+  }
 
   const activeTips: (string | null)[] = [];
   const rows: GraphRow[] = [];
@@ -83,7 +85,7 @@ export function computeGraphLanes(commits: CommitNode[]): GraphRow[] {
           toLane: resolvedToLane,
           toRow,
           colorIndex: (parentIdx === 0 ? lane : resolvedToLane) % GRAPH_COLORS.length,
-          isMerge: parentIdx > 0
+          isMerge: parentIdx > 0,
         } satisfies GraphEdge;
       })
       .filter((e): e is GraphEdge => e !== null);
@@ -95,7 +97,7 @@ export function computeGraphLanes(commits: CommitNode[]): GraphRow[] {
       maxLanes: Math.max(activeTips.length, lane + 1),
       activeLanes: [...activeTips],
       edges,
-      colorIndex: lane % GRAPH_COLORS.length
+      colorIndex: lane % GRAPH_COLORS.length,
     });
   }
 
@@ -138,7 +140,7 @@ export function parseUnifiedDiff(rawDiff: string): DiffFile[] {
         language: detectLanguage(path),
         additions: 0,
         deletions: 0,
-        hunks: []
+        hunks: [],
       };
       currentHunk = null;
       continue;
@@ -168,7 +170,7 @@ export function parseUnifiedDiff(rawDiff: string): DiffFile[] {
         oldCount: Number(hunkMatch[2] ?? '1'),
         newStart: newLine,
         newCount: Number(hunkMatch[4] ?? '1'),
-        lines: []
+        lines: [],
       };
       currentFile.hunks.push(currentHunk);
       continue;
@@ -181,7 +183,7 @@ export function parseUnifiedDiff(rawDiff: string): DiffFile[] {
         type: 'add',
         oldLine: null,
         newLine: newLine++,
-        content: line.slice(1)
+        content: line.slice(1),
       };
       currentHunk.lines.push(diffLine);
       currentFile.additions++;
@@ -190,7 +192,7 @@ export function parseUnifiedDiff(rawDiff: string): DiffFile[] {
         type: 'del',
         oldLine: oldLine++,
         newLine: null,
-        content: line.slice(1)
+        content: line.slice(1),
       };
       currentHunk.lines.push(diffLine);
       currentFile.deletions++;
@@ -199,7 +201,7 @@ export function parseUnifiedDiff(rawDiff: string): DiffFile[] {
         type: 'context',
         oldLine: oldLine++,
         newLine: newLine++,
-        content: line.startsWith(' ') ? line.slice(1) : line
+        content: line.startsWith(' ') ? line.slice(1) : line,
       };
       currentHunk.lines.push(diffLine);
     }
@@ -243,60 +245,69 @@ const SECRET_RULES: SecretRule[] = [
     title: 'GitHub Personal Access Token',
     severity: 'CRITICAL',
     regex: /\bgh[pousr]_[A-Za-z0-9_]{16,}\b/g,
-    remediation: 'Revoke token in GitHub Settings and load via process.env.GITHUB_TOKEN.'
+    remediation: 'Revoke token in GitHub Settings and load via process.env.GITHUB_TOKEN.',
   },
   {
     ruleId: 'HYP-SEC-002',
     title: 'AWS Access Key Identifier',
     severity: 'CRITICAL',
     regex: /\bAKIA[0-9A-Z]{16}\b/g,
-    remediation: 'Rotate IAM credentials immediately and use short-lived OIDC/STS roles.'
+    remediation: 'Rotate IAM credentials immediately and use short-lived OIDC/STS roles.',
   },
   {
     ruleId: 'HYP-SEC-003',
     title: 'Live API Secret Key',
     severity: 'CRITICAL',
     regex: /\bsk_live_[A-Za-z0-9]{16,}\b/g,
-    remediation: 'Remove hardcoded live key from diff and store in local encrypted vault.'
+    remediation: 'Remove hardcoded live key from diff and store in local encrypted vault.',
   },
   {
     ruleId: 'HYP-SEC-004',
     title: 'Google / Gemini API Key Pattern',
     severity: 'HIGH',
     regex: /\bAIza[0-9A-Za-z\-_]{20,}\b/g,
-    remediation: 'Move API key to runtime environment variable and restrict key scope.'
+    remediation: 'Move API key to runtime environment variable and restrict key scope.',
   },
   {
     ruleId: 'HYP-SEC-005',
     title: 'PEM Private Key Material',
     severity: 'CRITICAL',
     regex: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g,
-    remediation: 'Never commit private key material; use ssh-agent or external KMS.'
+    remediation: 'Never commit private key material; use ssh-agent or external KMS.',
   },
   {
     ruleId: 'HYP-SEC-006',
     title: 'High-Entropy Credential Assignment',
     severity: 'WARN',
-    regex: /(?:API_KEY|SECRET|TOKEN|AUTH_TOKEN|PASSWORD)\s*[:=]\s*["']([A-Za-z0-9+/_=-]{20,})["']/gi,
-    remediation: 'Replace literal credential with env placeholder (e.g. ${HYPERGIT_TOKEN}).'
-  }
+    regex:
+      /(?:API_KEY|SECRET|TOKEN|AUTH_TOKEN|PASSWORD)\s*[:=]\s*["']([A-Za-z0-9+/_=-]{20,})["']/gi,
+    remediation: 'Replace literal credential with env placeholder (e.g. ${HYPERGIT_TOKEN}).',
+  },
 ];
 
 function scanLineForSecrets(
   lineText: string,
   file: string,
   lineNo: number,
-  commitSha?: string
+  commitSha?: string,
 ): SecretFinding[] {
   const hits: SecretFinding[] = [];
   for (const rule of SECRET_RULES) {
     rule.regex.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = rule.regex.exec(lineText)) !== null) {
+    let match = rule.regex.exec(lineText);
+    while (match !== null) {
       const candidate = match[1] ?? match[0];
       const entropy = shannonEntropy(candidate);
-      if (rule.ruleId === 'HYP-SEC-006' && entropy < 3.4) continue;
-      if (candidate.includes('****') || candidate.includes('EXAMPLE') || candidate.includes('PLACEHOLDER')) {
+      if (rule.ruleId === 'HYP-SEC-006' && entropy < 3.4) {
+        match = rule.regex.exec(lineText);
+        continue;
+      }
+      if (
+        candidate.includes('****') ||
+        candidate.includes('EXAMPLE') ||
+        candidate.includes('PLACEHOLDER')
+      ) {
+        match = rule.regex.exec(lineText);
         continue;
       }
       hits.push({
@@ -309,8 +320,9 @@ function scanLineForSecrets(
         entropy,
         redactedPreview: redactSecret(candidate),
         remediation: rule.remediation,
-        commitSha
+        commitSha,
       });
+      match = rule.regex.exec(lineText);
     }
   }
   return hits;
@@ -318,7 +330,7 @@ function scanLineForSecrets(
 
 export function analyzeSecretRisk(
   files: DiffFile[],
-  options?: { commitSha?: string; rawSnippet?: string }
+  options?: { commitSha?: string; rawSnippet?: string },
 ): SecretScanReport {
   const findings: SecretFinding[] = [];
   let scannedLines = 0;
@@ -353,7 +365,7 @@ export function analyzeSecretRisk(
     criticalCount,
     highCount,
     warnCount,
-    findings
+    findings,
   };
 }
 
@@ -361,7 +373,7 @@ export function evaluatePrReview(
   repo: RepoSnapshot,
   commit: CommitNode,
   secretReport: SecretScanReport,
-  options?: { files?: DiffFile[]; baseRef?: string; headRef?: string; secretDurationMs?: number }
+  options?: { files?: DiffFile[]; baseRef?: string; headRef?: string; secretDurationMs?: number },
 ): PrReviewReport {
   const files = options?.files ?? commit.files;
   const baseRef = options?.baseRef ?? repo.pr.baseRef;
@@ -378,7 +390,7 @@ export function evaluatePrReview(
   const blastRadius = Array.from(scopeMap.entries()).map(([scope, v]) => ({
     scope,
     files: v.files,
-    delta: v.delta
+    delta: v.delta,
   }));
 
   const normalizedLicense = repo.license.trim();
@@ -398,7 +410,7 @@ export function evaluatePrReview(
       detail: secretReport.passed
         ? `0 high/critical secrets across ${secretReport.scannedLines} lines`
         : `${secretReport.criticalCount} critical, ${secretReport.highCount} high-severity secret leak(s) detected`,
-      durationMs: options?.secretDurationMs ?? 0
+      durationMs: options?.secretDurationMs ?? 0,
     },
     {
       id: 'gate-ts',
@@ -407,16 +419,14 @@ export function evaluatePrReview(
       detail: tsCheck
         ? tsCheck.detail
         : 'Unverified — TypeScript typecheck was not executed in this run',
-      durationMs: tsCheck ? tsCheck.durationMs : 0
+      durationMs: tsCheck ? tsCheck.durationMs : 0,
     },
     {
       id: 'gate-rust',
       label: 'Rust Phase 2 Core Ready Check',
       status: rustCheck ? rustCheck.status : 'skip',
-      detail: rustCheck
-        ? rustCheck.detail
-        : 'Unverified — cargo test was not executed in this run',
-      durationMs: rustCheck ? rustCheck.durationMs : 0
+      detail: rustCheck ? rustCheck.detail : 'Unverified — cargo test was not executed in this run',
+      durationMs: rustCheck ? rustCheck.durationMs : 0,
     },
     {
       id: 'gate-oss',
@@ -427,8 +437,8 @@ export function evaluatePrReview(
           ? `Detected ${normalizedLicense} from ${repo.licenseFile}`
           : `Detected ${normalizedLicense} from repository metadata`
         : 'No LICENSE file or SPDX license metadata detected in repository',
-      durationMs: 0
-    }
+      durationMs: 0,
+    },
   ];
 
   const hasFailedGate = gates.some((g) => g.status === 'fail');
@@ -456,7 +466,7 @@ export function evaluatePrReview(
     deletions,
     gates,
     blastRadius,
-    comments: repo.pr.comments
+    comments: repo.pr.comments,
   };
 }
 
@@ -466,19 +476,24 @@ export function evaluatePrReview(
 export function renderTuiOutput(
   action: HyperActionName,
   repo: RepoSnapshot,
-  payload: unknown
+  payload: unknown,
 ): string {
   const divider = '─'.repeat(72);
 
   if (action === 'inspect_repo') {
     const branches = repo.branches
-      .map((b) => `  ${b.isHead ? '*' : ' '} ${b.name.padEnd(24)} ${b.sha.slice(0, 7)}  ${b.ahead ? `+${b.ahead}` : ''} ${b.behind ? `-${b.behind}` : ''}`.trimEnd())
+      .map((b) =>
+        `  ${b.isHead ? '*' : ' '} ${b.name.padEnd(24)} ${b.sha.slice(0, 7)}  ${b.ahead ? `+${b.ahead}` : ''} ${b.behind ? `-${b.behind}` : ''}`.trimEnd(),
+      )
       .join('\n');
     const wt =
       repo.workingTree.length === 0
         ? '  (clean working tree)'
         : repo.workingTree
-            .map((w) => `  [${w.status.toUpperCase().padEnd(9)}] ${w.path.padEnd(34)} +${w.additions} -${w.deletions}`)
+            .map(
+              (w) =>
+                `  [${w.status.toUpperCase().padEnd(9)}] ${w.path.padEnd(34)} +${w.additions} -${w.deletions}`,
+            )
             .join('\n');
     return [
       `┌─ HYPERGIT INSPECT :: ${repo.fullName} (${repo.license}) ─┐`,
@@ -488,7 +503,7 @@ export function renderTuiOutput(
       branches,
       divider,
       'WORKING TREE:',
-      wt
+      wt,
     ].join('\n');
   }
 
@@ -514,7 +529,7 @@ export function renderTuiOutput(
     const out: string[] = [
       `┌─ HYPERGIT DIFF :: ${commit.shortSha} ${commit.subject} ─┐`,
       `Author: ${commit.author} | +${commit.totalAdditions} -${commit.totalDeletions}`,
-      divider
+      divider,
     ];
     for (const file of files.slice(0, 4)) {
       out.push(`diff --git a/${file.path} b/${file.path} (+${file.additions} -${file.deletions})`);
@@ -534,13 +549,15 @@ export function renderTuiOutput(
     const lines = [
       `┌─ HYPERGIT SECRET GATE :: ${report.passed ? 'PASS' : 'BLOCKED'} ─┐`,
       `Scanned: ${report.scannedFiles} file(s), ${report.scannedLines} line(s) | Critical: ${report.criticalCount} | High: ${report.highCount} | Warn: ${report.warnCount}`,
-      divider
+      divider,
     ];
     if (report.findings.length === 0) {
       lines.push('  ✓ Zero leaked tokens or high-entropy secrets detected.');
     } else {
       for (const f of report.findings) {
-        lines.push(`  [${f.severity}] ${f.ruleId} ${f.file}:${f.line} -> ${f.redactedPreview} (H=${f.entropy})`);
+        lines.push(
+          `  [${f.severity}] ${f.ruleId} ${f.file}:${f.line} -> ${f.redactedPreview} (H=${f.entropy})`,
+        );
         lines.push(`     Fix: ${f.remediation}`);
       }
     }
@@ -550,7 +567,8 @@ export function renderTuiOutput(
   // pr_review
   const pr = payload as PrReviewReport;
   const gateLines = pr.gates.map(
-    (g) => `  [${g.status.toUpperCase().padEnd(4)}] ${g.label} (${g.durationMs}ms)\n         ${g.detail}`
+    (g) =>
+      `  [${g.status.toUpperCase().padEnd(4)}] ${g.label} (${g.durationMs}ms)\n         ${g.detail}`,
   );
   return [
     `┌─ HYPERGIT PR #${pr.number} :: ${pr.title} ─┐`,
@@ -558,19 +576,20 @@ export function renderTuiOutput(
     `Delta: ${pr.filesChanged} file(s), +${pr.additions} -${pr.deletions}`,
     divider,
     'AUTOMATED GATES:',
-    ...gateLines
+    ...gateLines,
   ].join('\n');
 }
 
 export function executeHyperAction(
   repo: RepoSnapshot,
   action: HyperActionName,
-  params: ActionParams = {}
+  params: ActionParams = {},
 ): HyperActionResult {
   const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const targetCommit =
-    repo.commits.find((c) => params.rev && (c.sha.startsWith(params.rev) || c.refs.includes(params.rev))) ??
-    repo.commits[0];
+    repo.commits.find(
+      (c) => params.rev && (c.sha.startsWith(params.rev) || c.refs.includes(params.rev)),
+    ) ?? repo.commits[0];
 
   let data: unknown;
   let cliCommand = '';
@@ -587,7 +606,7 @@ export function executeHyperAction(
         headSha: repo.headSha,
         dirtyCount: repo.dirtyCount,
         branches: repo.branches,
-        workingTree: repo.workingTree
+        workingTree: repo.workingTree,
       };
       break;
     }
@@ -614,8 +633,8 @@ export function executeHyperAction(
           refs: r.commit.refs,
           subject: r.commit.subject,
           author: r.commit.authorHandle,
-          relativeTime: r.commit.relativeTime
-        }))
+          relativeTime: r.commit.relativeTime,
+        })),
       };
       break;
     }
@@ -624,7 +643,7 @@ export function executeHyperAction(
         params.stagedOnly && repo.stagedFiles !== undefined ? repo.stagedFiles : targetCommit.files;
       const report = analyzeSecretRisk(filesToScan, {
         commitSha: params.stagedOnly ? undefined : targetCommit.shortSha,
-        rawSnippet: params.snippet
+        rawSnippet: params.snippet,
       });
       cliCommand = `hypergit secret-check${params.stagedOnly ? ' --staged' : ''} --json`;
       mcpTool = 'hypergit_secret_check';
@@ -634,20 +653,23 @@ export function executeHyperAction(
     case 'pr_review': {
       const baseRef = params.base ?? repo.pr.baseRef;
       const headRef = params.head ?? repo.pr.headRef;
-      const filesToReview = repo.prRangeFiles !== undefined ? repo.prRangeFiles : targetCommit.files;
+      const filesToReview =
+        repo.prRangeFiles !== undefined ? repo.prRangeFiles : targetCommit.files;
       const secretStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const secretReport = analyzeSecretRisk(filesToReview, {
-        commitSha: repo.prRangeFiles !== undefined ? undefined : targetCommit.shortSha
+        commitSha: repo.prRangeFiles !== undefined ? undefined : targetCommit.shortSha,
       });
       const secretDurationMs = Math.max(
         0,
-        Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - secretStart)
+        Math.round(
+          (typeof performance !== 'undefined' ? performance.now() : Date.now()) - secretStart,
+        ),
       );
       const prReport = evaluatePrReview(repo, targetCommit, secretReport, {
         files: filesToReview,
         baseRef,
         headRef,
-        secretDurationMs
+        secretDurationMs,
       });
       cliCommand = `hypergit pr-review --base ${baseRef} --head ${headRef} --json`;
       mcpTool = 'hypergit_pr_review';
@@ -664,6 +686,6 @@ export function executeHyperAction(
     mcpTool,
     executionMs: Math.max(1, Number((end - start).toFixed(2))),
     tuiText: renderTuiOutput(action, repo, data),
-    data
+    data,
   };
 }

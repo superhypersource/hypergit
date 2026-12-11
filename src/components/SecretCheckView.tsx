@@ -10,22 +10,24 @@ interface SecretCheckViewProps {
 
 export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckViewProps) {
   const [probeInput, setProbeInput] = useState(
-    'const HYPERGIT_ENV = process.env.HYPERGIT_TOKEN;\n// Paste a config line or key snippet here to test Shannon entropy + rule matching.'
+    'const HYPERGIT_ENV = process.env.HYPERGIT_TOKEN;\n// Paste a config line or key snippet here to test Shannon entropy + rule matching.',
   );
 
   const commitReport = useMemo(
     () => analyzeSecretRisk(commit.files, { commitSha: commit.shortSha }),
-    [commit]
+    [commit],
   );
 
   const probeReport = useMemo(
     () => analyzeSecretRisk([], { rawSnippet: probeInput }),
-    [probeInput]
+    [probeInput],
   );
 
   const injectSampleLeak = () => {
     const sample = ['ghp_', 'TestEntropyProbe2026XyZ9911'].join('');
-    setProbeInput(`const DEV_API_KEY = "${sample}";\nconst SAFE_URL = "https://superhypersource.org";`);
+    setProbeInput(
+      `const DEV_API_KEY = "${sample}";\nconst SAFE_URL = "https://superhypersource.org";`,
+    );
   };
 
   return (
@@ -89,7 +91,7 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
                   borderRadius: 6,
                   background: 'var(--hg-emerald-soft)',
                   border: '1px solid rgba(52, 211, 153, 0.3)',
-                  color: 'var(--hg-emerald)'
+                  color: 'var(--hg-emerald)',
                 }}
               >
                 Zero leaked credentials or high-entropy secrets detected in {commit.shortSha}.
@@ -103,7 +105,7 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
                       padding: 12,
                       borderRadius: 6,
                       background: 'var(--hg-bg-void)',
-                      border: '1px solid rgba(251, 113, 133, 0.35)'
+                      border: '1px solid rgba(251, 113, 133, 0.35)',
                     }}
                   >
                     <div
@@ -111,7 +113,7 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
                         display: 'flex',
                         justifyContent: 'space-between',
                         alignItems: 'center',
-                        gap: 8
+                        gap: 8,
                       }}
                     >
                       <span className="mono" style={{ color: 'var(--hg-rose)', fontWeight: 700 }}>
@@ -122,7 +124,8 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
                       </span>
                     </div>
                     <div className="mono" style={{ fontSize: 11.5, marginTop: 6 }}>
-                      {f.file}:{f.line} → <span style={{ color: 'var(--hg-cyan)' }}>{f.redactedPreview}</span>
+                      {f.file}:{f.line} →{' '}
+                      <span style={{ color: 'var(--hg-cyan)' }}>{f.redactedPreview}</span>
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--hg-text-secondary)', marginTop: 6 }}>
                       Remediation: {f.remediation}
@@ -139,7 +142,7 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
-                marginBottom: 10
+                marginBottom: 10,
               }}
             >
               <span className="hg-pane-title">Interactive Secret Probe</span>
@@ -164,7 +167,7 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
                 background: 'var(--hg-bg-void)',
                 border: '1px solid var(--hg-border-default)',
                 fontSize: 12,
-                outline: 'none'
+                outline: 'none',
               }}
             />
             <div style={{ marginTop: 10 }}>
@@ -183,10 +186,11 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
                       padding: '6px 8px',
                       background: 'var(--hg-rose-soft)',
                       borderRadius: 4,
-                      marginTop: 6
+                      marginTop: 6,
                     }}
                   >
-                    [{hit.severity}] {hit.ruleId} line {hit.line}: {hit.redactedPreview} (H={hit.entropy})
+                    [{hit.severity}] {hit.ruleId} line {hit.line}: {hit.redactedPreview} (H=
+                    {hit.entropy})
                   </div>
                 ))
               )}
