@@ -136,7 +136,7 @@ async function main(): Promise<void> {
   const repoPath = getFlagValue(argv, '--repo');
 
   if (subcommand === 'mcp') {
-    startMcpServer({ repoPath, demo });
+    await startMcpServer({ repoPath, demo });
     return;
   }
 
