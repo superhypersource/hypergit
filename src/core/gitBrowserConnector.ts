@@ -94,45 +94,181 @@ interface GhPull {
   user?: { login?: string } | null;
 }
 
-async function fetchJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, {
-    headers: { Accept: 'application/vnd.github+json' }
-  });
+interface ETagCacheEntry {
+  etag: string;
+  data: unknown;
+}
+
+const ETAG_CACHE_STORAGE_KEY = 'hypergit:gh-etag-cache:v1';
+const ETAG_CACHE_MAX_ENTRIES = 100;
+
+const etagMemoryCache = new Map<string, ETagCacheEntry>();
+let etagStorageHydrated = false;
+
+function getSessionStorageSafe(): Storage | null {
+  try {
+    if (typeof globalThis !== 'undefined' && 'sessionStorage' in globalThis && globalThis.sessionStorage) {
+      return globalThis.sessionStorage;
+    }
+  } catch {
+    // Ignore storage access errors (e.g. restricted browser contexts)
+  }
+  return null;
+}
+
+function hydrateETagCache(): void {
+  if (etagStorageHydrated) return;
+  etagStorageHydrated = true;
+  const storage = getSessionStorageSafe();
+  if (!storage) return;
+  try {
+    const raw = storage.getItem(ETAG_CACHE_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return;
+    for (const item of parsed) {
+      if (
+        Array.isArray(item) &&
+        typeof item[0] === 'string' &&
+        item[1] &&
+        typeof item[1] === 'object' &&
+        typeof (item[1] as ETagCacheEntry).etag === 'string'
+      ) {
+        etagMemoryCache.set(item[0], item[1] as ETagCacheEntry);
+        if (etagMemoryCache.size >= ETAG_CACHE_MAX_ENTRIES) break;
+      }
+    }
+  } catch {
+    // Fall back cleanly if sessionStorage is unavailable or contains malformed JSON
+  }
+}
+
+function persistETagCache(): void {
+  const storage = getSessionStorageSafe();
+  if (!storage) return;
+  try {
+    storage.setItem(ETAG_CACHE_STORAGE_KEY, JSON.stringify(Array.from(etagMemoryCache.entries())));
+  } catch {
+    // Ignore quota or storage exceptions so API fetches never break
+  }
+}
+
+function makeCacheKey(url: string, hasToken: boolean): string {
+  return `${hasToken ? 'auth' : 'anon'}:${url}`;
+}
+
+function readETagCache(key: string): ETagCacheEntry | undefined {
+  hydrateETagCache();
+  return etagMemoryCache.get(key);
+}
+
+function writeETagCache(key: string, entry: ETagCacheEntry): void {
+  hydrateETagCache();
+  if (etagMemoryCache.has(key)) {
+    etagMemoryCache.delete(key);
+  }
+  etagMemoryCache.set(key, entry);
+  while (etagMemoryCache.size > ETAG_CACHE_MAX_ENTRIES) {
+    const oldestKey = etagMemoryCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    etagMemoryCache.delete(oldestKey);
+  }
+  persistETagCache();
+}
+
+export function clearGitHubCache(): void {
+  etagMemoryCache.clear();
+  etagStorageHydrated = false;
+  const storage = getSessionStorageSafe();
+  if (!storage) return;
+  try {
+    storage.removeItem(ETAG_CACHE_STORAGE_KEY);
+  } catch {
+    // Ignore storage exceptions
+  }
+}
+
+function formatRateLimitError(res: Response): string {
+  const resetHeader = res.headers?.get?.('x-ratelimit-reset');
+  const resetSec = resetHeader ? Number.parseInt(resetHeader, 10) : Number.NaN;
+  let resetDetail = '';
+  if (Number.isFinite(resetSec) && resetSec > 0) {
+    const resetDate = new Date(resetSec * 1000);
+    const msRemaining = resetDate.getTime() - Date.now();
+    const timeStr = resetDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (msRemaining > 0) {
+      const mins = Math.max(1, Math.ceil(msRemaining / 60_000));
+      resetDetail = ` (resets in ~${mins}m at ${timeStr})`;
+    } else {
+      resetDetail = ` (resets shortly at ${timeStr})`;
+    }
+  }
+  return `GitHub API rate limit reached${resetDetail}. Add an optional GitHub token in GitHub Live for 5,000 req/hr or connect a local folder.`;
+}
+
+async function fetchJson<T>(url: string, token?: string): Promise<T> {
+  const cleanToken = token?.trim() || undefined;
+  const cacheKey = makeCacheKey(url, Boolean(cleanToken));
+  const cached = readETagCache(cacheKey);
+
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json'
+  };
+  if (cleanToken) {
+    headers.Authorization = `Bearer ${cleanToken}`;
+  }
+  if (cached?.etag) {
+    headers['If-None-Match'] = cached.etag;
+  }
+
+  const res = await fetch(url, { headers });
+  if (res.status === 304 && cached) {
+    return cached.data as T;
+  }
   if (!res.ok) {
     const msg =
       res.status === 404
         ? 'Repository not found or is private.'
         : res.status === 403
-          ? 'GitHub API rate limit reached; try again shortly or connect a local folder.'
+          ? formatRateLimitError(res)
           : `GitHub API error (${res.status})`;
     throw new Error(msg);
   }
-  return (await res.json()) as T;
+
+  const data = (await res.json()) as T;
+  const etag = res.headers?.get?.('etag');
+  if (etag) {
+    writeETagCache(cacheKey, { etag, data });
+  }
+  return data;
 }
 
 /**
  * Connects directly to a GitHub organization/user URL (e.g. https://github.com/superhypersource)
  * and loads snapshots for its public repositories.
  */
-export async function connectGitHubOrg(orgInput: string): Promise<RepoSnapshot[]> {
+export async function connectGitHubOrg(orgInput: string, token?: string): Promise<RepoSnapshot[]> {
   const org = parseGitHubOrg(orgInput);
   if (!org) {
     throw new Error('Enter a valid GitHub organization name or URL.');
   }
   const list = await fetchJson<{ full_name: string }[]>(
-    `https://api.github.com/users/${encodeURIComponent(org)}/repos?per_page=8&sort=updated`
+    `https://api.github.com/users/${encodeURIComponent(org)}/repos?per_page=8&sort=updated`,
+    token
   );
   if (!Array.isArray(list) || list.length === 0) {
     throw new Error(`No public repositories found for "${org}".`);
   }
-  const snapshots = await Promise.all(list.slice(0, 5).map((r) => connectGitHubRepo(r.full_name)));
+  const snapshots = await Promise.all(
+    list.slice(0, 5).map((r) => connectGitHubRepo(r.full_name, token))
+  );
   return snapshots;
 }
 
 /**
  * Connects directly to a live public GitHub repository over REST API.
  */
-export async function connectGitHubRepo(input: string): Promise<RepoSnapshot> {
+export async function connectGitHubRepo(input: string, token?: string): Promise<RepoSnapshot> {
   const slug = parseGitHubSlug(input);
   if (!slug) {
     throw new Error('Enter a valid GitHub slug (e.g. vitejs/vite) or repository URL.');
@@ -140,10 +276,10 @@ export async function connectGitHubRepo(input: string): Promise<RepoSnapshot> {
 
   const base = `https://api.github.com/repos/${encodeURIComponent(slug.owner)}/${encodeURIComponent(slug.repo)}`;
   const [repoMeta, ghBranches, ghCommits, ghPulls] = await Promise.all([
-    fetchJson<GhRepoMeta>(base),
-    fetchJson<GhBranch[]>(`${base}/branches?per_page=15`),
-    fetchJson<GhCommitListItem[]>(`${base}/commits?per_page=14`),
-    fetchJson<GhPull[]>(`${base}/pulls?state=open&per_page=5`).catch(() => [] as GhPull[])
+    fetchJson<GhRepoMeta>(base, token),
+    fetchJson<GhBranch[]>(`${base}/branches?per_page=15`, token),
+    fetchJson<GhCommitListItem[]>(`${base}/commits?per_page=14`, token),
+    fetchJson<GhPull[]>(`${base}/pulls?state=open&per_page=5`, token).catch(() => [] as GhPull[])
   ]);
 
   const branchRefsBySha = new Map<string, string[]>();
@@ -160,12 +296,12 @@ export async function connectGitHubRepo(input: string): Promise<RepoSnapshot> {
     };
   });
 
-  // Fetch detailed file diffs for the newest 6 commits
+  // Fetch detailed file diffs only for the HEAD commit to minimize GitHub API quota usage
   const detailMap = new Map<string, GhCommitDetail>();
   await Promise.all(
-    ghCommits.slice(0, 6).map(async (c) => {
+    ghCommits.slice(0, 1).map(async (c) => {
       try {
-        const detail = await fetchJson<GhCommitDetail>(`${base}/commits/${c.sha}`);
+        const detail = await fetchJson<GhCommitDetail>(`${base}/commits/${c.sha}`, token);
         detailMap.set(c.sha, detail);
       } catch {
         // Non-fatal if an individual commit detail fails
