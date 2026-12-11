@@ -131,7 +131,7 @@ async function main(): Promise<void> {
   const repoPath = getFlagValue(argv, '--repo');
 
   if (subcommand === 'mcp') {
-    startMcpServer({ repoPath, demo });
+    await startMcpServer({ repoPath, demo });
     return;
   }
 
@@ -178,4 +178,8 @@ async function main(): Promise<void> {
   }
 }
 
-void main();
+main().catch((err: unknown) => {
+  const message = err instanceof Error ? err.message : String(err);
+  process.stderr.write(`Error: ${message}\n`);
+  process.exitCode = 1;
+});

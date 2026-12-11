@@ -551,9 +551,20 @@ export function executeHyperAction(
   params: ActionParams = {}
 ): HyperActionResult {
   const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const targetCommit =
-    repo.commits.find((c) => params.rev && (c.sha.startsWith(params.rev) || c.refs.includes(params.rev))) ??
-    repo.commits[0];
+  let targetCommit = repo.commits[0];
+  if (params.rev) {
+    const matched = repo.commits.find(
+      (c) => c.sha.startsWith(params.rev!) || c.refs.includes(params.rev!)
+    );
+    if (!matched) {
+      throw new Error(`Revision not found: ${params.rev}`);
+    }
+    targetCommit = matched;
+  }
+
+  if (!targetCommit && (action === 'visual_diff' || action === 'secret_check' || action === 'pr_review')) {
+    throw new Error(`Repository "${repo.fullName}" has no commits.`);
+  }
 
   let data: unknown;
   let cliCommand = '';

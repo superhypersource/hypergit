@@ -270,6 +270,10 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
         })
       : [];
 
+    if (commits.length === 0) {
+      throw new Error(`Git repository at "${targetDir}" has no commits. Pass --demo to use demo data.`);
+    }
+
     return {
       id: repoName,
       org: 'local',
@@ -282,7 +286,7 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
       dirtyCount: workingTree.length,
       workingTree,
       branches,
-      commits: commits.length > 0 ? commits : DEMO_REPOS[0].commits,
+      commits,
       pr: {
         number: 1,
         title: `Working comparison: ${headBranch} -> main`,
@@ -293,8 +297,9 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
         comments: []
       }
     };
-  } catch {
-    return DEMO_REPOS[0];
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`Failed to load Git repository at "${targetDir}": ${detail}`);
   }
 }
 
