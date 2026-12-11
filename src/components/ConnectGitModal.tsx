@@ -190,7 +190,8 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
-                className="mono"
+                className="hg-input mono"
+                aria-label="GitHub organization URL or repository slug"
                 value={ghInput}
                 onChange={(e) => setGhInput(e.target.value)}
                 placeholder="https://github.com/superhypersource or owner/repo"
@@ -202,10 +203,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   height: 34,
                   padding: '0 10px',
                   borderRadius: 6,
-                  background: 'var(--hg-bg-void)',
-                  border: '1px solid var(--hg-border-default)',
-                  fontSize: 12.5,
-                  outline: 'none'
+                  fontSize: 12.5
                 }}
               />
               <button
@@ -277,7 +275,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   <div style={{ display: 'flex', gap: 8 }}>
                     <input
                       type="password"
-                      className="mono"
+                      className="hg-input mono"
                       aria-label="Optional GitHub Personal Access Token"
                       value={ghToken}
                       onChange={(e) => setGhToken(e.target.value)}
@@ -292,10 +290,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                         height: 32,
                         padding: '0 10px',
                         borderRadius: 6,
-                        background: 'var(--hg-bg-void)',
-                        border: '1px solid var(--hg-border-default)',
-                        fontSize: 12,
-                        outline: 'none'
+                        fontSize: 12
                       }}
                     />
                     {ghToken && (
@@ -360,12 +355,19 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
             <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
               Run the local <span className="mono">hypergit</span> CLI bridge inside any repository for full native <span className="mono">git</span> binary speed (packed objects, working tree status, and staged diffs):
             </div>
-            <pre className="hg-pre-terminal" style={{ fontSize: 11.5 }}>
+            <pre
+              className="hg-pre-terminal hg-scroll-region"
+              tabIndex={0}
+              role="region"
+              aria-label="Local CLI bridge command"
+              style={{ fontSize: 11.5 }}
+            >
               node dist-cli/cli/hypergit.js bridge --repo /path/to/your/repo
             </pre>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
-                className="mono"
+                className="hg-input mono"
+                aria-label="Local CLI bridge URL"
                 value={bridgeUrl}
                 onChange={(e) => setBridgeUrl(e.target.value)}
                 style={{
@@ -373,10 +375,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   height: 34,
                   padding: '0 10px',
                   borderRadius: 6,
-                  background: 'var(--hg-bg-void)',
-                  border: '1px solid var(--hg-border-default)',
-                  fontSize: 12.5,
-                  outline: 'none'
+                  fontSize: 12.5
                 }}
               />
               <button

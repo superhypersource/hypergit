@@ -223,7 +223,16 @@ export function McpConsoleView({
               </span>
             </div>
 
-            {outputTab === 'tui' && <pre className="hg-pre-terminal">{result.tuiText}</pre>}
+            {outputTab === 'tui' && (
+              <pre
+                className="hg-pre-terminal hg-scroll-region"
+                tabIndex={0}
+                role="region"
+                aria-label="CLI and TUI output"
+              >
+                {result.tuiText}
+              </pre>
+            )}
 
             {outputTab === 'mcp' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -231,13 +240,26 @@ export function McpConsoleView({
                   <div className="hg-metric-label" style={{ marginBottom: 4 }}>
                     Request (stdin → hypergit mcp)
                   </div>
-                  <pre className="hg-pre-terminal">{mcpRequestJson}</pre>
+                  <pre
+                    className="hg-pre-terminal hg-scroll-region"
+                    tabIndex={0}
+                    role="region"
+                    aria-label="MCP JSON-RPC request"
+                  >
+                    {mcpRequestJson}
+                  </pre>
                 </div>
                 <div>
                   <div className="hg-metric-label" style={{ marginBottom: 4 }}>
                     Response (stdout structuredContent)
                   </div>
-                  <pre className="hg-pre-terminal" style={{ maxHeight: 280 }}>
+                  <pre
+                    className="hg-pre-terminal hg-scroll-region"
+                    tabIndex={0}
+                    role="region"
+                    aria-label="MCP JSON-RPC response"
+                    style={{ maxHeight: 280 }}
+                  >
                     {mcpResponseJson}
                   </pre>
                 </div>
@@ -258,7 +280,14 @@ export function McpConsoleView({
                     </button>
                   ))}
                 </div>
-                <pre className="hg-pre-terminal">{agentConfigSnippet}</pre>
+                <pre
+                  className="hg-pre-terminal hg-scroll-region"
+                  tabIndex={0}
+                  role="region"
+                  aria-label={`${agentTarget} MCP configuration`}
+                >
+                  {agentConfigSnippet}
+                </pre>
               </div>
             )}
           </div>

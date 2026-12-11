@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
 import { executeHyperAction } from '../core/engine';
 import type { HyperActionName, RepoSnapshot } from '../core/types';
+import { formatShortcutHint, type ShortcutMode } from '../hooks/useKeyboardShortcuts';
 import { TerminalIcon } from './Icons';
 
 interface TuiMirrorProps {
   repo: RepoSnapshot;
   selectedSha: string;
+  shortcutMode: ShortcutMode;
   onExitTui: () => void;
 }
 
@@ -17,9 +19,10 @@ const TUI_TABS: { key: string; action: HyperActionName; cmd: string }[] = [
   { key: '5', action: 'secret_check', cmd: ':secret' }
 ];
 
-export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
+export function TuiMirror({ repo, selectedSha, shortcutMode, onExitTui }: TuiMirrorProps) {
   const [action, setAction] = useState<HyperActionName>('branch_graph');
   const [promptInput, setPromptInput] = useState('');
+  const tuiShortcutHint = formatShortcutHint('t', shortcutMode);
 
   const result = useMemo(
     () => executeHyperAction(repo, action, { rev: selectedSha.slice(0, 7) }),
@@ -82,12 +85,15 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
         </div>
 
         <button type="button" className="hg-pill-btn" onClick={onExitTui}>
-          Return to Workbench (t)
+          {tuiShortcutHint ? `Return to Workbench (${tuiShortcutHint})` : 'Return to Workbench'}
         </button>
       </div>
 
       <pre
-        className="hg-pre-terminal"
+        className="hg-pre-terminal hg-scroll-region"
+        tabIndex={0}
+        role="region"
+        aria-label="TUI terminal output"
         style={{
           flex: 1,
           minHeight: 0,
@@ -116,15 +122,13 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           hypergit&gt;
         </span>
         <input
-          className="mono"
+          className="hg-input hg-input-bare mono"
+          aria-label="TUI command prompt"
           value={promptInput}
           onChange={(e) => setPromptInput(e.target.value)}
           placeholder="Type :graph, :diff, :inspect, :pr, :secret, or :gui"
           style={{
             flex: 1,
-            background: 'transparent',
-            border: 'none',
-            outline: 'none',
             fontSize: 12
           }}
         />

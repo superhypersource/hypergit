@@ -229,6 +229,8 @@ export function PrReviewView({
               </select>
               <textarea
                 rows={2}
+                className="hg-input"
+                aria-label="Inline PR review note"
                 placeholder="Add inline PR review note or agent directive…"
                 value={draftBody}
                 onChange={(e) => setDraftBody(e.target.value)}
@@ -236,8 +238,6 @@ export function PrReviewView({
                   width: '100%',
                   padding: 8,
                   borderRadius: 5,
-                  background: 'var(--hg-bg-void)',
-                  border: '1px solid var(--hg-border-default)',
                   fontSize: 12,
                   resize: 'vertical'
                 }}

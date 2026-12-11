@@ -1,5 +1,7 @@
+import { useRef } from 'react';
 import { GRAPH_COLORS, analyzeSecretRisk, computeGraphLanes } from '../core/engine';
 import type { BranchRef, CommitNode } from '../core/types';
+import type { ShortcutMode } from '../hooks/useKeyboardShortcuts';
 import { BranchIcon } from './Icons';
 
 interface BranchGraphProps {
@@ -7,7 +9,8 @@ interface BranchGraphProps {
   branches: BranchRef[];
   headSha: string;
   selectedSha: string;
-  onSelectCommit: (sha: string) => void;
+  shortcutMode: ShortcutMode;
+  onSelectCommit: (sha: string, options?: { keepMobilePane?: boolean }) => void;
   onRunCliGraph: () => void;
 }
 
@@ -19,12 +22,38 @@ export function BranchGraph({
   branches,
   headSha,
   selectedSha,
+  shortcutMode,
   onSelectCommit,
   onRunCliGraph
 }: BranchGraphProps) {
+  const listRef = useRef<HTMLDivElement>(null);
   const rows = computeGraphLanes(commits);
   const maxLaneCount = Math.max(2, ...rows.map((r) => r.maxLanes));
   const svgWidth = maxLaneCount * LANE_WIDTH + 10;
+
+  const navHint =
+    shortcutMode === 'single-key'
+      ? 'j/k · ↑/↓ nav'
+      : shortcutMode === 'modifier-only'
+        ? 'Alt+Shift+J/K · ↑/↓'
+        : '↑/↓ nav';
+
+  const handleListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    if (rows.length === 0) return;
+    e.preventDefault();
+    const delta = e.key === 'ArrowDown' ? 1 : -1;
+    const rowElements = listRef.current
+      ? Array.from(listRef.current.querySelectorAll<HTMLElement>('.hg-graph-row'))
+      : [];
+    const activeEl = document.activeElement as HTMLElement | null;
+    const focusedIdx = activeEl ? rowElements.indexOf(activeEl) : -1;
+    const selectedIdx = rows.findIndex((r) => r.commit.sha === selectedSha);
+    const currentIdx = focusedIdx !== -1 ? focusedIdx : Math.max(0, selectedIdx);
+    const nextIdx = Math.max(0, Math.min(rows.length - 1, currentIdx + delta));
+    onSelectCommit(rows[nextIdx].commit.sha, { keepMobilePane: true });
+    rowElements[nextIdx]?.focus();
+  };
 
   return (
     <div className="hg-pane">
@@ -36,7 +65,7 @@ export function BranchGraph({
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <span className="mono" style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>
-            j/k nav
+            {navHint}
           </span>
           <button
             type="button"
@@ -79,7 +108,7 @@ export function BranchGraph({
         })}
       </div>
 
-      <div className="hg-pane-body">
+      <div ref={listRef} className="hg-pane-body" onKeyDown={handleListKeyDown}>
         {rows.map((row) => {
           const isSelected = row.commit.sha === selectedSha;
           const isHead = row.commit.sha === headSha;

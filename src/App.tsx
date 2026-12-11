@@ -1,7 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { DEMO_REPOS } from './core/demoRepo';
 import { analyzeSecretRisk, evaluatePrReview } from './core/engine';
 import type { HyperActionName, RepoSnapshot } from './core/types';
+import {
+  formatShortcutHint,
+  readShortcutMode,
+  shortcutModeLabel,
+  useKeyboardShortcuts,
+  writeShortcutMode,
+  type ShortcutMode
+} from './hooks/useKeyboardShortcuts';
 import { BranchGraph } from './components/BranchGraph';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
 import { ConnectGitModal } from './components/ConnectGitModal';
@@ -40,8 +48,14 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [shortcutMode, setShortcutModeState] = useState<ShortcutMode>(() => readShortcutMode());
   const [mcpAction, setMcpAction] = useState<HyperActionName>('inspect_repo');
   const [secretRemediated, setSecretRemediated] = useState(false);
+
+  const handleSetShortcutMode = useCallback((nextMode: ShortcutMode) => {
+    setShortcutModeState(nextMode);
+    writeShortcutMode(nextMode);
+  }, []);
 
   const handleSelectRepo = useCallback(
     (nextId: string) => {
@@ -126,62 +140,35 @@ export function App() {
     [repo.commits, selectedSha]
   );
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const isTyping =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable);
+  const handleTogglePalette = useCallback(() => setPaletteOpen((v) => !v), []);
+  const handleOpenPalette = useCallback(() => setPaletteOpen(true), []);
+  const handleToggleShortcuts = useCallback(() => setShortcutsOpen((v) => !v), []);
+  const handleCloseModals = useCallback(() => {
+    setPaletteOpen(false);
+    setConnectOpen(false);
+    setShortcutsOpen(false);
+  }, []);
+  const handleSelectView = useCallback((nextView: PrimaryView) => {
+    setTuiMode(false);
+    setView(nextView);
+  }, []);
+  const handleToggleDiffMode = useCallback(
+    () => setDiffMode((m) => (m === 'split' ? 'unified' : 'split')),
+    []
+  );
+  const handleToggleTuiMode = useCallback(() => setTuiMode((v) => !v), []);
 
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setPaletteOpen((v) => !v);
-        return;
-      }
-
-      if (isTyping) return;
-
-      if (e.key === '/') {
-        e.preventDefault();
-        setPaletteOpen(true);
-      } else if (e.key === '?') {
-        e.preventDefault();
-        setShortcutsOpen((v) => !v);
-      } else if (e.key === 'Escape') {
-        setPaletteOpen(false);
-        setConnectOpen(false);
-        setShortcutsOpen(false);
-      } else if (e.key === '1') {
-        setTuiMode(false);
-        setView('workbench');
-      } else if (e.key === '2') {
-        setTuiMode(false);
-        setView('pr');
-      } else if (e.key === '3') {
-        setTuiMode(false);
-        setView('secrets');
-      } else if (e.key === '4') {
-        setTuiMode(false);
-        setView('mcp');
-      } else if (e.key.toLowerCase() === 'd') {
-        setDiffMode((m) => (m === 'split' ? 'unified' : 'split'));
-      } else if (e.key.toLowerCase() === 't') {
-        setTuiMode((v) => !v);
-      } else if (e.key.toLowerCase() === 'j' || e.key === 'ArrowDown') {
-        e.preventDefault();
-        stepCommit(1);
-      } else if (e.key.toLowerCase() === 'k' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        stepCommit(-1);
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [stepCommit]);
+  useKeyboardShortcuts({
+    mode: shortcutMode,
+    onTogglePalette: handleTogglePalette,
+    onOpenPalette: handleOpenPalette,
+    onToggleShortcuts: handleToggleShortcuts,
+    onCloseModals: handleCloseModals,
+    onSelectView: handleSelectView,
+    onToggleDiffMode: handleToggleDiffMode,
+    onToggleTuiMode: handleToggleTuiMode,
+    onStepCommit: stepCommit
+  });
 
   const paletteCommands: PaletteCommand[] = useMemo(() => {
     const base: PaletteCommand[] = [
@@ -211,7 +198,7 @@ export function App() {
         category: 'MCP/CLI',
         label: `PR #${repo.pr.number} Review & Gates (hypergit_pr_review)`,
         hint: `hypergit pr-review --base ${repo.pr.baseRef} --head ${repo.pr.headRef}`,
-        shortcut: '2',
+        shortcut: formatShortcutHint('2', shortcutMode),
         run: () => {
           setTuiMode(false);
           setView('pr');
@@ -222,7 +209,7 @@ export function App() {
         category: 'MCP/CLI',
         label: 'Secret & Entropy Gate Check (hypergit_secret_check)',
         hint: 'hypergit secret-check --json',
-        shortcut: '3',
+        shortcut: formatShortcutHint('3', shortcutMode),
         run: () => {
           setTuiMode(false);
           setView('secrets');
@@ -232,7 +219,7 @@ export function App() {
         id: 'view-workbench',
         category: 'View',
         label: 'Switch to Graph & Instant Diff Workbench',
-        shortcut: '1',
+        shortcut: formatShortcutHint('1', shortcutMode),
         run: () => {
           setTuiMode(false);
           setView('workbench');
@@ -242,15 +229,43 @@ export function App() {
         id: 'toggle-diff',
         category: 'Diff',
         label: `Toggle Diff Layout (Current: ${diffMode})`,
-        shortcut: 'd',
+        shortcut: formatShortcutHint('d', shortcutMode),
         run: () => setDiffMode((m) => (m === 'split' ? 'unified' : 'split'))
       },
       {
         id: 'toggle-tui',
         category: 'TUI',
         label: tuiMode ? 'Exit TUI Mirror to Web Workbench' : 'Enter TUI Terminal Mirror',
-        shortcut: 't',
+        shortcut: formatShortcutHint('t', shortcutMode),
         run: () => setTuiMode((v) => !v)
+      },
+      {
+        id: 'shortcuts-mode-single',
+        category: 'Accessibility',
+        label: `Keyboard Shortcuts: Single-key${shortcutMode === 'single-key' ? ' (Active)' : ''}`,
+        hint: 'Enable single-character shortcuts (/, ?, 1-4, d, t, j, k)',
+        run: () => handleSetShortcutMode('single-key')
+      },
+      {
+        id: 'shortcuts-mode-modifier',
+        category: 'Accessibility',
+        label: `Keyboard Shortcuts: Modifier only (Alt+Shift)${shortcutMode === 'modifier-only' ? ' (Active)' : ''}`,
+        hint: 'Require Alt+Shift for character shortcuts; ⌘K and Esc stay active',
+        run: () => handleSetShortcutMode('modifier-only')
+      },
+      {
+        id: 'shortcuts-mode-off',
+        category: 'Accessibility',
+        label: `Keyboard Shortcuts: Off${shortcutMode === 'off' ? ' (Active)' : ''}`,
+        hint: 'Disable character shortcuts for speech input; ⌘K and Esc stay active',
+        run: () => handleSetShortcutMode('off')
+      },
+      {
+        id: 'open-shortcuts-map',
+        category: 'Accessibility',
+        label: `Open Keyboard Map & Shortcut Settings (Current: ${shortcutModeLabel(shortcutMode)})`,
+        shortcut: formatShortcutHint('?', shortcutMode),
+        run: () => setShortcutsOpen(true)
       },
       {
         id: 'connect-git',
@@ -286,10 +301,25 @@ export function App() {
     diffMode,
     effectiveSelectedCommit.shortSha,
     handleSelectRepo,
+    handleSetShortcutMode,
     openActionInMcp,
     repo,
+    shortcutMode,
     tuiMode
   ]);
+
+  const tuiHint = formatShortcutHint('t', shortcutMode);
+  const helpHint = formatShortcutHint('?', shortcutMode);
+  const nav1Hint = formatShortcutHint('1', shortcutMode);
+  const nav2Hint = formatShortcutHint('2', shortcutMode);
+  const nav4Hint = formatShortcutHint('4', shortcutMode);
+
+  const statusShortcutSummary =
+    shortcutMode === 'single-key'
+      ? '⌘K Palette · j/k Commits · d Diff · t TUI'
+      : shortcutMode === 'modifier-only'
+        ? '⌘K Palette · Alt+Shift+J/K Commits · Alt+Shift+D Diff · Alt+Shift+T TUI'
+        : '⌘K Palette · Shortcuts: Off';
 
   return (
     <div className="hg-shell">
@@ -352,7 +382,7 @@ export function App() {
             type="button"
             className={`hg-pill-btn ${tuiMode ? 'active' : ''}`}
             onClick={() => setTuiMode((v) => !v)}
-            title="Toggle TUI Terminal Mirror (t)"
+            title={tuiHint ? `Toggle TUI Terminal Mirror (${tuiHint})` : 'Toggle TUI Terminal Mirror'}
           >
             <TerminalIcon size={13} />
             <span className="hg-hide-tablet">TUI</span>
@@ -361,7 +391,8 @@ export function App() {
             type="button"
             className="hg-pill-btn hg-hide-mobile"
             onClick={() => setShortcutsOpen(true)}
-            title="Keyboard shortcuts (?)"
+            aria-label="Keyboard shortcuts"
+            title={helpHint ? `Keyboard shortcuts (${helpHint})` : 'Keyboard shortcuts'}
           >
             <span className="mono">?</span>
           </button>
@@ -400,7 +431,7 @@ export function App() {
             <span>
               Graph<span className="hg-hide-mobile"> &amp; Diff</span>
             </span>
-            <span className="hg-kbd hg-hide-mobile">1</span>
+            {nav1Hint && <span className="hg-kbd hg-hide-mobile">{nav1Hint}</span>}
           </button>
 
           <button
@@ -413,7 +444,7 @@ export function App() {
           >
             <PrIcon size={13} />
             <span>PR #{repo.pr.number}</span>
-            <span className="hg-kbd hg-hide-mobile">2</span>
+            {nav2Hint && <span className="hg-kbd hg-hide-mobile">{nav2Hint}</span>}
           </button>
 
           <button
@@ -445,7 +476,7 @@ export function App() {
             <span>
               <span className="hg-hide-mobile">MCP </span>Console
             </span>
-            <span className="hg-kbd hg-hide-mobile">4</span>
+            {nav4Hint && <span className="hg-kbd hg-hide-mobile">{nav4Hint}</span>}
           </button>
         </div>
 
@@ -580,6 +611,7 @@ export function App() {
           <TuiMirror
             repo={repo}
             selectedSha={effectiveSelectedCommit.sha}
+            shortcutMode={shortcutMode}
             onExitTui={() => setTuiMode(false)}
           />
         ) : view === 'workbench' ? (
@@ -609,10 +641,13 @@ export function App() {
                 branches={repo.branches}
                 headSha={repo.headSha}
                 selectedSha={effectiveSelectedCommit.sha}
-                onSelectCommit={(sha) => {
+                shortcutMode={shortcutMode}
+                onSelectCommit={(sha, options) => {
                   setSelectedSha(sha);
                   setSelectedFile(null);
-                  setMobilePane('diff');
+                  if (!options?.keepMobilePane) {
+                    setMobilePane('diff');
+                  }
                 }}
                 onRunCliGraph={() => openActionInMcp('branch_graph')}
               />
@@ -622,6 +657,7 @@ export function App() {
               <DiffViewer
                 commit={effectiveSelectedCommit}
                 diffMode={diffMode}
+                shortcutMode={shortcutMode}
                 onToggleDiffMode={() => setDiffMode((m) => (m === 'split' ? 'unified' : 'split'))}
                 selectedFile={selectedFile}
                 onSelectFile={setSelectedFile}
@@ -671,7 +707,7 @@ export function App() {
           <span className="hg-hide-tablet">/design CC-BY-SA-4.0</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span className="hg-hide-mobile">⌘K Palette · j/k Commits · d Diff · t TUI</span>
+          <span className="hg-hide-mobile">{statusShortcutSummary}</span>
           <span style={{ color: commitSecretReport.passed ? 'var(--hg-emerald)' : 'var(--hg-rose)' }}>
             {commitSecretReport.passed ? 'SEC:PASS' : 'SEC:ALERT'}
           </span>
@@ -695,11 +731,12 @@ export function App() {
           className="hg-modal-backdrop"
           role="dialog"
           aria-modal="true"
+          aria-label="hypergit Keyboard Map"
           onClick={(e) => {
             if (e.target === e.currentTarget) setShortcutsOpen(false);
           }}
         >
-          <div className="hg-palette" style={{ maxWidth: 460, padding: 16 }}>
+          <div className="hg-palette" style={{ maxWidth: 480, padding: 16 }}>
             <div
               style={{
                 display: 'flex',
@@ -715,20 +752,106 @@ export function App() {
                 ESC
               </button>
             </div>
+
+            <div style={{ marginBottom: 12 }}>
+              <div className="hg-metric-label" style={{ marginBottom: 6 }}>
+                Character Shortcut Mode
+              </div>
+              <div
+                className="hg-shortcut-mode-group"
+                role="radiogroup"
+                aria-label="Character shortcut mode"
+              >
+                {(
+                  [
+                    {
+                      value: 'single-key',
+                      label: 'Single-key',
+                      desc: 'Default keys'
+                    },
+                    {
+                      value: 'modifier-only',
+                      label: 'Modifier only',
+                      desc: 'Alt+Shift+key'
+                    },
+                    {
+                      value: 'off',
+                      label: 'Off',
+                      desc: 'Speech-safe'
+                    }
+                  ] as const
+                ).map((option) => {
+                  const active = shortcutMode === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={`hg-shortcut-mode-btn ${active ? 'active' : ''}`}
+                      onClick={() => handleSetShortcutMode(option.value)}
+                    >
+                      <span style={{ fontWeight: 600, fontSize: 12 }}>{option.label}</span>
+                      <span className="mono" style={{ fontSize: 10.5, color: 'var(--hg-text-muted)' }}>
+                        {option.desc}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--hg-text-muted)' }}>
+                <span className="mono">⌘K / Ctrl+K</span> and <span className="mono">Esc</span>{' '}
+                always remain active in every mode.
+              </div>
+            </div>
+
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
               {[
-                ['⌘K / /', 'Open Command Palette'],
-                ['1 – 4', 'Switch Graph&Diff / PR / Secrets / MCP'],
-                ['j / k', 'Select next / previous commit'],
-                ['d', 'Toggle Split vs Unified diff'],
-                ['t', 'Toggle TUI Terminal Mirror'],
-                ['?', 'Toggle this keyboard reference']
+                [
+                  shortcutMode === 'single-key'
+                    ? '⌘K / /'
+                    : shortcutMode === 'modifier-only'
+                      ? '⌘K / Alt+Shift+/'
+                      : '⌘K',
+                  'Open Command Palette'
+                ],
+                [
+                  shortcutMode === 'single-key'
+                    ? '1 – 4'
+                    : shortcutMode === 'modifier-only'
+                      ? 'Alt+Shift+1–4'
+                      : 'Off',
+                  'Switch Graph&Diff / PR / Secrets / MCP'
+                ],
+                [
+                  shortcutMode === 'single-key'
+                    ? 'j / k'
+                    : shortcutMode === 'modifier-only'
+                      ? 'Alt+Shift+J / K'
+                      : 'Off',
+                  'Select next / previous commit'
+                ],
+                ['↑ / ↓', 'Step commits (when Commit DAG focused)'],
+                [
+                  formatShortcutHint('d', shortcutMode) ?? 'Off',
+                  'Toggle Split vs Unified diff'
+                ],
+                [
+                  formatShortcutHint('t', shortcutMode) ?? 'Off',
+                  'Toggle TUI Terminal Mirror'
+                ],
+                [
+                  formatShortcutHint('?', shortcutMode) ?? 'Off',
+                  'Toggle this keyboard reference'
+                ]
               ].map(([key, label]) => (
                 <div
-                  key={key}
+                  key={label}
                   style={{
                     display: 'flex',
                     justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 12,
                     padding: '6px 0',
                     borderBottom: '1px solid var(--hg-border-subtle)'
                   }}

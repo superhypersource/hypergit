@@ -154,17 +154,15 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
             </div>
             <textarea
               rows={5}
+              aria-label="Interactive secret probe snippet"
               value={probeInput}
               onChange={(e) => setProbeInput(e.target.value)}
-              className="mono"
+              className="hg-input mono"
               style={{
                 width: '100%',
                 padding: 10,
                 borderRadius: 6,
-                background: 'var(--hg-bg-void)',
-                border: '1px solid var(--hg-border-default)',
-                fontSize: 12,
-                outline: 'none'
+                fontSize: 12
               }}
             />
             <div style={{ marginTop: 10 }}>
