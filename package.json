@@ -9,6 +9,7 @@
     "hypergit": "./dist-cli/cli/hypergit.js"
   },
   "scripts": {
+    "dev": "vite",
     "build": "tsc -b && vite build",
     "build:cli": "tsc -p tsconfig.cli.json",
     "build:all": "npm run build && npm run build:cli",
