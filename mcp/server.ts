@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { executeHyperAction } from '../src/core/engine.js';
 import type { ActionParams, HyperActionName } from '../src/core/types.js';
-import { loadRepoSnapshot } from '../cli/gitLoader.js';
+import { createSnapshotLoader } from '../cli/gitLoader.js';
 
 interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -83,6 +83,7 @@ function sendMessage(msg: unknown): void {
 }
 
 export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } = {}): void {
+  const snapshotLoader = createSnapshotLoader();
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 
   rl.on('line', (line) => {
@@ -149,11 +150,6 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
         return;
       }
 
-      const snapshot = loadRepoSnapshot({
-        repoPath: typeof toolArgs.repoPath === 'string' ? toolArgs.repoPath : defaults.repoPath,
-        demo: typeof toolArgs.demo === 'boolean' ? toolArgs.demo : defaults.demo
-      });
-
       const params: ActionParams = {
         rev: typeof toolArgs.rev === 'string' ? toolArgs.rev : undefined,
         file: typeof toolArgs.file === 'string' ? toolArgs.file : undefined,
@@ -164,15 +160,33 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
         snippet: typeof toolArgs.snippet === 'string' ? toolArgs.snippet : undefined
       };
 
-      const result = executeHyperAction(snapshot, action, params);
-      sendMessage({
-        jsonrpc: '2.0',
-        id: req.id ?? null,
-        result: {
-          content: [{ type: 'text', text: result.tuiText }],
-          structuredContent: result
-        }
-      });
+      const requestId = req.id ?? null;
+      void snapshotLoader
+        .load({
+          repoPath: typeof toolArgs.repoPath === 'string' ? toolArgs.repoPath : defaults.repoPath,
+          demo: typeof toolArgs.demo === 'boolean' ? toolArgs.demo : defaults.demo,
+          stagedOnly: params.stagedOnly,
+          base: params.base,
+          head: params.head
+        })
+        .then((snapshot) => {
+          const result = executeHyperAction(snapshot, action, params);
+          sendMessage({
+            jsonrpc: '2.0',
+            id: requestId,
+            result: {
+              content: [{ type: 'text', text: result.tuiText }],
+              structuredContent: result
+            }
+          });
+        })
+        .catch((err: unknown) => {
+          sendMessage({
+            jsonrpc: '2.0',
+            id: requestId,
+            error: { code: -32603, message: (err as Error).message }
+          });
+        });
       return;
     }
 
