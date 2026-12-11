@@ -23,6 +23,8 @@ type ConnectTab = 'github' | 'local' | 'bridge';
 export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalProps) {
   const [tab, setTab] = useState<ConnectTab>('github');
   const [ghInput, setGhInput] = useState('https://github.com/superhypersource');
+  const [ghToken, setGhToken] = useState('');
+  const [showTokenInput, setShowTokenInput] = useState(false);
   const [bridgeUrl, setBridgeUrl] = useState('http://127.0.0.1:7420');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,14 +34,15 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
 
   const handleGitHubConnect = async (targetOverride?: string) => {
     const target = (targetOverride ?? ghInput).trim();
+    const token = ghToken.trim() || undefined;
     setError(null);
     setLoading(true);
     try {
       if (parseGitHubSlug(target)) {
-        const snapshot = await connectGitHubRepo(target);
+        const snapshot = await connectGitHubRepo(target, token);
         onConnected([snapshot]);
       } else if (parseGitHubOrg(target)) {
-        const snapshots = await connectGitHubOrg(target);
+        const snapshots = await connectGitHubOrg(target, token);
         onConnected(snapshots);
       } else {
         throw new Error('Enter a GitHub org URL (e.g. https://github.com/superhypersource) or owner/repo.');
@@ -236,6 +239,83 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   {preset.label}
                 </button>
               ))}
+            </div>
+            <div
+              style={{
+                borderTop: '1px solid var(--hg-border-subtle)',
+                paddingTop: 8,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8
+              }}
+            >
+              <button
+                type="button"
+                aria-expanded={showTokenInput}
+                onClick={() => setShowTokenInput((v) => !v)}
+                style={{
+                  alignSelf: 'flex-start',
+                  background: 'transparent',
+                  border: 'none',
+                  padding: 0,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 11.5,
+                  color: ghToken.trim() ? 'var(--hg-emerald)' : 'var(--hg-text-muted)'
+                }}
+              >
+                <span className="mono">{showTokenInput ? '▾' : '▸'}</span>
+                <span>
+                  Optional GitHub Token (5,000 req/hr)
+                  {ghToken.trim() ? ' · active in memory' : ''}
+                </span>
+              </button>
+              {showTokenInput && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      type="password"
+                      className="mono"
+                      aria-label="Optional GitHub Personal Access Token"
+                      value={ghToken}
+                      onChange={(e) => setGhToken(e.target.value)}
+                      placeholder="Personal access token (in-memory only)"
+                      autoComplete="off"
+                      spellCheck={false}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void handleGitHubConnect();
+                      }}
+                      style={{
+                        flex: 1,
+                        height: 32,
+                        padding: '0 10px',
+                        borderRadius: 6,
+                        background: 'var(--hg-bg-void)',
+                        border: '1px solid var(--hg-border-default)',
+                        fontSize: 12,
+                        outline: 'none'
+                      }}
+                    />
+                    {ghToken && (
+                      <button
+                        type="button"
+                        className="hg-pill-btn"
+                        style={{ height: 32, padding: '0 10px', fontSize: 11.5 }}
+                        onClick={() => setGhToken('')}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--hg-text-muted)', lineHeight: 1.45 }}>
+                    Stays strictly in browser memory for this session—never persisted to{' '}
+                    <span className="mono">localStorage</span>, URL parameters, or console logs. Raises
+                    the GitHub REST API limit from 60 to 5,000 requests/hour.
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
