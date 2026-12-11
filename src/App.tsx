@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEMO_REPOS } from './core/demoRepo';
 import { analyzeSecretRisk, evaluatePrReview } from './core/engine';
-import type { HyperActionName, RepoSnapshot } from './core/types';
+import { connectGitHubRepo, fetchGitHubCommitDiff } from './core/gitBrowserConnector';
+import type { CommitNode, HyperActionName, RepoSnapshot } from './core/types';
 import { BranchGraph } from './components/BranchGraph';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
 import { ConnectGitModal } from './components/ConnectGitModal';
@@ -11,6 +12,7 @@ import {
   HypergitLogo,
   McpIcon,
   PrIcon,
+  RefreshIcon,
   SearchIcon,
   ShieldIcon,
   TerminalIcon
@@ -42,6 +44,11 @@ export function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [mcpAction, setMcpAction] = useState<HyperActionName>('inspect_repo');
   const [secretRemediated, setSecretRemediated] = useState(false);
+  const [ghToken, setGhToken] = useState('');
+  const [isRefreshingRepo, setIsRefreshingRepo] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const diffRequestIdRef = useRef(0);
+  const refreshRequestIdRef = useRef(0);
 
   const handleSelectRepo = useCallback(
     (nextId: string) => {
@@ -50,6 +57,7 @@ export function App() {
       setSelectedSha(found.commits[0]?.sha ?? '');
       setSelectedFile(null);
       setSecretRemediated(false);
+      setRefreshError(null);
     },
     [allRepos]
   );
@@ -63,14 +71,124 @@ export function App() {
     setSelectedSha(primary.commits[0]?.sha ?? '');
     setSelectedFile(null);
     setSecretRemediated(false);
+    setRefreshError(null);
     setTuiMode(false);
     setView('workbench');
   }, []);
+
+  const updateCommitInCustomRepos = useCallback(
+    (targetRepoId: string, targetSha: string, updater: (commit: CommitNode) => CommitNode) => {
+      setCustomRepos((prev) =>
+        prev.map((r) => {
+          if (r.id !== targetRepoId) return r;
+          let changed = false;
+          const nextCommits = r.commits.map((c) => {
+            if (c.sha !== targetSha) return c;
+            changed = true;
+            return updater(c);
+          });
+          return changed ? { ...r, commits: nextCommits } : r;
+        })
+      );
+    },
+    []
+  );
+
+  const loadCommitDiff = useCallback(
+    async (targetRepoId: string, repoFullName: string, targetSha: string) => {
+      const requestId = ++diffRequestIdRef.current;
+      updateCommitInCustomRepos(targetRepoId, targetSha, (c) => ({
+        ...c,
+        diffStatus: 'loading',
+        diffError: undefined
+      }));
+
+      try {
+        const payload = await fetchGitHubCommitDiff(
+          repoFullName,
+          targetSha,
+          ghToken.trim() || undefined
+        );
+        if (diffRequestIdRef.current !== requestId) {
+          updateCommitInCustomRepos(targetRepoId, targetSha, (c) =>
+            c.diffStatus === 'loading' ? { ...c, diffStatus: 'unloaded' } : c
+          );
+          return;
+        }
+        updateCommitInCustomRepos(targetRepoId, targetSha, (c) => ({
+          ...c,
+          files: payload.files,
+          totalAdditions: payload.totalAdditions,
+          totalDeletions: payload.totalDeletions,
+          diffStatus: 'loaded',
+          diffError: undefined
+        }));
+      } catch (err) {
+        if (diffRequestIdRef.current !== requestId) {
+          updateCommitInCustomRepos(targetRepoId, targetSha, (c) =>
+            c.diffStatus === 'loading' ? { ...c, diffStatus: 'unloaded' } : c
+          );
+          return;
+        }
+        updateCommitInCustomRepos(targetRepoId, targetSha, (c) => ({
+          ...c,
+          diffStatus: 'error',
+          diffError: (err as Error).message || 'Failed to load commit diff from GitHub.'
+        }));
+      }
+    },
+    [ghToken, updateCommitInCustomRepos]
+  );
+
+  const handleRefreshGitHubRepo = useCallback(async () => {
+    if (!repo.id.startsWith('gh:') || isRefreshingRepo) return;
+    const targetRepoId = repo.id;
+    const targetFullName = repo.fullName;
+    const reqId = ++refreshRequestIdRef.current;
+    setIsRefreshingRepo(true);
+    setRefreshError(null);
+    try {
+      const refreshed = await connectGitHubRepo(targetFullName, ghToken.trim() || undefined);
+      setCustomRepos((prev) => {
+        const exists = prev.some((r) => r.id === refreshed.id);
+        if (!exists) return [refreshed, ...prev];
+        return prev.map((r) => (r.id === refreshed.id ? refreshed : r));
+      });
+      if (refreshRequestIdRef.current === reqId) {
+        setSelectedSha((prevSha) =>
+          refreshed.commits.some((c) => c.sha === prevSha)
+            ? prevSha
+            : (refreshed.commits[0]?.sha ?? '')
+        );
+        setSelectedFile(null);
+      }
+    } catch (err) {
+      if (refreshRequestIdRef.current === reqId && repoId === targetRepoId) {
+        setRefreshError((err as Error).message || 'Failed to refresh GitHub repository.');
+      }
+    } finally {
+      if (refreshRequestIdRef.current === reqId) {
+        setIsRefreshingRepo(false);
+      }
+    }
+  }, [ghToken, isRefreshingRepo, repo.fullName, repo.id, repoId]);
 
   const selectedCommit = useMemo(
     () => repo.commits.find((c) => c.sha === selectedSha) ?? repo.commits[0],
     [repo.commits, selectedSha]
   );
+
+  useEffect(() => {
+    return () => {
+      diffRequestIdRef.current += 1;
+    };
+  }, [repo.id, selectedSha]);
+
+  useEffect(() => {
+    if (!repo.id.startsWith('gh:')) return;
+    if (!selectedCommit || selectedCommit.diffStatus !== 'unloaded') return;
+    void loadCommitDiff(repo.id, repo.fullName, selectedCommit.sha);
+  }, [repo.id, repo.fullName, selectedCommit?.sha, selectedCommit?.diffStatus, loadCommitDiff]);
 
   const headCommit = useMemo(() => {
     const raw = repo.commits[0];
@@ -259,6 +377,17 @@ export function App() {
         hint: 'Load real commits, branches, diffs, and secret checks',
         run: () => setConnectOpen(true)
       },
+      ...(repo.id.startsWith('gh:')
+        ? [
+            {
+              id: 'refresh-github-repo',
+              category: 'Git',
+              label: `Refresh Active GitHub Repository (${repo.fullName})`,
+              hint: 'Re-fetch commits, branches, and PR metadata in place',
+              run: () => void handleRefreshGitHubRepo()
+            }
+          ]
+        : []),
       ...allRepos.filter((r) => r.id !== repo.id).map((other) => ({
         id: `repo-${other.id}`,
         category: 'Repo',
@@ -285,6 +414,7 @@ export function App() {
     allRepos,
     diffMode,
     effectiveSelectedCommit.shortSha,
+    handleRefreshGitHubRepo,
     handleSelectRepo,
     openActionInMcp,
     repo,
@@ -365,6 +495,19 @@ export function App() {
           >
             <span className="mono">?</span>
           </button>
+          {repo.id.startsWith('gh:') && (
+            <button
+              type="button"
+              className="hg-pill-btn"
+              onClick={() => void handleRefreshGitHubRepo()}
+              disabled={isRefreshingRepo}
+              title={`Refresh ${repo.fullName} from GitHub`}
+              aria-label="Refresh GitHub repository"
+            >
+              <RefreshIcon size={13} className={isRefreshingRepo ? 'hg-spin' : undefined} />
+              <span className="hg-hide-mobile">{isRefreshingRepo ? 'Refreshing…' : 'Refresh'}</span>
+            </button>
+          )}
           <button
             type="button"
             className={`hg-pill-btn hg-connect-cta ${repo.id.includes(':') ? 'success' : ''}`}
@@ -384,6 +527,20 @@ export function App() {
           </button>
         </div>
       </header>
+
+      {refreshError && (
+        <div className="hg-refresh-error-bar" role="alert">
+          <span>Refresh failed: {refreshError}</span>
+          <button
+            type="button"
+            className="hg-pill-btn"
+            style={{ height: 22, padding: '0 8px', fontSize: 11 }}
+            onClick={() => setRefreshError(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Navigation Subbar */}
       <nav className="hg-subbar" aria-label="Workbench views">
@@ -620,6 +777,9 @@ export function App() {
 
             <div className={mobilePane === 'diff' ? 'hg-pane' : 'hg-pane hg-pane-hidden-mobile'}>
               <DiffViewer
+                repoId={repo.id}
+                repoFullName={repo.fullName}
+                isGitHubRepo={repo.id.startsWith('gh:')}
                 commit={effectiveSelectedCommit}
                 diffMode={diffMode}
                 onToggleDiffMode={() => setDiffMode((m) => (m === 'split' ? 'unified' : 'split'))}
@@ -628,11 +788,17 @@ export function App() {
                 onInspectSecrets={() => setView('secrets')}
                 onRunCliDiff={() => openActionInMcp('visual_diff')}
                 onOpenPrGate={() => setView('pr')}
+                onLoadCommitDiff={
+                  repo.id.startsWith('gh:')
+                    ? () => void loadCommitDiff(repo.id, repo.fullName, effectiveSelectedCommit.sha)
+                    : undefined
+                }
               />
             </div>
           </div>
         ) : view === 'pr' ? (
           <PrReviewView
+            key={repo.id}
             repo={repo}
             headCommit={repo.commits[0]}
             secretRemediated={secretRemediated}
@@ -688,6 +854,8 @@ export function App() {
         open={connectOpen}
         onClose={() => setConnectOpen(false)}
         onConnected={handleRepoConnected}
+        ghToken={ghToken}
+        onGhTokenChange={setGhToken}
       />
 
       {shortcutsOpen && (

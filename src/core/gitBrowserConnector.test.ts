@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
   clearGitHubCache,
   connectGitHubOrg,
-  connectGitHubRepo
+  connectGitHubRepo,
+  fetchGitHubCommitDiff
 } from './gitBrowserConnector.js';
 
 interface RecordedCall {
@@ -173,10 +174,67 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
     assert.equal(snapshot.commits[0].files[0].path, 'src/hypergit.ts');
     assert.equal(snapshot.commits[0].totalAdditions, 2);
     assert.equal(snapshot.commits[0].totalDeletions, 1);
-    // Older commits do not trigger eager detail fetches
+    assert.equal(snapshot.commits[0].diffStatus, 'loaded');
+    // Older commits do not trigger eager detail fetches and are marked unloaded
     for (let i = 1; i < snapshot.commits.length; i++) {
       assert.equal(snapshot.commits[i].files.length, 0);
+      assert.equal(snapshot.commits[i].diffStatus, 'unloaded');
     }
+  });
+
+  it('fetchGitHubCommitDiff loads a non-HEAD commit diff on demand and reuses ETag cache', async () => {
+    const { mockFetch, calls } = buildMockGitHubFetch(['hypergit'], { support304: true });
+    globalThis.fetch = mockFetch;
+
+    const snapshot = await connectGitHubRepo('superhypersource/hypergit');
+    assert.equal(calls.length, 5);
+
+    const olderCommit = snapshot.commits[3];
+    assert.equal(olderCommit.diffStatus, 'unloaded');
+
+    const firstDiff = await fetchGitHubCommitDiff('superhypersource/hypergit', olderCommit.sha);
+    assert.equal(calls.length, 6);
+    assert.equal(firstDiff.files.length, 1);
+    assert.equal(firstDiff.files[0].path, 'src/hypergit.ts');
+    assert.equal(firstDiff.totalAdditions, 2);
+    assert.equal(firstDiff.totalDeletions, 1);
+    assert.ok(firstDiff.files[0].hunks.length > 0);
+    assert.equal(calls[5].headers['if-none-match'], undefined);
+
+    // Second fetch for the same commit should revalidate via If-None-Match (304)
+    const secondDiff = await fetchGitHubCommitDiff('superhypersource/hypergit', olderCommit.sha);
+    assert.equal(calls.length, 7);
+    assert.ok(Boolean(calls[6].headers['if-none-match']));
+    assert.equal(secondDiff.totalAdditions, firstDiff.totalAdditions);
+    assert.equal(secondDiff.files[0].path, firstDiff.files[0].path);
+
+    // Passing a token attaches Bearer Authorization header
+    const authDiff = await fetchGitHubCommitDiff(
+      'superhypersource/hypergit',
+      olderCommit.sha,
+      'session-tok-123'
+    );
+    assert.equal(calls.length, 8);
+    assert.equal(calls[7].headers['authorization'], 'Bearer session-tok-123');
+    assert.equal(authDiff.files.length, 1);
+  });
+
+  it('fetchGitHubCommitDiff propagates formatted HTTP 403 rate limit error', async () => {
+    const futureResetSec = Math.floor((Date.now() + 10 * 60_000) / 1000);
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ message: 'API rate limit exceeded' }), {
+        status: 403,
+        headers: { 'x-ratelimit-reset': String(futureResetSec) }
+      })) as typeof fetch;
+
+    await assert.rejects(
+      () => fetchGitHubCommitDiff('superhypersource/hypergit', 'abc1234'),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.match(err.message, /rate limit reached/i);
+        return true;
+      }
+    );
   });
 
   it('connectGitHubOrg for 5 repositories sends 26 requests on cold cache instead of 51', async () => {

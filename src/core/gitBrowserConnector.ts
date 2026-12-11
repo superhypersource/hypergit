@@ -243,6 +243,55 @@ async function fetchJson<T>(url: string, token?: string): Promise<T> {
   return data;
 }
 
+function mapGhFilesToDiffFiles(rawFiles?: GhCommitDetail['files']): DiffFile[] {
+  const statusMap: Record<string, DiffFile['status']> = {
+    added: 'added',
+    removed: 'deleted',
+    renamed: 'renamed',
+    modified: 'modified'
+  };
+  return (rawFiles ?? []).map((f) => ({
+    path: f.filename,
+    oldPath: f.previous_filename,
+    status: statusMap[f.status] ?? 'modified',
+    language: detectLanguage(f.filename),
+    additions: f.additions,
+    deletions: f.deletions,
+    hunks: buildHunkFromPatch(f.patch ?? '')
+  }));
+}
+
+export interface CommitDiffPayload {
+  files: DiffFile[];
+  totalAdditions: number;
+  totalDeletions: number;
+}
+
+/**
+ * Fetches changed files and patch hunks for a single GitHub commit on demand
+ * through the ETag-cached fetchJson helper.
+ */
+export async function fetchGitHubCommitDiff(
+  repoInput: string,
+  sha: string,
+  token?: string
+): Promise<CommitDiffPayload> {
+  const slug = parseGitHubSlug(repoInput);
+  if (!slug) {
+    throw new Error('Invalid GitHub repository slug for commit diff fetch.');
+  }
+  const cleanSha = sha.trim();
+  if (!cleanSha) {
+    throw new Error('Commit SHA is required to fetch diff.');
+  }
+  const url = `https://api.github.com/repos/${encodeURIComponent(slug.owner)}/${encodeURIComponent(slug.repo)}/commits/${encodeURIComponent(cleanSha)}`;
+  const detail = await fetchJson<GhCommitDetail>(url, token);
+  const files = mapGhFilesToDiffFiles(detail.files);
+  const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
+  const totalDeletions = files.reduce((s, f) => s + f.deletions, 0);
+  return { files, totalAdditions, totalDeletions };
+}
+
 /**
  * Connects directly to a GitHub organization/user URL (e.g. https://github.com/superhypersource)
  * and loads snapshots for its public repositories.
@@ -298,41 +347,30 @@ export async function connectGitHubRepo(input: string, token?: string): Promise<
 
   // Fetch detailed file diffs only for the HEAD commit to minimize GitHub API quota usage
   const detailMap = new Map<string, GhCommitDetail>();
+  const detailErrorMap = new Map<string, string>();
   await Promise.all(
     ghCommits.slice(0, 1).map(async (c) => {
       try {
         const detail = await fetchJson<GhCommitDetail>(`${base}/commits/${c.sha}`, token);
         detailMap.set(c.sha, detail);
-      } catch {
+      } catch (err) {
         // Non-fatal if an individual commit detail fails
+        detailErrorMap.set(c.sha, (err as Error).message || 'Failed to load commit diff.');
       }
     })
   );
 
-  const commits: CommitNode[] = ghCommits.map((c) => {
+  const commits: CommitNode[] = ghCommits.map((c, idx) => {
     const detail = detailMap.get(c.sha);
+    const detailError = detailErrorMap.get(c.sha);
     const lines = c.commit.message.split(/\r?\n/);
     const subject = lines[0] || '(no commit message)';
     const body = lines.slice(1).join('\n').trim() || undefined;
-    const files: DiffFile[] = (detail?.files ?? []).map((f) => {
-      const statusMap: Record<string, DiffFile['status']> = {
-        added: 'added',
-        removed: 'deleted',
-        renamed: 'renamed',
-        modified: 'modified'
-      };
-      return {
-        path: f.filename,
-        oldPath: f.previous_filename,
-        status: statusMap[f.status] ?? 'modified',
-        language: detectLanguage(f.filename),
-        additions: f.additions,
-        deletions: f.deletions,
-        hunks: buildHunkFromPatch(f.patch ?? '')
-      };
-    });
+    const files = mapGhFilesToDiffFiles(detail?.files);
     const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
     const totalDeletions = files.reduce((s, f) => s + f.deletions, 0);
+    const diffStatus: CommitNode['diffStatus'] =
+      idx === 0 ? (detail ? 'loaded' : 'error') : 'unloaded';
 
     return {
       sha: c.sha,
@@ -350,7 +388,9 @@ export async function connectGitHubRepo(input: string, token?: string): Promise<
       signed: Boolean(c.commit.verification?.verified),
       files,
       totalAdditions,
-      totalDeletions
+      totalDeletions,
+      diffStatus,
+      diffError: idx === 0 && !detail ? detailError : undefined
     };
   });
 
@@ -784,7 +824,8 @@ export async function connectLocalGitFiles(
       signed: c.signed,
       files,
       totalAdditions: files.reduce((s, f) => s + f.additions, 0),
-      totalDeletions: files.reduce((s, f) => s + f.deletions, 0)
+      totalDeletions: files.reduce((s, f) => s + f.deletions, 0),
+      diffStatus: 'loaded'
     });
   }
 
@@ -813,7 +854,8 @@ export async function connectLocalGitFiles(
           signed: false,
           files: [],
           totalAdditions: 0,
-          totalDeletions: 0
+          totalDeletions: 0,
+          diffStatus: 'loaded'
         });
       });
     }
@@ -833,7 +875,8 @@ export async function connectLocalGitFiles(
       signed: false,
       files: [],
       totalAdditions: 0,
-      totalDeletions: 0
+      totalDeletions: 0,
+      diffStatus: 'loaded'
     });
   }
 

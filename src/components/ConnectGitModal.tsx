@@ -16,14 +16,21 @@ interface ConnectGitModalProps {
   open: boolean;
   onClose: () => void;
   onConnected: (repos: RepoSnapshot[]) => void;
+  ghToken: string;
+  onGhTokenChange: (token: string) => void;
 }
 
 type ConnectTab = 'github' | 'local' | 'bridge';
 
-export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalProps) {
+export function ConnectGitModal({
+  open,
+  onClose,
+  onConnected,
+  ghToken,
+  onGhTokenChange
+}: ConnectGitModalProps) {
   const [tab, setTab] = useState<ConnectTab>('github');
   const [ghInput, setGhInput] = useState('https://github.com/superhypersource');
-  const [ghToken, setGhToken] = useState('');
   const [showTokenInput, setShowTokenInput] = useState(false);
   const [bridgeUrl, setBridgeUrl] = useState('http://127.0.0.1:7420');
   const [loading, setLoading] = useState(false);
@@ -280,7 +287,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                       className="mono"
                       aria-label="Optional GitHub Personal Access Token"
                       value={ghToken}
-                      onChange={(e) => setGhToken(e.target.value)}
+                      onChange={(e) => onGhTokenChange(e.target.value)}
                       placeholder="Personal access token (in-memory only)"
                       autoComplete="off"
                       spellCheck={false}
@@ -303,7 +310,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                         type="button"
                         className="hg-pill-btn"
                         style={{ height: 32, padding: '0 10px', fontSize: 11.5 }}
-                        onClick={() => setGhToken('')}
+                        onClick={() => onGhTokenChange('')}
                       >
                         Clear
                       </button>
