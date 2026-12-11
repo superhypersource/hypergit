@@ -1,41 +1,64 @@
-/* hypergit Obsidian Design Tokens — CC-BY-SA 4.0 (superhypersource) */
+/* hypergit Obsidian Design Tokens — backed by @superhypersource/tokens (--shs-*) */
+@import './shs-tokens.css';
+
+/* Product accent override: HyperGit (cyan #22d3ee) */
 :root {
-  --hg-bg-void: #050608;
-  --hg-bg-base: #090b0f;
-  --hg-bg-elevated: #0e1218;
-  --hg-bg-interactive: #131922;
-  --hg-bg-overlay: rgba(5, 6, 8, 0.86);
-  --hg-bg-glass: rgba(14, 18, 24, 0.82);
+  --shs-color-accent-focus: #22d3ee;
+  --shs-color-accent-focus-rgb: 34 211 238;
+  --shs-color-accent-on-primary: #09090B;
+  --shs-color-accent-on-primary-rgb: 9 9 11;
+  --shs-color-accent-on-primary-soft: #cffafe;
+  --shs-color-accent-on-primary-soft-rgb: 207 250 254;
+  --shs-color-accent-on-secondary: #09090B;
+  --shs-color-accent-on-secondary-rgb: 9 9 11;
+  --shs-color-accent-on-secondary-soft: #ede9fe;
+  --shs-color-accent-on-secondary-soft-rgb: 237 233 254;
+  --shs-color-accent-primary: #22d3ee;
+  --shs-color-accent-primary-rgb: 34 211 238;
+  --shs-color-accent-primary-soft: rgba(34, 211, 238, 0.13);
+  --shs-color-accent-secondary: #a78bfa;
+  --shs-color-accent-secondary-rgb: 167 139 250;
+  --shs-color-accent-secondary-soft: rgba(167, 139, 250, 0.13);
+}
 
-  --hg-border-subtle: #1a212d;
-  --hg-border-default: #232c3b;
-  --hg-border-focus: #22d3ee;
+/* Backward-compatible HyperGit --hg-* CSS custom property aliases */
+:root {
+  --hg-bg-void: var(--shs-color-surface-void);
+  --hg-bg-base: var(--shs-color-surface-base);
+  --hg-bg-elevated: var(--shs-color-surface-card);
+  --hg-bg-interactive: var(--shs-color-surface-elevated);
+  --hg-bg-overlay: var(--shs-color-surface-overlay);
+  --hg-bg-glass: var(--shs-color-surface-glass);
 
-  --hg-glow-cyan: 0 0 14px rgba(34, 211, 238, 0.25);
-  --hg-glow-violet: 0 0 12px rgba(167, 139, 250, 0.22);
-  --hg-glow-emerald: 0 0 10px rgba(52, 211, 153, 0.22);
+  --hg-border-subtle: var(--shs-color-border-subtle);
+  --hg-border-default: var(--shs-color-border-strong);
+  --hg-border-focus: var(--shs-color-accent-focus);
 
-  --hg-text-primary: #e6edf3;
-  --hg-text-secondary: #9aa6b8;
-  --hg-text-muted: #667387;
-  --hg-text-dim: #434e61;
+  --hg-glow-cyan: 0 0 14px rgb(var(--shs-color-accent-primary-rgb) / 0.25);
+  --hg-glow-violet: 0 0 12px rgb(var(--shs-color-accent-secondary-rgb) / 0.22);
+  --hg-glow-emerald: 0 0 10px rgb(var(--shs-color-status-success-rgb) / 0.22);
 
-  --hg-cyan: #22d3ee;
-  --hg-cyan-soft: rgba(34, 211, 238, 0.13);
-  --hg-emerald: #34d399;
-  --hg-emerald-soft: rgba(52, 211, 153, 0.11);
-  --hg-rose: #fb7185;
-  --hg-rose-soft: rgba(251, 113, 133, 0.11);
-  --hg-amber: #fbbf24;
-  --hg-amber-soft: rgba(251, 191, 36, 0.12);
-  --hg-violet: #a78bfa;
-  --hg-violet-soft: rgba(167, 139, 250, 0.13);
+  --hg-text-primary: var(--shs-color-text-primary);
+  --hg-text-secondary: var(--shs-color-text-secondary);
+  --hg-text-muted: var(--shs-color-text-muted);
+  --hg-text-dim: var(--shs-color-text-dim);
 
-  --hg-font-sans: 'Inter', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --hg-font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --hg-cyan: var(--shs-color-accent-primary);
+  --hg-cyan-soft: var(--shs-color-accent-primary-soft);
+  --hg-emerald: var(--shs-color-status-success);
+  --hg-emerald-soft: var(--shs-color-status-success-soft);
+  --hg-rose: var(--shs-color-status-error);
+  --hg-rose-soft: var(--shs-color-status-error-soft);
+  --hg-amber: var(--shs-color-status-warning);
+  --hg-amber-soft: var(--shs-color-status-warning-soft);
+  --hg-violet: var(--shs-color-accent-secondary);
+  --hg-violet-soft: var(--shs-color-accent-secondary-soft);
 
-  --hg-radius-xs: 3px;
-  --hg-radius-sm: 5px;
-  --hg-radius-md: 8px;
-  --hg-radius-lg: 12px;
+  --hg-font-sans: var(--shs-typography-font-family-sans);
+  --hg-font-mono: var(--shs-typography-font-family-mono);
+
+  --hg-radius-xs: var(--shs-radius-xs);
+  --hg-radius-sm: var(--shs-radius-sm);
+  --hg-radius-md: var(--shs-radius-default);
+  --hg-radius-lg: var(--shs-radius-md);
 }
