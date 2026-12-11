@@ -899,10 +899,26 @@ export async function readDirectoryPickerGitEntries(
   return out;
 }
 
-export async function connectLocalBridge(bridgeUrl: string): Promise<RepoSnapshot> {
+export async function connectLocalBridge(
+  bridgeUrl: string,
+  token?: string
+): Promise<RepoSnapshot> {
   const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
-  const res = await fetch(`${cleanUrl}/api/snapshot`);
+  const trimmedToken = token?.trim();
+  const headers: Record<string, string> = {};
+  if (trimmedToken) {
+    headers.Authorization = `Bearer ${trimmedToken}`;
+  }
+  const res = await fetch(`${cleanUrl}/api/snapshot`, { headers });
   if (!res.ok) {
+    if (res.status === 401) {
+      throw new Error('Unauthorized (HTTP 401): paste the bridge bearer token printed by hypergit bridge.');
+    }
+    if (res.status === 403) {
+      throw new Error(
+        'Origin rejected (HTTP 403): restart hypergit bridge with --allow-origin for this workbench URL.'
+      );
+    }
     throw new Error(`hypergit bridge returned HTTP ${res.status}`);
   }
   const snapshot = (await res.json()) as RepoSnapshot;
