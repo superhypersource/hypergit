@@ -899,9 +899,17 @@ export async function readDirectoryPickerGitEntries(
   return out;
 }
 
-export async function connectLocalBridge(bridgeUrl: string): Promise<RepoSnapshot> {
+export async function connectLocalBridge(
+  bridgeUrl: string,
+  token?: string
+): Promise<RepoSnapshot> {
   const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
-  const res = await fetch(`${cleanUrl}/api/snapshot`);
+  const headers: Record<string, string> = {};
+  const trimmedToken = token?.trim();
+  if (trimmedToken) {
+    headers['Authorization'] = `Bearer ${trimmedToken}`;
+  }
+  const res = await fetch(`${cleanUrl}/api/snapshot`, { headers });
   if (!res.ok) {
     throw new Error(`hypergit bridge returned HTTP ${res.status}`);
   }
