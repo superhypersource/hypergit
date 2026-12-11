@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { createServer } from 'node:http';
 import { executeHyperAction } from '../src/core/engine.js';
-import type { ActionParams, HyperActionName } from '../src/core/types.js';
+import type { ActionParams, HyperActionName, RepoSnapshot } from '../src/core/types.js';
 import { startMcpServer } from '../mcp/server.js';
-import { loadRepoSnapshot } from './gitLoader.js';
+import { createSnapshotLoader, loadRepoSnapshot } from './gitLoader.js';
 
 function printHelp(): void {
   process.stdout.write(`hypergit — superhypersource Hyper Open-Source Git CLI & MCP Server (AGPLv3)
@@ -26,6 +26,8 @@ Options:
   --demo          Force clean-room superhypersource/hypergit demo repository
   --file <path>   Filter diff to matching file path
   --limit <n>     Limit graph rows
+  --base <ref>    Base Git ref for pr-review diff range
+  --head <ref>    Head Git ref for pr-review diff range
   --staged        Check staged delta only
   --json          Emit structured JSON output
   --tui           Emit TUI terminal view (default)
@@ -42,6 +44,8 @@ function getFlagValue(args: string[], flag: string): string | undefined {
 }
 
 function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: number }): void {
+  const snapshotLoader = createSnapshotLoader();
+  const serializedSnapshots = new WeakMap<RepoSnapshot, string>();
   const server = createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -55,9 +59,21 @@ function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: n
 
     const urlPath = (req.url ?? '/').split('?')[0];
     if (req.method === 'GET' && urlPath === '/api/snapshot') {
-      const snapshot = loadRepoSnapshot({ repoPath: options.repoPath, demo: options.demo });
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify(snapshot));
+      void snapshotLoader
+        .load({ repoPath: options.repoPath, demo: options.demo })
+        .then((snapshot) => {
+          let payload = serializedSnapshots.get(snapshot);
+          if (payload === undefined) {
+            payload = JSON.stringify(snapshot);
+            serializedSnapshots.set(snapshot, payload);
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(payload);
+        })
+        .catch((err: unknown) => {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: (err as Error).message }));
+        });
       return;
     }
 
@@ -67,23 +83,31 @@ function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: n
         body += String(chunk);
       });
       req.on('end', () => {
-        try {
-          const parsed = JSON.parse(body || '{}') as {
-            action?: HyperActionName;
-            params?: ActionParams;
-          };
-          const snapshot = loadRepoSnapshot({ repoPath: options.repoPath, demo: options.demo });
-          const result = executeHyperAction(
-            snapshot,
-            parsed.action ?? 'inspect_repo',
-            parsed.params ?? {}
-          );
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify(result));
-        } catch (err) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: (err as Error).message }));
-        }
+        void (async () => {
+          try {
+            const parsed = JSON.parse(body || '{}') as {
+              action?: HyperActionName;
+              params?: ActionParams;
+            };
+            const snapshot = await snapshotLoader.load({
+              repoPath: options.repoPath,
+              demo: options.demo,
+              stagedOnly: parsed.params?.stagedOnly,
+              base: parsed.params?.base,
+              head: parsed.params?.head
+            });
+            const result = executeHyperAction(
+              snapshot,
+              parsed.action ?? 'inspect_repo',
+              parsed.params ?? {}
+            );
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify(result));
+          } catch (err) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: (err as Error).message }));
+          }
+        })();
       });
       return;
     }
@@ -149,7 +173,13 @@ async function main(): Promise<void> {
     stagedOnly: argv.includes('--staged')
   };
 
-  const snapshot = loadRepoSnapshot({ repoPath, demo });
+  const snapshot = await loadRepoSnapshot({
+    repoPath,
+    demo,
+    stagedOnly: params.stagedOnly,
+    base: params.base,
+    head: params.head
+  });
   const result = executeHyperAction(snapshot, action, params);
 
   if (argv.includes('--json')) {
@@ -157,6 +187,26 @@ async function main(): Promise<void> {
   } else {
     process.stdout.write(`${result.tuiText}\n`);
   }
+
+  if (action === 'secret_check') {
+    const report = result.data as { passed?: boolean };
+    if (report.passed === false) {
+      process.exitCode = 1;
+    }
+  } else if (action === 'pr_review') {
+    const report = result.data as {
+      mergeable?: boolean;
+      gates?: Array<{ status: string }>;
+    };
+    const hasFailedGate = report.gates?.some((g) => g.status === 'fail') ?? false;
+    if (report.mergeable === false || hasFailedGate) {
+      process.exitCode = 1;
+    }
+  }
 }
 
-void main();
+void main().catch((err: unknown) => {
+  const message = err instanceof Error ? err.message : String(err);
+  process.stderr.write(`hypergit error: ${message}\n`);
+  process.exitCode = 1;
+});

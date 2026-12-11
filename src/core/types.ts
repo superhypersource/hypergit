@@ -107,7 +107,7 @@ export interface SecretScanReport {
 export interface PrGateCheck {
   id: string;
   label: string;
-  status: 'pass' | 'fail' | 'warn';
+  status: 'pass' | 'fail' | 'warn' | 'skip';
   detail: string;
   durationMs: number;
 }
@@ -165,12 +165,16 @@ export interface RepoSnapshot {
   headBranch: string;
   headSha: string;
   license: string;
+  licenseFile?: string | null;
   dirtyCount: number;
   workingTree: WorkingTreeEntry[];
   branches: BranchRef[];
   commits: CommitNode[];
   pr: PullRequestContext;
   hydrated?: boolean;
+  stagedFiles?: DiffFile[];
+  prRangeFiles?: DiffFile[];
+  checkResults?: Partial<Record<'gate-ts' | 'gate-rust', Omit<PrGateCheck, 'id' | 'label'>>>;
 }
 
 export interface ActionParams {

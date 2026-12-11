@@ -64,6 +64,7 @@ export function App() {
   const [loadingCommitKey, setLoadingCommitKey] = useState<string | null>(null);
   const [hydrationError, setHydrationError] = useState<{ key: string; message: string } | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
+  const [ghToken, setGhToken] = useState<string | undefined>(undefined);
 
   const handleSelectRepo = useCallback(
     (nextId: string) => {
@@ -77,8 +78,11 @@ export function App() {
     [allRepos]
   );
 
-  const handleRepoConnected = useCallback((connectedList: RepoSnapshot[]) => {
+  const handleRepoConnected = useCallback((connectedList: RepoSnapshot[], token?: string) => {
     if (connectedList.length === 0) return;
+    if (connectedList[0].id.startsWith('gh:')) {
+      setGhToken(token);
+    }
     const ids = new Set(connectedList.map((r) => r.id));
     setCustomRepos((prev) => [...connectedList, ...prev.filter((r) => !ids.has(r.id))]);
     const primary = connectedList[0];
@@ -127,7 +131,7 @@ export function App() {
     let cancelled = false;
     setHydratingRepoId(repo.id);
 
-    void connectGitHubRepo(repo.fullName)
+    void connectGitHubRepo(repo.fullName, ghToken)
       .then((hydrated) => {
         setCustomRepos((prev) =>
           prev.map((item) =>
@@ -155,7 +159,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [hydrationError?.key, repo.fullName, repo.hydrated, repo.id, repoErrorKey, retryNonce]);
+  }, [ghToken, hydrationError?.key, repo.fullName, repo.hydrated, repo.id, repoErrorKey, retryNonce]);
 
   // Hydrate non-HEAD GitHub commit diffs on demand when selected
   useEffect(() => {
@@ -172,7 +176,7 @@ export function App() {
     const targetSha = selectedCommit.sha;
     setLoadingCommitKey(commitKey);
 
-    void fetchGitHubCommitDetail(repo.fullName, targetSha)
+    void fetchGitHubCommitDetail(repo.fullName, targetSha, ghToken)
       .then((detail) => {
         setCustomRepos((prev) =>
           prev.map((item) => {
@@ -212,6 +216,7 @@ export function App() {
       cancelled = true;
     };
   }, [
+    ghToken,
     hydrationError?.key,
     repo.fullName,
     repo.hydrated,
