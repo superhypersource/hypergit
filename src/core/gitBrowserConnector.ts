@@ -206,7 +206,30 @@ function formatRateLimitError(res: Response): string {
   return `GitHub API rate limit reached${resetDetail}. Add an optional GitHub token in GitHub Live for 5,000 req/hr or connect a local folder.`;
 }
 
-async function fetchJson<T>(url: string, token?: string): Promise<T> {
+export type RepoDiffLoader = (sha: string, signal?: AbortSignal) => Promise<DiffFile[]>;
+
+const PACKED_LOCAL_DIFF_HINT =
+  'Local .git objects are packed (.git/objects/pack is skipped in browser). Run `hypergit bridge --repo <path>` for full packed diff support.';
+
+function mapGitHubCommitFiles(rawFiles?: GhCommitDetail['files']): DiffFile[] {
+  const statusMap: Record<string, DiffFile['status']> = {
+    added: 'added',
+    removed: 'deleted',
+    renamed: 'renamed',
+    modified: 'modified'
+  };
+  return (rawFiles ?? []).map((f) => ({
+    path: f.filename,
+    oldPath: f.previous_filename,
+    status: statusMap[f.status] ?? 'modified',
+    language: detectLanguage(f.filename),
+    additions: f.additions,
+    deletions: f.deletions,
+    hunks: buildHunkFromPatch(f.patch ?? '')
+  }));
+}
+
+async function fetchJson<T>(url: string, token?: string, signal?: AbortSignal): Promise<T> {
   const cleanToken = token?.trim() || undefined;
   const cacheKey = makeCacheKey(url, Boolean(cleanToken));
   const cached = readETagCache(cacheKey);
@@ -221,7 +244,7 @@ async function fetchJson<T>(url: string, token?: string): Promise<T> {
     headers['If-None-Match'] = cached.etag;
   }
 
-  const res = await fetch(url, { headers });
+  const res = await fetch(url, { headers, signal });
   if (res.status === 304 && cached) {
     return cached.data as T;
   }
@@ -229,7 +252,7 @@ async function fetchJson<T>(url: string, token?: string): Promise<T> {
     const msg =
       res.status === 404
         ? 'Repository not found or is private.'
-        : res.status === 403
+        : res.status === 403 || res.status === 429
           ? formatRateLimitError(res)
           : `GitHub API error (${res.status})`;
     throw new Error(msg);
@@ -241,6 +264,28 @@ async function fetchJson<T>(url: string, token?: string): Promise<T> {
     writeETagCache(cacheKey, { etag, data });
   }
   return data;
+}
+
+/**
+ * Fetches file patches for a single GitHub commit on demand using the ETag cache.
+ */
+export async function fetchGitHubCommitDiff(
+  repoInput: string,
+  sha: string,
+  token?: string,
+  signal?: AbortSignal
+): Promise<DiffFile[]> {
+  const slug = parseGitHubSlug(repoInput);
+  if (!slug) {
+    throw new Error('Invalid GitHub repository slug.');
+  }
+  const cleanSha = sha.trim();
+  if (!cleanSha) {
+    throw new Error('Invalid commit SHA.');
+  }
+  const url = `https://api.github.com/repos/${encodeURIComponent(slug.owner)}/${encodeURIComponent(slug.repo)}/commits/${encodeURIComponent(cleanSha)}`;
+  const detail = await fetchJson<GhCommitDetail>(url, token, signal);
+  return mapGitHubCommitFiles(detail.files);
 }
 
 /**
@@ -314,23 +359,7 @@ export async function connectGitHubRepo(input: string, token?: string): Promise<
     const lines = c.commit.message.split(/\r?\n/);
     const subject = lines[0] || '(no commit message)';
     const body = lines.slice(1).join('\n').trim() || undefined;
-    const files: DiffFile[] = (detail?.files ?? []).map((f) => {
-      const statusMap: Record<string, DiffFile['status']> = {
-        added: 'added',
-        removed: 'deleted',
-        renamed: 'renamed',
-        modified: 'modified'
-      };
-      return {
-        path: f.filename,
-        oldPath: f.previous_filename,
-        status: statusMap[f.status] ?? 'modified',
-        language: detectLanguage(f.filename),
-        additions: f.additions,
-        deletions: f.deletions,
-        hunks: buildHunkFromPatch(f.patch ?? '')
-      };
-    });
+    const files = detail ? mapGitHubCommitFiles(detail.files) : [];
     const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
     const totalDeletions = files.reduce((s, f) => s + f.deletions, 0);
 
@@ -350,7 +379,8 @@ export async function connectGitHubRepo(input: string, token?: string): Promise<
       signed: Boolean(c.commit.verification?.verified),
       files,
       totalAdditions,
-      totalDeletions
+      totalDeletions,
+      diffStatus: detail ? 'loaded' : 'unloaded'
     };
   });
 
@@ -399,6 +429,12 @@ export async function connectGitHubRepo(input: string, token?: string): Promise<
 export interface LocalFileEntry {
   path: string;
   readBytes: () => Promise<Uint8Array>;
+}
+
+const localCommitDiffLoaders = new Map<string, RepoDiffLoader>();
+
+export function getLocalCommitDiffLoader(repoId: string): RepoDiffLoader | undefined {
+  return localCommitDiffLoaders.get(repoId);
 }
 
 async function inflateZlib(compressed: Uint8Array): Promise<Uint8Array> {
@@ -740,35 +776,63 @@ export async function connectLocalGitFiles(
     b.timestampIso.localeCompare(a.timestampIso)
   );
 
+  const computeCommitFiles = async (
+    c: ParsedCommitObj,
+    throwOnPacked = false
+  ): Promise<DiffFile[]> => {
+    const files: DiffFile[] = [];
+    if (!c.tree) return files;
+
+    const treeObj = await loadObject(c.tree);
+    if (!treeObj || treeObj.type !== 'tree') {
+      if (throwOnPacked) {
+        throw new Error(PACKED_LOCAL_DIFF_HINT);
+      }
+      return files;
+    }
+
+    const currentTree = await collectTreeFiles(c.tree);
+    let parentTreeSha = c.parents[0] ? commitMap.get(c.parents[0])?.tree : undefined;
+    if (c.parents[0] && !parentTreeSha) {
+      const parentObj = await loadObject(c.parents[0]);
+      if (parentObj && parentObj.type === 'commit') {
+        const parsedParent = parseCommitBody(c.parents[0], parentObj.body);
+        commitMap.set(c.parents[0], parsedParent);
+        parentTreeSha = parsedParent.tree;
+      } else if (throwOnPacked) {
+        throw new Error(PACKED_LOCAL_DIFF_HINT);
+      }
+    }
+    const parentTree = parentTreeSha
+      ? await collectTreeFiles(parentTreeSha)
+      : new Map<string, string>();
+    const allPaths = new Set([...currentTree.keys(), ...parentTree.keys()]);
+
+    for (const path of allPaths) {
+      if (files.length >= 8) break;
+      const newBlob = currentTree.get(path);
+      const oldBlob = parentTree.get(path);
+      if (newBlob === oldBlob) continue;
+      const oldText = oldBlob ? await readBlobText(oldBlob) : '';
+      const newText = newBlob ? await readBlobText(newBlob) : '';
+      const diff = computeLineDiff(oldText, newText);
+      files.push({
+        path,
+        status: !oldBlob ? 'added' : !newBlob ? 'deleted' : 'modified',
+        language: detectLanguage(path),
+        additions: diff.additions,
+        deletions: diff.deletions,
+        hunks: diff.hunks
+      });
+    }
+    return files;
+  };
+
   const commits: CommitNode[] = [];
   for (let idx = 0; idx < orderedParsed.length; idx++) {
     const c = orderedParsed[idx];
-    const files: DiffFile[] = [];
-
-    if (idx < 6 && c.tree) {
-      const currentTree = await collectTreeFiles(c.tree);
-      const parentTreeSha = c.parents[0] ? commitMap.get(c.parents[0])?.tree : undefined;
-      const parentTree = parentTreeSha ? await collectTreeFiles(parentTreeSha) : new Map<string, string>();
-      const allPaths = new Set([...currentTree.keys(), ...parentTree.keys()]);
-
-      for (const path of allPaths) {
-        if (files.length >= 8) break;
-        const newBlob = currentTree.get(path);
-        const oldBlob = parentTree.get(path);
-        if (newBlob === oldBlob) continue;
-        const oldText = oldBlob ? await readBlobText(oldBlob) : '';
-        const newText = newBlob ? await readBlobText(newBlob) : '';
-        const diff = computeLineDiff(oldText, newText);
-        files.push({
-          path,
-          status: !oldBlob ? 'added' : !newBlob ? 'deleted' : 'modified',
-          language: detectLanguage(path),
-          additions: diff.additions,
-          deletions: diff.deletions,
-          hunks: diff.hunks
-        });
-      }
-    }
+    const shouldPrefetch = idx < 6 && Boolean(c.tree);
+    const files: DiffFile[] = shouldPrefetch ? await computeCommitFiles(c) : [];
 
     commits.push({
       sha: c.sha,
@@ -784,7 +848,8 @@ export async function connectLocalGitFiles(
       signed: c.signed,
       files,
       totalAdditions: files.reduce((s, f) => s + f.additions, 0),
-      totalDeletions: files.reduce((s, f) => s + f.deletions, 0)
+      totalDeletions: files.reduce((s, f) => s + f.deletions, 0),
+      diffStatus: shouldPrefetch || !c.tree ? 'loaded' : 'unloaded'
     });
   }
 
@@ -813,7 +878,9 @@ export async function connectLocalGitFiles(
           signed: false,
           files: [],
           totalAdditions: 0,
-          totalDeletions: 0
+          totalDeletions: 0,
+          diffStatus: 'error',
+          diffError: PACKED_LOCAL_DIFF_HINT
         });
       });
     }
@@ -833,12 +900,28 @@ export async function connectLocalGitFiles(
       signed: false,
       files: [],
       totalAdditions: 0,
-      totalDeletions: 0
+      totalDeletions: 0,
+      diffStatus: 'error',
+      diffError: PACKED_LOCAL_DIFF_HINT
     });
   }
 
+  const repoId = `local:${folderName}`;
+  localCommitDiffLoaders.set(repoId, async (sha: string) => {
+    let parsed = commitMap.get(sha);
+    if (!parsed) {
+      const obj = await loadObject(sha);
+      if (!obj || obj.type !== 'commit') {
+        throw new Error(PACKED_LOCAL_DIFF_HINT);
+      }
+      parsed = parseCommitBody(sha, obj.body);
+      commitMap.set(sha, parsed);
+    }
+    return computeCommitFiles(parsed, true);
+  });
+
   return {
-    id: `local:${folderName}`,
+    id: repoId,
     org: 'local',
     name: folderName,
     fullName: `local/${folderName}`,
@@ -910,4 +993,28 @@ export async function connectLocalBridge(bridgeUrl: string): Promise<RepoSnapsho
     ...snapshot,
     id: `bridge:${snapshot.fullName}`
   };
+}
+
+export async function fetchBridgeCommitDiff(
+  bridgeUrl: string,
+  sha: string,
+  signal?: AbortSignal
+): Promise<DiffFile[]> {
+  const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
+  const cleanSha = sha.trim();
+  const res = await fetch(`${cleanUrl}/api/commit/${encodeURIComponent(cleanSha)}`, { signal });
+  if (!res.ok) {
+    let detail = `hypergit bridge returned HTTP ${res.status}`;
+    try {
+      const errBody = (await res.json()) as { error?: string };
+      if (errBody?.error) {
+        detail = errBody.error;
+      }
+    } catch {
+      // Fall back to HTTP status message
+    }
+    throw new Error(detail);
+  }
+  const payload = (await res.json()) as { files?: DiffFile[] } | DiffFile[];
+  return Array.isArray(payload) ? payload : (payload.files ?? []);
 }

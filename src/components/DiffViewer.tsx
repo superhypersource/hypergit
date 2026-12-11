@@ -12,6 +12,7 @@ interface DiffViewerProps {
   onInspectSecrets: () => void;
   onRunCliDiff: () => void;
   onOpenPrGate?: () => void;
+  onRetryDiff?: () => void;
 }
 
 interface SplitPair {
@@ -60,10 +61,15 @@ export function DiffViewer({
   onSelectFile,
   onInspectSecrets,
   onRunCliDiff,
-  onOpenPrGate
+  onOpenPrGate,
+  onRetryDiff
 }: DiffViewerProps) {
   const [filterQuery, setFilterQuery] = useState('');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+
+  const isDiffLoading = commit.diffStatus === 'loading' || commit.diffStatus === 'unloaded';
+  const isDiffError = commit.diffStatus === 'error';
+  const hasActiveFilter = Boolean(filterQuery.trim() || selectedFile);
 
   const visibleFiles = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
@@ -167,8 +173,16 @@ export function DiffViewer({
             <span>author:{commit.author}</span>
             <span>{commit.signed ? 'gpg:verified' : 'gpg:unsigned'}</span>
             <span style={{ whiteSpace: 'nowrap' }}>
-              <span style={{ color: 'var(--hg-emerald)' }}>+{commit.totalAdditions}</span>{' '}
-              <span style={{ color: 'var(--hg-rose)' }}>-{commit.totalDeletions}</span>
+              {isDiffLoading ? (
+                <span style={{ color: 'var(--hg-cyan)' }}>diff:loading…</span>
+              ) : isDiffError ? (
+                <span style={{ color: 'var(--hg-rose)' }}>diff:unavailable</span>
+              ) : (
+                <>
+                  <span style={{ color: 'var(--hg-emerald)' }}>+{commit.totalAdditions}</span>{' '}
+                  <span style={{ color: 'var(--hg-rose)' }}>-{commit.totalDeletions}</span>
+                </>
+              )}
             </span>
           </div>
         </div>
@@ -192,7 +206,7 @@ export function DiffViewer({
           className={`hg-file-tab ${selectedFile === null ? 'active' : ''}`}
           onClick={() => onSelectFile(null)}
         >
-          All files ({commit.files.length})
+          All files ({isDiffLoading ? '…' : commit.files.length})
         </button>
         {commit.files.map((f) => (
           <button
@@ -221,9 +235,66 @@ export function DiffViewer({
       </div>
 
       <div className="hg-pane-body">
-        {visibleFiles.length === 0 ? (
+        {isDiffLoading ? (
+          <div
+            role="status"
+            aria-live="polite"
+            style={{
+              padding: 28,
+              color: 'var(--hg-text-secondary)',
+              textAlign: 'center',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 6
+            }}
+          >
+            <span className="mono" style={{ color: 'var(--hg-cyan)', fontSize: 12 }}>
+              Loading commit diff for {commit.shortSha}…
+            </span>
+            <span style={{ fontSize: 11.5, color: 'var(--hg-text-muted)' }}>
+              Fetching changed files and hunks on demand
+            </span>
+          </div>
+        ) : isDiffError ? (
+          <div
+            role="alert"
+            style={{
+              margin: 16,
+              padding: 16,
+              borderRadius: 6,
+              background: 'var(--hg-rose-soft)',
+              border: '1px solid rgba(251, 113, 133, 0.35)',
+              color: '#fecdd3',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              textAlign: 'center',
+              gap: 10
+            }}
+          >
+            <div style={{ fontWeight: 600, fontSize: 12.5 }}>
+              Unable to load diff for <span className="mono">{commit.shortSha}</span>
+            </div>
+            <div style={{ fontSize: 12, maxWidth: 520, lineHeight: 1.5 }}>
+              {commit.diffError || 'Failed to load commit diff.'}
+            </div>
+            {onRetryDiff && (
+              <button
+                type="button"
+                className="hg-pill-btn active"
+                style={{ height: 28, padding: '0 12px', fontSize: 11.5 }}
+                onClick={onRetryDiff}
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        ) : visibleFiles.length === 0 ? (
           <div style={{ padding: 24, color: 'var(--hg-text-muted)', textAlign: 'center' }}>
-            No changed files match the active filter.
+            {hasActiveFilter
+              ? 'No changed files match the active filter.'
+              : 'No changed files in this commit.'}
           </div>
         ) : (
           visibleFiles.map((file) => {

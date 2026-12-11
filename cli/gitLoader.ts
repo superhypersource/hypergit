@@ -20,10 +20,20 @@ const DEFAULT_CACHE_TTL_MS = 1500;
 const DEFAULT_CACHE_MAX_ENTRIES = 16;
 
 export class DiffLoadError extends Error {
-  constructor(message: string) {
+  statusCode?: number;
+
+  constructor(message: string, statusCode?: number) {
     super(message);
     this.name = 'DiffLoadError';
+    this.statusCode = statusCode;
   }
+}
+
+export interface LoadCommitDiffOptions {
+  repoPath?: string;
+  demo?: boolean;
+  sha: string;
+  maxDiffBytes?: number;
 }
 
 export interface LoadRepoSnapshotOptions {
@@ -468,6 +478,48 @@ async function loadBranchRangeDiff(
   }
 }
 
+const VALID_COMMIT_SHA_RE = /^[0-9a-f]{4,40}$/i;
+
+export async function loadCommitDiff(options: LoadCommitDiffOptions): Promise<DiffFile[]> {
+  const sha = options.sha.trim();
+  if (!VALID_COMMIT_SHA_RE.test(sha)) {
+    throw new DiffLoadError(`Invalid commit SHA: "${options.sha}"`, 400);
+  }
+
+  if (options.demo) {
+    const commit = DEMO_REPOS[0].commits.find(
+      (c) => c.sha === sha || c.shortSha === sha || c.sha.startsWith(sha)
+    );
+    if (!commit) {
+      throw new DiffLoadError(`Commit not found: ${sha}`, 404);
+    }
+    return commit.files;
+  }
+
+  const targetDir = options.repoPath ?? process.cwd();
+  const maxDiffBytes = resolveMaxDiffBytes(options.maxDiffBytes);
+
+  let root: string;
+  try {
+    root = await runGit(targetDir, ['rev-parse', '--show-toplevel']);
+  } catch {
+    throw new DiffLoadError(`Not a Git repository: ${targetDir}`, 400);
+  }
+
+  try {
+    await runGit(root, ['rev-parse', '--verify', `${sha}^{commit}`]);
+  } catch {
+    throw new DiffLoadError(`Commit not found: ${sha}`, 404);
+  }
+
+  const rawPatch = await runGitStreaming(
+    root,
+    ['show', '--cc', '--unified=3', '--no-color', '--no-ext-diff', '--format=', sha],
+    maxDiffBytes
+  );
+  return parseUnifiedDiff(rawPatch);
+}
+
 export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promise<RepoSnapshot> {
   if (options.demo) {
     return DEMO_REPOS[0];
@@ -563,7 +615,8 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
         const refs = refsRaw
           ? refsRaw.split(',').map((r) => r.trim()).filter(Boolean)
           : [];
-        const rawPatch = index < 5 ? (patchBySha.get(sha) ?? '') : '';
+        const isLoaded = needCommitPatches && index < 5;
+        const rawPatch = isLoaded ? (patchBySha.get(sha) ?? '') : '';
         const files = parseUnifiedDiff(rawPatch);
         const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
         const totalDeletions = files.reduce((s, f) => s + f.deletions, 0);
@@ -580,7 +633,8 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
           signed: false,
           files,
           totalAdditions,
-          totalDeletions
+          totalDeletions,
+          diffStatus: isLoaded ? 'loaded' : 'unloaded'
         };
       })
     : [];
@@ -598,7 +652,8 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
     signed: false,
     files: [],
     totalAdditions: 0,
-    totalDeletions: 0
+    totalDeletions: 0,
+    diffStatus: 'loaded'
   };
 
   const resolvedBaseRef = options.base ?? defaultBranch;

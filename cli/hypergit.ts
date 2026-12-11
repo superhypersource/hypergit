@@ -1,9 +1,17 @@
 #!/usr/bin/env node
-import { createServer } from 'node:http';
+import { realpathSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { executeHyperAction } from '../src/core/engine.js';
 import type { ActionParams, HyperActionName, RepoSnapshot } from '../src/core/types.js';
 import { startMcpServer } from '../mcp/server.js';
-import { createSnapshotLoader, loadRepoSnapshot } from './gitLoader.js';
+import {
+  DiffLoadError,
+  createSnapshotLoader,
+  loadCommitDiff,
+  loadRepoSnapshot
+} from './gitLoader.js';
 
 function printHelp(): void {
   process.stdout.write(`hypergit — superhypersource Hyper Open-Source Git CLI & MCP Server (AGPLv3)
@@ -43,10 +51,10 @@ function getFlagValue(args: string[], flag: string): string | undefined {
   return undefined;
 }
 
-function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: number }): void {
+export function createBridgeServer(options: { repoPath?: string; demo?: boolean }): Server {
   const snapshotLoader = createSnapshotLoader();
   const serializedSnapshots = new WeakMap<RepoSnapshot, string>();
-  const server = createServer((req, res) => {
+  return createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -73,6 +81,39 @@ function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: n
         .catch((err: unknown) => {
           res.writeHead(500, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: (err as Error).message }));
+        });
+      return;
+    }
+
+    if (req.method === 'GET' && urlPath.startsWith('/api/commit/')) {
+      let sha = '';
+      try {
+        sha = decodeURIComponent(urlPath.slice('/api/commit/'.length)).trim();
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Malformed commit SHA in URL' }));
+        return;
+      }
+
+      if (!sha || sha.includes('/') || !/^[0-9a-f]{4,40}$/i.test(sha)) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: `Invalid commit SHA: "${sha}"` }));
+        return;
+      }
+
+      void loadCommitDiff({ repoPath: options.repoPath, demo: options.demo, sha })
+        .then((files) => {
+          const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
+          const totalDeletions = files.reduce((s, f) => s + f.deletions, 0);
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ sha, files, totalAdditions, totalDeletions }));
+        })
+        .catch((err: unknown) => {
+          const statusCode =
+            err instanceof DiffLoadError ? (err.statusCode ?? 400) : 500;
+          const message = err instanceof Error ? err.message : String(err);
+          res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: message }));
         });
       return;
     }
@@ -115,7 +156,10 @@ function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: n
     res.writeHead(404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'Not found' }));
   });
+}
 
+function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: number }): void {
+  const server = createBridgeServer({ repoPath: options.repoPath, demo: options.demo });
   server.listen(options.port, '127.0.0.1', () => {
     process.stdout.write(
       `hypergit bridge listening on http://127.0.0.1:${options.port} (repo: ${options.repoPath ?? process.cwd()})\n`
@@ -205,8 +249,19 @@ async function main(): Promise<void> {
   }
 }
 
-void main().catch((err: unknown) => {
-  const message = err instanceof Error ? err.message : String(err);
-  process.stderr.write(`hypergit error: ${message}\n`);
-  process.exitCode = 1;
-});
+function isMainModule(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+}
+
+if (isMainModule()) {
+  void main().catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`hypergit error: ${message}\n`);
+    process.exitCode = 1;
+  });
+}

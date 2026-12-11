@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEMO_REPOS } from './core/demoRepo';
 import { analyzeSecretRisk, evaluatePrReview } from './core/engine';
-import type { HyperActionName, RepoSnapshot } from './core/types';
+import type { RepoDiffLoader } from './core/gitBrowserConnector';
+import type { CommitNode, HyperActionName, RepoSnapshot } from './core/types';
 import { BranchGraph } from './components/BranchGraph';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
 import { ConnectGitModal } from './components/ConnectGitModal';
@@ -42,6 +43,9 @@ export function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [mcpAction, setMcpAction] = useState<HyperActionName>('inspect_repo');
   const [secretRemediated, setSecretRemediated] = useState(false);
+  const [diffRetryNonce, setDiffRetryNonce] = useState(0);
+  const repoLoadersRef = useRef<Map<string, RepoDiffLoader>>(new Map());
+  const diffRequestIdRef = useRef(0);
 
   const handleSelectRepo = useCallback(
     (nextId: string) => {
@@ -54,18 +58,45 @@ export function App() {
     [allRepos]
   );
 
-  const handleRepoConnected = useCallback((connectedList: RepoSnapshot[]) => {
-    if (connectedList.length === 0) return;
-    const ids = new Set(connectedList.map((r) => r.id));
-    setCustomRepos((prev) => [...connectedList, ...prev.filter((r) => !ids.has(r.id))]);
-    const primary = connectedList[0];
-    setRepoId(primary.id);
-    setSelectedSha(primary.commits[0]?.sha ?? '');
-    setSelectedFile(null);
-    setSecretRemediated(false);
-    setTuiMode(false);
-    setView('workbench');
-  }, []);
+  const handleRepoConnected = useCallback(
+    (connectedList: RepoSnapshot[], loaders?: Record<string, RepoDiffLoader>) => {
+      if (connectedList.length === 0) return;
+      if (loaders) {
+        for (const [id, loader] of Object.entries(loaders)) {
+          repoLoadersRef.current.set(id, loader);
+        }
+      }
+      const ids = new Set(connectedList.map((r) => r.id));
+      setCustomRepos((prev) => [...connectedList, ...prev.filter((r) => !ids.has(r.id))]);
+      const primary = connectedList[0];
+      setRepoId(primary.id);
+      setSelectedSha(primary.commits[0]?.sha ?? '');
+      setSelectedFile(null);
+      setSecretRemediated(false);
+      setTuiMode(false);
+      setView('workbench');
+    },
+    []
+  );
+
+  const updateCommitInRepo = useCallback(
+    (targetRepoId: string, targetSha: string, updater: (commit: CommitNode) => CommitNode) => {
+      setCustomRepos((prev) =>
+        prev.map((r) => {
+          if (r.id !== targetRepoId) return r;
+          let changed = false;
+          const nextCommits = r.commits.map((c) => {
+            if (c.sha !== targetSha) return c;
+            const updated = updater(c);
+            if (updated !== c) changed = true;
+            return updated;
+          });
+          return changed ? { ...r, commits: nextCommits } : r;
+        })
+      );
+    },
+    []
+  );
 
   const selectedCommit = useMemo(
     () => repo.commits.find((c) => c.sha === selectedSha) ?? repo.commits[0],
@@ -89,6 +120,78 @@ export function App() {
 
   const effectiveSelectedCommit =
     selectedCommit.sha === repo.commits[0].sha ? headCommit : selectedCommit;
+
+  const selectedCommitRef = useRef(effectiveSelectedCommit);
+  selectedCommitRef.current = effectiveSelectedCommit;
+
+  useEffect(() => {
+    const commit = selectedCommitRef.current;
+    if (commit.diffStatus !== 'unloaded') return;
+
+    const targetRepoId = repo.id;
+    const targetSha = commit.sha;
+    const loader = repoLoadersRef.current.get(targetRepoId);
+    if (!loader) {
+      updateCommitInRepo(targetRepoId, targetSha, (c) => ({
+        ...c,
+        diffStatus: 'error',
+        diffError: 'No diff loader is available for this repository. Reconnect to fetch diffs.'
+      }));
+      return;
+    }
+
+    const controller = new AbortController();
+    const requestId = ++diffRequestIdRef.current;
+
+    updateCommitInRepo(targetRepoId, targetSha, (c) => ({
+      ...c,
+      diffStatus: 'loading',
+      diffError: undefined
+    }));
+
+    void loader(targetSha, controller.signal)
+      .then((files) => {
+        if (controller.signal.aborted || diffRequestIdRef.current !== requestId) return;
+        const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
+        const totalDeletions = files.reduce((s, f) => s + f.deletions, 0);
+        updateCommitInRepo(targetRepoId, targetSha, (c) => ({
+          ...c,
+          files,
+          totalAdditions,
+          totalDeletions,
+          diffStatus: 'loaded',
+          diffError: undefined
+        }));
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          return;
+        }
+        if (diffRequestIdRef.current !== requestId) return;
+        const message = err instanceof Error ? err.message : String(err);
+        updateCommitInRepo(targetRepoId, targetSha, (c) => ({
+          ...c,
+          diffStatus: 'error',
+          diffError: message || 'Failed to load commit diff.'
+        }));
+      });
+
+    return () => {
+      controller.abort();
+      updateCommitInRepo(targetRepoId, targetSha, (c) =>
+        c.diffStatus === 'loading' ? { ...c, diffStatus: 'unloaded' } : c
+      );
+    };
+  }, [repo.id, effectiveSelectedCommit.sha, diffRetryNonce, updateCommitInRepo]);
+
+  const handleRetryCommitDiff = useCallback(() => {
+    updateCommitInRepo(repo.id, effectiveSelectedCommit.sha, (c) => ({
+      ...c,
+      diffStatus: 'unloaded',
+      diffError: undefined
+    }));
+    setDiffRetryNonce((n) => n + 1);
+  }, [effectiveSelectedCommit.sha, repo.id, updateCommitInRepo]);
 
   const commitSecretReport = useMemo(
     () =>
@@ -628,6 +731,7 @@ export function App() {
                 onInspectSecrets={() => setView('secrets')}
                 onRunCliDiff={() => openActionInMcp('visual_diff')}
                 onOpenPrGate={() => setView('pr')}
+                onRetryDiff={handleRetryCommitDiff}
               />
             </div>
           </div>
