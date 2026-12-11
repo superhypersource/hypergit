@@ -15,7 +15,7 @@ import { BranchIcon } from './Icons';
 interface ConnectGitModalProps {
   open: boolean;
   onClose: () => void;
-  onConnected: (repos: RepoSnapshot[]) => void;
+  onConnected: (repos: RepoSnapshot[], meta?: { bridgeUrl?: string }) => void;
 }
 
 type ConnectTab = 'github' | 'local' | 'bridge';
@@ -115,8 +115,9 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
     setError(null);
     setLoading(true);
     try {
-      const snapshot = await connectLocalBridge(bridgeUrl);
-      onConnected([snapshot]);
+      const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
+      const snapshot = await connectLocalBridge(cleanUrl);
+      onConnected([snapshot], { bridgeUrl: cleanUrl });
       onClose();
     } catch (err) {
       setError(

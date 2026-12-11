@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
@@ -197,6 +197,76 @@ describe('hypergit CLI safety gates and diff loading', () => {
       assert.match(failClosed.stderr, /exceeded limit/i);
     } finally {
       rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails closed in a non-Git directory without --demo instead of scanning DEMO_REPOS[0]', () => {
+    const nonGitDir = mkdtempSync(join(tmpdir(), 'hypergit-non-git-'));
+    try {
+      const res = spawnSync(process.execPath, [cliEntry, 'secret-check', '--json'], {
+        cwd: nonGitDir,
+        encoding: 'utf8'
+      });
+      assert.equal(res.status, 1, `expected exit code 1, got ${res.status}; stdout=${res.stdout}`);
+      assert.equal(res.stdout.trim(), '', 'must not emit demo secret-check JSON on non-Git error');
+      assert.match(res.stderr, /Not a Git repository/i);
+      assert.match(res.stderr, /--demo/);
+    } finally {
+      rmSync(nonGitDir, { recursive: true, force: true });
+    }
+  });
+
+  it('starts stdio JSON-RPC MCP server when launched through a symlink and answers initialize', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'hypergit-mcp-symlink-'));
+    try {
+      const mcpEntry = resolve(currentDir, '..', 'mcp', 'server.js');
+      const linkPath = join(tempDir, 'hypergit-mcp');
+      symlinkSync(mcpEntry, linkPath);
+
+      const response = await new Promise<string>((resolvePromise, rejectPromise) => {
+        const child = spawn(process.execPath, [linkPath, '--demo'], {
+          stdio: ['pipe', 'pipe', 'pipe']
+        });
+        let stdout = '';
+        let stderr = '';
+        const timer = setTimeout(() => {
+          child.kill();
+          rejectPromise(new Error(`MCP server timed out. stdout=${stdout} stderr=${stderr}`));
+        }, 5000);
+
+        child.stdout.on('data', (chunk) => {
+          stdout += String(chunk);
+          if (stdout.includes('\n')) {
+            clearTimeout(timer);
+            child.kill();
+            resolvePromise(stdout.trim());
+          }
+        });
+        child.stderr.on('data', (chunk) => {
+          stderr += String(chunk);
+        });
+        child.on('exit', (code) => {
+          if (!stdout.includes('\n')) {
+            clearTimeout(timer);
+            rejectPromise(new Error(`MCP server exited early (code=${code}). stderr=${stderr}`));
+          }
+        });
+
+        child.stdin.write(
+          `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })}\n`
+        );
+      });
+
+      const parsed = JSON.parse(response) as {
+        jsonrpc: string;
+        id: number;
+        result: { serverInfo: { name: string } };
+      };
+      assert.equal(parsed.jsonrpc, '2.0');
+      assert.equal(parsed.id, 1);
+      assert.equal(parsed.result.serverInfo.name, 'hypergit-mcp');
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
     }
   });
 });

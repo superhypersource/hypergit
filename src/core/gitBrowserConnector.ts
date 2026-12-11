@@ -1,10 +1,13 @@
 import { detectLanguage, parseUnifiedDiff } from './engine.js';
 import type {
+  ActionParams,
   BranchRef,
   CommitNode,
   DiffFile,
   DiffHunk,
   DiffLine,
+  HyperActionName,
+  HyperActionResult,
   RepoSnapshot
 } from './types.js';
 
@@ -899,9 +902,14 @@ export async function readDirectoryPickerGitEntries(
   return out;
 }
 
-export async function connectLocalBridge(bridgeUrl: string): Promise<RepoSnapshot> {
+export const DEFAULT_BRIDGE_URL = 'http://127.0.0.1:7420';
+
+export async function connectLocalBridge(
+  bridgeUrl: string,
+  signal?: AbortSignal
+): Promise<RepoSnapshot> {
   const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
-  const res = await fetch(`${cleanUrl}/api/snapshot`);
+  const res = await fetch(`${cleanUrl}/api/snapshot`, { signal });
   if (!res.ok) {
     throw new Error(`hypergit bridge returned HTTP ${res.status}`);
   }
@@ -910,4 +918,30 @@ export async function connectLocalBridge(bridgeUrl: string): Promise<RepoSnapsho
     ...snapshot,
     id: `bridge:${snapshot.fullName}`
   };
+}
+
+export async function executeBridgeAction(
+  bridgeUrl: string,
+  action: HyperActionName,
+  params: ActionParams = {},
+  signal?: AbortSignal
+): Promise<HyperActionResult> {
+  const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
+  const res = await fetch(`${cleanUrl}/api/action`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, params }),
+    signal
+  });
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const body = (await res.json()) as { error?: string };
+      if (body.error) detail = body.error;
+    } catch {
+      // ignore non-JSON error body
+    }
+    throw new Error(`hypergit bridge action failed (${detail})`);
+  }
+  return (await res.json()) as HyperActionResult;
 }

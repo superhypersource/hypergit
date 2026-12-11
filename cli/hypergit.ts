@@ -21,7 +21,7 @@ Commands:
   bridge        Start local HTTP bridge for browser workbench live Git access
 
 Options:
-  --repo <path>   Target local Git repository (defaults to cwd or demo fallback)
+  --repo <path>   Target local Git repository (defaults to cwd; use --demo for demo dataset)
   --port <n>      Port for bridge server (default: 7420)
   --demo          Force clean-room superhypersource/hypergit demo repository
   --file <path>   Filter diff to matching file path

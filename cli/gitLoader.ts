@@ -480,10 +480,9 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
   try {
     root = await runGit(targetDir, ['rev-parse', '--show-toplevel']);
   } catch {
-    if (!options.repoPath && !options.stagedOnly && !options.base && !options.head) {
-      return DEMO_REPOS[0];
-    }
-    throw new DiffLoadError(`Not a Git repository: ${targetDir}`);
+    throw new DiffLoadError(
+      `Not a Git repository: ${targetDir}. Run inside a Git repository, pass --repo <path>, or pass --demo to use the demo dataset.`
+    );
   }
 
   const repoName = basename(root);
