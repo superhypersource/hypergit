@@ -17,6 +17,6 @@ jobs:
       actions: read
       contents: read
       security-events: write
-    uses: superhypersource/.github/.github/workflows/reusable-codeql-v1.yml@e0443f62b5a9dc12f4dd29e5b9f145072508988f # v1
+    uses: superhypersource/.github/.github/workflows/reusable-codeql-v1.yml@cb30d785578aced71fbd399888f2fdbc33362a02 # v1
     with:
       languages: '["javascript-typescript"]'

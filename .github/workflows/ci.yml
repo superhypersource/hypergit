@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   typescript-and-cli:
-    uses: superhypersource/.github/.github/workflows/reusable-node-ci-v1.yml@e0443f62b5a9dc12f4dd29e5b9f145072508988f # v1
+    uses: superhypersource/.github/.github/workflows/reusable-node-ci-v1.yml@cb30d785578aced71fbd399888f2fdbc33362a02 # v1
     with:
       node-version: '20'
       install-command: 'npm ci'
@@ -27,7 +27,7 @@ jobs:
       build-command: 'npm run build:all'
 
   security-hygiene:
-    uses: superhypersource/.github/.github/workflows/reusable-security-hygiene-v1.yml@e0443f62b5a9dc12f4dd29e5b9f145072508988f # v1
+    uses: superhypersource/.github/.github/workflows/reusable-security-hygiene-v1.yml@cb30d785578aced71fbd399888f2fdbc33362a02 # v1
     with:
       run-npm-audit: true
       npm-audit-level: 'high'
