@@ -89,10 +89,10 @@ export function DiffViewer({
   return (
     <div className="hg-pane">
       <div className="hg-pane-header">
-        <span className="hg-pane-title">
+        <h2 className="hg-pane-title">
           <DiffIcon size={13} />
           <span>Diff · {commit.shortSha}</span>
-        </span>
+        </h2>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <input
             type="search"

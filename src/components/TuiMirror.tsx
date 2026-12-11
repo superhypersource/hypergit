@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { executeHyperAction } from '../core/engine';
 import type { HyperActionName, RepoSnapshot } from '../core/types';
 import { TerminalIcon } from './Icons';
@@ -20,6 +20,7 @@ const TUI_TABS: { key: string; action: HyperActionName; cmd: string }[] = [
 export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
   const [action, setAction] = useState<HyperActionName>('branch_graph');
   const [promptInput, setPromptInput] = useState('');
+  const promptInputId = useId();
 
   const result = useMemo(
     () => executeHyperAction(repo, action, { rev: selectedSha.slice(0, 7) }),
@@ -65,9 +66,12 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <TerminalIcon size={14} />
-          <span className="mono" style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}>
+          <h1
+            className="mono"
+            style={{ margin: 0, fontSize: 13, fontWeight: 700, color: 'var(--hg-cyan)' }}
+          >
             TUI MIRROR
-          </span>
+          </h1>
           {TUI_TABS.map((tab) => (
             <button
               key={tab.action}
@@ -86,6 +90,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
         </button>
       </div>
 
+      <h2 className="hg-sr-only">Terminal Output</h2>
       <pre
         className="hg-pre-terminal"
         style={{
@@ -112,10 +117,15 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           background: 'var(--hg-bg-base)'
         }}
       >
-        <span className="mono" style={{ color: 'var(--hg-cyan)', fontWeight: 700 }}>
-          hypergit&gt;
-        </span>
+        <label
+          htmlFor={promptInputId}
+          className="mono"
+          style={{ color: 'var(--hg-cyan)', fontWeight: 700 }}
+        >
+          hypergit&gt;<span className="hg-sr-only"> TUI command</span>
+        </label>
         <input
+          id={promptInputId}
           className="mono"
           value={promptInput}
           onChange={(e) => setPromptInput(e.target.value)}

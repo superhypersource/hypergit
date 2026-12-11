@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { analyzeSecretRisk, evaluatePrReview } from '../core/engine';
 import type { CommitNode, PrReviewComment, RepoSnapshot } from '../core/types';
 import { PrIcon, ShieldIcon } from './Icons';
@@ -22,6 +22,8 @@ export function PrReviewView({
   const [draftBody, setDraftBody] = useState('');
   const [draftFile, setDraftFile] = useState(headCommit.files[0]?.path ?? 'src/core/engine.ts');
   const [decision, setDecision] = useState<'pending' | 'approved' | 'changes'>('pending');
+  const fileSelectId = useId();
+  const commentTextareaId = useId();
 
   const effectiveCommit = useMemo(() => {
     if (!secretRemediated) return headCommit;
@@ -81,13 +83,16 @@ export function PrReviewView({
           style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 }}
         >
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <h1
+              className="hg-view-title"
+              style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
+            >
               <PrIcon size={16} />
               <span className="mono" style={{ color: 'var(--hg-cyan)', fontWeight: 700 }}>
                 PR #{report.number}
-              </span>
+              </span>{' '}
               <span style={{ fontSize: 15, fontWeight: 600 }}>{report.title}</span>
-            </div>
+            </h1>
             <div
               className="mono"
               style={{ fontSize: 11.5, color: 'var(--hg-text-muted)', marginTop: 6 }}
@@ -164,9 +169,9 @@ export function PrReviewView({
 
         <div className="hg-two-col">
           <div className="hg-card">
-            <div className="hg-pane-title" style={{ marginBottom: 10 }}>
+            <h2 className="hg-pane-title" style={{ marginBottom: 10 }}>
               Automated PR Gates
-            </div>
+            </h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {report.gates.map((gate) => {
                 const badgeColor =
@@ -211,11 +216,15 @@ export function PrReviewView({
           </div>
 
           <div className="hg-card">
-            <div className="hg-pane-title" style={{ marginBottom: 10 }}>
+            <h2 className="hg-pane-title" style={{ marginBottom: 10 }}>
               Agent &amp; Reviewer Thread ({comments.length})
-            </div>
+            </h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
+              <label htmlFor={fileSelectId} className="hg-sr-only">
+                Target file for review comment
+              </label>
               <select
+                id={fileSelectId}
                 value={draftFile}
                 onChange={(e) => setDraftFile(e.target.value)}
                 className="hg-repo-select"
@@ -227,7 +236,11 @@ export function PrReviewView({
                   </option>
                 ))}
               </select>
+              <label htmlFor={commentTextareaId} className="hg-sr-only">
+                PR review comment
+              </label>
               <textarea
+                id={commentTextareaId}
                 rows={2}
                 placeholder="Add inline PR review note or agent directive…"
                 value={draftBody}

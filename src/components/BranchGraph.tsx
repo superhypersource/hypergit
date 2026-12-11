@@ -29,11 +29,11 @@ export function BranchGraph({
   return (
     <div className="hg-pane">
       <div className="hg-pane-header">
-        <span className="hg-pane-title">
+        <h2 className="hg-pane-title">
           <BranchIcon size={13} />
           Commit DAG
           <span className="hg-lane-pill mono">{maxLaneCount} lanes</span>
-        </span>
+        </h2>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <span className="mono" style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>
             j/k nav
