@@ -31,7 +31,8 @@ export function BranchGraph({
       <div className="hg-pane-header">
         <span className="hg-pane-title">
           <BranchIcon size={13} />
-          Branch Graph
+          Commit DAG
+          <span className="hg-lane-pill mono">{maxLaneCount} lanes</span>
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <span className="mono" style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>
@@ -182,6 +183,9 @@ export function BranchGraph({
                   <span className="hg-commit-subject">{row.commit.subject}</span>
                 </div>
                 <div className="hg-commit-bottom">
+                  <span className="hg-avatar-chip mono">
+                    {row.commit.authorHandle.replace(/^@/, '').slice(0, 2).toUpperCase()}
+                  </span>
                   <span>{row.commit.authorHandle}</span>
                   <span>·</span>
                   <span>{row.commit.relativeTime}</span>

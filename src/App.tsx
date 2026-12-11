@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { DEMO_REPOS } from './core/demoRepo';
-import { analyzeSecretRisk } from './core/engine';
+import { analyzeSecretRisk, evaluatePrReview } from './core/engine';
 import type { HyperActionName, RepoSnapshot } from './core/types';
 import { BranchGraph } from './components/BranchGraph';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
@@ -97,6 +97,17 @@ export function App() {
       }),
     [effectiveSelectedCommit]
   );
+
+  const prReviewReport = useMemo(
+    () => evaluatePrReview(repo, headCommit, analyzeSecretRisk(headCommit.files, { commitSha: headCommit.shortSha })),
+    [repo, headCommit]
+  );
+
+  const prReadinessScore = Math.max(0, Math.min(100, 100 - prReviewReport.riskScore));
+  const passedGatesCount = prReviewReport.gates.filter((g) => g.status === 'pass').length;
+  const activeHeadBranch = repo.branches.find((b) => b.isHead) ?? repo.branches[0];
+  const aheadCount = activeHeadBranch?.ahead ?? 0;
+  const behindCount = activeHeadBranch?.behind ?? 0;
 
   const openActionInMcp = useCallback((action: HyperActionName) => {
     setMcpAction(action);
@@ -294,9 +305,13 @@ export function App() {
             }}
             title="hypergit — superhypersource"
           >
-            <HypergitLogo width={20} height={20} />
+            <span className="hg-brand-mark-wrap">
+              <HypergitLogo width={18} height={18} />
+            </span>
             <span className="hg-brand-name">hypergit</span>
           </button>
+
+          <span className="hg-topbar-divider hg-hide-mobile" aria-hidden="true" />
 
           <div className="hg-repo-select-wrap">
             <select
@@ -314,7 +329,8 @@ export function App() {
           </div>
 
           <span className="hg-branch-pill hg-hide-tablet">
-            <BranchIcon size={12} />
+            <span className="hg-branch-dot" aria-hidden="true" />
+            <BranchIcon size={11} />
             {repo.headBranch}
           </span>
         </div>
@@ -326,29 +342,12 @@ export function App() {
         >
           <span className="hg-cmd-trigger-left">
             <SearchIcon size={13} />
-            <span>Command palette: inspect, diff, graph, pr, secret…</span>
+            <span>Search commits, diffs, PR gates, MCP tools…</span>
           </span>
           <span className="hg-kbd">⌘K</span>
         </button>
 
         <div className="hg-topbar-actions">
-          <button
-            type="button"
-            className={`hg-pill-btn ${repo.id.includes(':') ? 'success' : 'active'}`}
-            onClick={() => setConnectOpen(true)}
-            title="Connect GitHub repo, local .git folder, or local CLI bridge"
-          >
-            <BranchIcon size={13} />
-            <span className="hg-hide-mobile">
-              {repo.id.startsWith('gh:')
-                ? 'GitHub Live'
-                : repo.id.startsWith('local:')
-                  ? 'Local .git'
-                  : repo.id.startsWith('bridge:')
-                    ? 'Git Bridge'
-                    : 'Connect Git'}
-            </span>
-          </button>
           <button
             type="button"
             className={`hg-pill-btn ${tuiMode ? 'active' : ''}`}
@@ -365,6 +364,23 @@ export function App() {
             title="Keyboard shortcuts (?)"
           >
             <span className="mono">?</span>
+          </button>
+          <button
+            type="button"
+            className={`hg-pill-btn hg-connect-cta ${repo.id.includes(':') ? 'success' : ''}`}
+            onClick={() => setConnectOpen(true)}
+            title="Connect GitHub repo, local .git folder, or local CLI bridge"
+          >
+            <BranchIcon size={13} />
+            <span className="hg-hide-mobile">
+              {repo.id.startsWith('gh:')
+                ? 'GitHub Live'
+                : repo.id.startsWith('local:')
+                  ? 'Local .git'
+                  : repo.id.startsWith('bridge:')
+                    ? 'Git Bridge'
+                    : 'Connect Git'}
+            </span>
           </button>
         </div>
       </header>
@@ -409,7 +425,7 @@ export function App() {
             }}
           >
             <ShieldIcon size={13} />
-            <span>Secrets</span>
+            <span>Secret Audit</span>
             <span
               className={`hg-badge-count ${commitSecretReport.passed ? 'ok' : 'alert'}`}
             >
@@ -427,7 +443,7 @@ export function App() {
           >
             <McpIcon size={13} />
             <span>
-              <span className="hg-hide-mobile">Agent &amp; </span>MCP
+              <span className="hg-hide-mobile">MCP </span>Console
             </span>
             <span className="hg-kbd hg-hide-mobile">4</span>
           </button>
@@ -438,9 +454,125 @@ export function App() {
           <span>·</span>
           <span>dirty:{repo.dirtyCount}</span>
           <span>·</span>
-          <span style={{ color: 'var(--hg-emerald)' }}>MCP:ready</span>
+          <span className="hg-mcp-ready-pill">
+            <span className="hg-mcp-dot" aria-hidden="true" />
+            MCP:ready
+          </span>
         </div>
       </nav>
+
+      {/* Stitch KPI Telemetry Ribbon */}
+      {!tuiMode && (
+        <section className="hg-kpi-ribbon" aria-label="Repository telemetry">
+          <button
+            type="button"
+            className="hg-kpi-card"
+            onClick={() => setView('workbench')}
+          >
+            <div className="hg-kpi-copy">
+              <span className="hg-kpi-label">Commits</span>
+              <div className="hg-kpi-value-row">
+                <span className="hg-kpi-value mono">{repo.commits.length}</span>
+                <span className="hg-kpi-delta mono" style={{ color: 'var(--hg-emerald)' }}>
+                  HEAD {repo.headSha.slice(0, 7)}
+                </span>
+              </div>
+            </div>
+            <span className="hg-kpi-icon cyan">
+              <BranchIcon size={15} />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="hg-kpi-card"
+            onClick={() => setView('workbench')}
+          >
+            <div className="hg-kpi-copy">
+              <span className="hg-kpi-label">Ahead / Behind</span>
+              <div className="hg-kpi-value-row mono">
+                <span className="hg-kpi-value" style={{ color: 'var(--hg-cyan)' }}>
+                  ↑{aheadCount}
+                </span>
+                <span style={{ color: 'var(--hg-text-dim)' }}>/</span>
+                <span className="hg-kpi-delta">↓{behindCount}</span>
+                <span className="hg-kpi-meta">dirty:{repo.dirtyCount}</span>
+              </div>
+            </div>
+            <span className="hg-kpi-icon muted">
+              <TerminalIcon size={15} />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="hg-kpi-card"
+            onClick={() => setView('pr')}
+          >
+            <div className="hg-kpi-copy">
+              <span className="hg-kpi-label">PR #{repo.pr.number} Readiness</span>
+              <div className="hg-kpi-value-row">
+                <span
+                  className="hg-kpi-value mono"
+                  style={{
+                    color: prReviewReport.mergeable ? 'var(--hg-emerald)' : 'var(--hg-rose)'
+                  }}
+                >
+                  {prReadinessScore}/100
+                </span>
+                <span className="hg-kpi-meta mono">
+                  {passedGatesCount}/{prReviewReport.gates.length} gates
+                </span>
+              </div>
+            </div>
+            <div className="hg-ring-wrap" aria-hidden="true">
+              <svg className="hg-ring-svg" viewBox="0 0 36 36">
+                <circle cx="18" cy="18" r="14" className="hg-ring-track" />
+                <circle
+                  cx="18"
+                  cy="18"
+                  r="14"
+                  className="hg-ring-fill"
+                  style={{
+                    stroke: prReviewReport.mergeable ? 'var(--hg-emerald)' : 'var(--hg-rose)',
+                    strokeDashoffset: `${88 - (88 * prReadinessScore) / 100}`
+                  }}
+                />
+              </svg>
+              <span className="hg-ring-text mono">{prReadinessScore}</span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="hg-kpi-card"
+            onClick={() => setView('secrets')}
+          >
+            <div className="hg-kpi-copy">
+              <span className="hg-kpi-label">Secret Entropy Gate</span>
+              <div className="hg-kpi-value-row">
+                {commitSecretReport.passed ? (
+                  <span className="hg-kpi-pill ok mono">
+                    <span className="hg-dot-sm ok" />
+                    0 Flags
+                  </span>
+                ) : (
+                  <span className="hg-kpi-pill alert mono">
+                    <span className="hg-dot-sm alert" />
+                    {commitSecretReport.findings.length} Flag
+                  </span>
+                )}
+                <span className="hg-kpi-pill clean mono">
+                  {commitSecretReport.scannedFiles} Scanned
+                </span>
+              </div>
+            </div>
+            <span className={`hg-kpi-icon ${commitSecretReport.passed ? 'emerald' : 'rose'}`}>
+              <ShieldIcon size={15} />
+            </span>
+          </button>
+        </section>
+      )}
 
       {/* Main Content */}
       <main className="hg-workspace">
@@ -495,6 +627,7 @@ export function App() {
                 onSelectFile={setSelectedFile}
                 onInspectSecrets={() => setView('secrets')}
                 onRunCliDiff={() => openActionInMcp('visual_diff')}
+                onOpenPrGate={() => setView('pr')}
               />
             </div>
           </div>

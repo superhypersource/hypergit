@@ -11,6 +11,7 @@ interface DiffViewerProps {
   onSelectFile: (path: string | null) => void;
   onInspectSecrets: () => void;
   onRunCliDiff: () => void;
+  onOpenPrGate?: () => void;
 }
 
 interface SplitPair {
@@ -58,7 +59,8 @@ export function DiffViewer({
   selectedFile,
   onSelectFile,
   onInspectSecrets,
-  onRunCliDiff
+  onRunCliDiff,
+  onOpenPrGate
 }: DiffViewerProps) {
   const [filterQuery, setFilterQuery] = useState('');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
@@ -121,12 +123,22 @@ export function DiffViewer({
           </button>
           <button
             type="button"
-            className="hg-pill-btn"
+            className="hg-pill-btn hg-btn-violet"
             style={{ height: 24, padding: '0 8px', fontSize: 11 }}
             onClick={onRunCliDiff}
           >
-            CLI/MCP
+            Open in MCP
           </button>
+          {onOpenPrGate && (
+            <button
+              type="button"
+              className="hg-pill-btn active"
+              style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+              onClick={onOpenPrGate}
+            >
+              PR Gate
+            </button>
+          )}
         </div>
       </div>
 

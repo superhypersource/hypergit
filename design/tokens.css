@@ -5,10 +5,15 @@
   --hg-bg-elevated: #0e1218;
   --hg-bg-interactive: #131922;
   --hg-bg-overlay: rgba(5, 6, 8, 0.86);
+  --hg-bg-glass: rgba(14, 18, 24, 0.82);
 
   --hg-border-subtle: #1a212d;
   --hg-border-default: #232c3b;
   --hg-border-focus: #22d3ee;
+
+  --hg-glow-cyan: 0 0 14px rgba(34, 211, 238, 0.25);
+  --hg-glow-violet: 0 0 12px rgba(167, 139, 250, 0.22);
+  --hg-glow-emerald: 0 0 10px rgba(52, 211, 153, 0.22);
 
   --hg-text-primary: #e6edf3;
   --hg-text-secondary: #9aa6b8;
