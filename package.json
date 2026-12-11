@@ -14,6 +14,7 @@
     "build:cli": "tsc -p tsconfig.cli.json",
     "build:all": "npm run build && npm run build:cli",
     "typecheck": "tsc -b --noEmit && tsc -p tsconfig.cli.json --noEmit",
+    "test": "npm run build:cli && node --test tests/*.test.mjs",
     "mcp": "node dist-cli/mcp/server.js --demo"
   },
   "dependencies": {
