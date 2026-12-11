@@ -1,9 +1,15 @@
 #!/usr/bin/env node
-import { createServer } from 'node:http';
+import { createServer, type Server } from 'node:http';
+import { pathToFileURL } from 'node:url';
 import { executeHyperAction } from '../src/core/engine.js';
 import type { ActionParams, HyperActionName, RepoSnapshot } from '../src/core/types.js';
 import { startMcpServer } from '../mcp/server.js';
-import { createSnapshotLoader, loadRepoSnapshot } from './gitLoader.js';
+import {
+  createSnapshotLoader,
+  DiffLoadError,
+  GitLoadError,
+  loadRepoSnapshot
+} from './gitLoader.js';
 
 function printHelp(): void {
   process.stdout.write(`hypergit — superhypersource Hyper Open-Source Git CLI & MCP Server (AGPLv3)
@@ -21,7 +27,7 @@ Commands:
   bridge        Start local HTTP bridge for browser workbench live Git access
 
 Options:
-  --repo <path>   Target local Git repository (defaults to cwd or demo fallback)
+  --repo <path>   Target local Git repository (defaults to cwd)
   --port <n>      Port for bridge server (default: 7420)
   --demo          Force clean-room superhypersource/hypergit demo repository
   --file <path>   Filter diff to matching file path
@@ -43,10 +49,38 @@ function getFlagValue(args: string[], flag: string): string | undefined {
   return undefined;
 }
 
-function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: number }): void {
-  const snapshotLoader = createSnapshotLoader();
+function mapErrorResponse(err: unknown): { status: number; body: { error: string; code: string } } {
+  if (err instanceof GitLoadError) {
+    return {
+      status: err.httpStatus,
+      body: { error: err.message, code: err.code }
+    };
+  }
+  if (err instanceof DiffLoadError) {
+    return {
+      status: 400,
+      body: { error: err.message, code: 'DIFF_LOAD_ERROR' }
+    };
+  }
+  return {
+    status: 500,
+    body: {
+      error: err instanceof Error ? err.message : String(err),
+      code: 'INTERNAL_ERROR'
+    }
+  };
+}
+
+export function createBridgeServer(options: {
+  repoPath?: string;
+  demo?: boolean;
+  cacheTtlMs?: number;
+}): Server {
+  const snapshotLoader = createSnapshotLoader(
+    options.cacheTtlMs !== undefined ? { ttlMs: options.cacheTtlMs } : undefined
+  );
   const serializedSnapshots = new WeakMap<RepoSnapshot, string>();
-  const server = createServer((req, res) => {
+  return createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -57,8 +91,13 @@ function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: n
       return;
     }
 
-    const urlPath = (req.url ?? '/').split('?')[0];
+    const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const urlPath = parsedUrl.pathname;
     if (req.method === 'GET' && urlPath === '/api/snapshot') {
+      const refreshParam = parsedUrl.searchParams.get('refresh');
+      if (refreshParam === '1' || refreshParam === 'true') {
+        snapshotLoader.clear();
+      }
       void snapshotLoader
         .load({ repoPath: options.repoPath, demo: options.demo })
         .then((snapshot) => {
@@ -71,8 +110,9 @@ function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: n
           res.end(payload);
         })
         .catch((err: unknown) => {
-          res.writeHead(500, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: (err as Error).message }));
+          const mapped = mapErrorResponse(err);
+          res.writeHead(mapped.status, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(mapped.body));
         });
       return;
     }
@@ -103,18 +143,26 @@ function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: n
             );
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify(result));
-          } catch (err) {
-            res.writeHead(400, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: (err as Error).message }));
+          } catch (err: unknown) {
+            const mapped =
+              err instanceof SyntaxError
+                ? { status: 400, body: { error: err.message, code: 'INVALID_JSON' } }
+                : mapErrorResponse(err);
+            res.writeHead(mapped.status, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify(mapped.body));
           }
         })();
       });
       return;
     }
 
-    res.writeHead(404, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Not found' }));
+    res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'Not found', code: 'NOT_FOUND' }));
   });
+}
+
+function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: number }): void {
+  const server = createBridgeServer(options);
 
   server.listen(options.port, '127.0.0.1', () => {
     process.stdout.write(
@@ -205,8 +253,17 @@ async function main(): Promise<void> {
   }
 }
 
-void main().catch((err: unknown) => {
-  const message = err instanceof Error ? err.message : String(err);
-  process.stderr.write(`hypergit error: ${message}\n`);
-  process.exitCode = 1;
-});
+const isDirectEntry =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (isDirectEntry) {
+  void main().catch((err: unknown) => {
+    if (err instanceof GitLoadError) {
+      process.stderr.write(`hypergit error [${err.code}]: ${err.message}\n`);
+    } else {
+      const message = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`hypergit error: ${message}\n`);
+    }
+    process.exitCode = 1;
+  });
+}

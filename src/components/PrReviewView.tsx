@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { analyzeSecretRisk, evaluatePrReview } from '../core/engine';
 import type { CommitNode, PrReviewComment, RepoSnapshot } from '../core/types';
 import { PrIcon, ShieldIcon } from './Icons';
@@ -22,6 +22,18 @@ export function PrReviewView({
   const [draftBody, setDraftBody] = useState('');
   const [draftFile, setDraftFile] = useState(headCommit.files[0]?.path ?? 'src/core/engine.ts');
   const [decision, setDecision] = useState<'pending' | 'approved' | 'changes'>('pending');
+
+  useEffect(() => {
+    setComments(repo.pr.comments);
+  }, [repo.id, repo.pr.comments]);
+
+  useEffect(() => {
+    const nextFile = headCommit.files[0]?.path ?? '';
+    setDraftFile((prev) =>
+      headCommit.files.some((f) => f.path === prev) ? prev : nextFile
+    );
+    setDecision('pending');
+  }, [repo.id, headCommit.sha, headCommit.files]);
 
   const effectiveCommit = useMemo(() => {
     if (!secretRemediated) return headCommit;

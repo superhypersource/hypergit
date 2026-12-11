@@ -79,7 +79,7 @@ button {
   height: 48px;
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: auto minmax(200px, 440px) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 380px) auto;
   align-items: center;
   gap: 12px;
   padding: 0 14px;
@@ -94,6 +94,7 @@ button {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .hg-brand-btn {
@@ -148,6 +149,7 @@ button {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  flex-shrink: 0;
 }
 
 .hg-repo-select {
@@ -158,7 +160,7 @@ button {
   font-size: 12px;
   font-family: var(--hg-font-mono);
   color: var(--hg-text-primary);
-  max-width: 220px;
+  max-width: 210px;
   outline: none;
 }
 
@@ -178,6 +180,21 @@ button {
   font-family: var(--hg-font-mono);
   font-size: 11px;
   white-space: nowrap;
+  max-width: 180px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.hg-branch-pill > svg,
+.hg-branch-pill > .hg-branch-dot {
+  flex-shrink: 0;
+}
+
+.hg-branch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 /* Command Palette Trigger */
@@ -1207,4 +1224,81 @@ button {
     font-size: 10px;
     padding: 0 8px;
   }
+}
+
+.hg-demo-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 9999px;
+  background: var(--hg-amber-soft);
+  border: 1px solid rgba(251, 191, 36, 0.38);
+  color: var(--hg-amber);
+  font-family: var(--hg-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  flex-shrink: 0;
+}
+
+.hg-pill-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.hg-connection-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--hg-border-subtle);
+  font-size: 12px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.hg-connection-banner.error {
+  background: var(--hg-rose-soft);
+  border-bottom-color: rgba(251, 113, 133, 0.35);
+  color: #fecdd3;
+}
+
+.hg-connection-banner.info {
+  background: var(--hg-amber-soft);
+  border-bottom-color: rgba(251, 191, 36, 0.32);
+  color: #fde68a;
+}
+
+.hg-connection-banner-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.hg-connection-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.hg-dot-sm.warn {
+  background: var(--hg-amber);
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.65);
+}
+
+@keyframes hg-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.hg-spin {
+  animation: hg-spin 0.85s linear infinite;
 }

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
+  BridgeConnectionError,
   clearGitHubCache,
   connectGitHubOrg,
-  connectGitHubRepo
+  connectGitHubRepo,
+  connectLocalBridge
 } from './gitBrowserConnector.js';
 
 interface RecordedCall {
@@ -294,5 +296,85 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
     await connectGitHubRepo('superhypersource/repo-21');
     const repo21Retry = calls.slice(115);
     assert.ok(repo21Retry.every((c) => Boolean(c.headers['if-none-match'])));
+  });
+
+  it('connectLocalBridge parses JSON { error, code } responses into BridgeConnectionError', async () => {
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          error: 'Directory is not a Git repository: /tmp/not-a-repo',
+          code: 'NOT_A_GIT_REPO'
+        }),
+        {
+          status: 400,
+          headers: { 'content-type': 'application/json' }
+        }
+      )) as typeof fetch;
+
+    await assert.rejects(
+      () => connectLocalBridge('http://127.0.0.1:7420'),
+      (err: unknown) => {
+        assert.ok(err instanceof BridgeConnectionError);
+        assert.equal(err.status, 400);
+        assert.equal(err.code, 'NOT_A_GIT_REPO');
+        assert.match(err.message, /not a Git repository/i);
+        return true;
+      }
+    );
+  });
+
+  it('connectLocalBridge falls back to HTTP status when error body is not JSON and appends refresh=1', async () => {
+    const requestedUrls: string[] = [];
+    globalThis.fetch = (async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      requestedUrls.push(url);
+      if (url.includes('refresh=1')) {
+        return new Response(
+          JSON.stringify({
+            id: 'local-repo',
+            org: 'local',
+            name: 'local-repo',
+            fullName: 'local/local-repo',
+            defaultBranch: 'main',
+            headBranch: 'main',
+            headSha: 'abc1234',
+            license: 'MIT',
+            dirtyCount: 0,
+            workingTree: [],
+            branches: [],
+            commits: [],
+            pr: {
+              number: 1,
+              title: 'Local',
+              baseRef: 'main',
+              headRef: 'main',
+              author: 'dev',
+              summary: '',
+              comments: []
+            }
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response('Internal Server Error', { status: 500 });
+    }) as typeof fetch;
+
+    await assert.rejects(
+      () => connectLocalBridge('http://127.0.0.1:7420/'),
+      (err: unknown) => {
+        assert.ok(err instanceof BridgeConnectionError);
+        assert.equal(err.status, 500);
+        assert.equal(err.code, undefined);
+        assert.equal(err.message, 'hypergit bridge returned HTTP 500');
+        return true;
+      }
+    );
+
+    const refreshed = await connectLocalBridge('http://127.0.0.1:7420/', { refresh: true });
+    assert.equal(refreshed.id, 'bridge:local/local-repo');
+    assert.deepEqual(requestedUrls, [
+      'http://127.0.0.1:7420/api/snapshot',
+      'http://127.0.0.1:7420/api/snapshot?refresh=1'
+    ]);
   });
 });

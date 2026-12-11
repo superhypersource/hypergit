@@ -899,11 +899,47 @@ export async function readDirectoryPickerGitEntries(
   return out;
 }
 
-export async function connectLocalBridge(bridgeUrl: string): Promise<RepoSnapshot> {
+export type RepoConnectionSource =
+  | { kind: 'demo' }
+  | { kind: 'github'; target: string; isOrg: boolean; token?: string }
+  | { kind: 'local'; folderName: string }
+  | { kind: 'bridge'; bridgeUrl: string };
+
+export class BridgeConnectionError extends Error {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'BridgeConnectionError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export async function connectLocalBridge(
+  bridgeUrl: string,
+  options?: { refresh?: boolean }
+): Promise<RepoSnapshot> {
   const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
-  const res = await fetch(`${cleanUrl}/api/snapshot`);
+  const endpoint = options?.refresh
+    ? `${cleanUrl}/api/snapshot?refresh=1`
+    : `${cleanUrl}/api/snapshot`;
+  const res = await fetch(endpoint);
   if (!res.ok) {
-    throw new Error(`hypergit bridge returned HTTP ${res.status}`);
+    const payload = (await res.json().catch(() => null)) as {
+      error?: unknown;
+      code?: unknown;
+    } | null;
+    const errorMessage =
+      typeof payload?.error === 'string' && payload.error.trim().length > 0
+        ? payload.error.trim()
+        : `hypergit bridge returned HTTP ${res.status}`;
+    const errorCode =
+      typeof payload?.code === 'string' && payload.code.trim().length > 0
+        ? payload.code.trim()
+        : undefined;
+    throw new BridgeConnectionError(errorMessage, res.status, errorCode);
   }
   const snapshot = (await res.json()) as RepoSnapshot;
   return {

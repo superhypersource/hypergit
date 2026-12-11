@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { DEMO_REPOS } from './core/demoRepo';
 import { analyzeSecretRisk, evaluatePrReview } from './core/engine';
+import {
+  connectGitHubRepo,
+  connectLocalBridge,
+  type RepoConnectionSource
+} from './core/gitBrowserConnector';
 import type { HyperActionName, RepoSnapshot } from './core/types';
 import { BranchGraph } from './components/BranchGraph';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
-import { ConnectGitModal } from './components/ConnectGitModal';
+import { ConnectGitModal, type ConnectTab } from './components/ConnectGitModal';
 import { DiffViewer } from './components/DiffViewer';
 import {
   BranchIcon,
   HypergitLogo,
   McpIcon,
   PrIcon,
+  RefreshIcon,
   SearchIcon,
   ShieldIcon,
   TerminalIcon
@@ -21,6 +27,14 @@ import { SecretCheckView } from './components/SecretCheckView';
 import { TuiMirror } from './components/TuiMirror';
 
 type PrimaryView = 'workbench' | 'pr' | 'secrets' | 'mcp';
+
+interface ConnectionBannerState {
+  type: 'error' | 'info';
+  message: string;
+  canRetry: boolean;
+  actionLabel?: string;
+  openTab?: ConnectTab;
+}
 
 export function App() {
   const [customRepos, setCustomRepos] = useState<RepoSnapshot[]>([]);
@@ -39,9 +53,33 @@ export function App() {
   const [tuiMode, setTuiMode] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
+  const [connectInitialTab, setConnectInitialTab] = useState<ConnectTab | undefined>(undefined);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [mcpAction, setMcpAction] = useState<HyperActionName>('inspect_repo');
   const [secretRemediated, setSecretRemediated] = useState(false);
+  const [repoSources, setRepoSources] = useState<Record<string, RepoConnectionSource>>({});
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [connectionBanner, setConnectionBanner] = useState<ConnectionBannerState | null>(null);
+
+  const isDemoRepo = useMemo(() => DEMO_REPOS.some((r) => r.id === repo.id), [repo.id]);
+
+  const activeSource = useMemo<RepoConnectionSource>(() => {
+    const stored = repoSources[repo.id];
+    if (stored) return stored;
+    if (isDemoRepo) return { kind: 'demo' };
+    if (repo.id.startsWith('bridge:')) {
+      return { kind: 'bridge', bridgeUrl: 'http://127.0.0.1:7420' };
+    }
+    if (repo.id.startsWith('local:')) {
+      return { kind: 'local', folderName: repo.name };
+    }
+    return { kind: 'github', target: repo.fullName, isOrg: false };
+  }, [isDemoRepo, repo.fullName, repo.id, repo.name, repoSources]);
+
+  const openConnectModal = useCallback((tab?: ConnectTab) => {
+    setConnectInitialTab(tab);
+    setConnectOpen(true);
+  }, []);
 
   const handleSelectRepo = useCallback(
     (nextId: string) => {
@@ -50,22 +88,102 @@ export function App() {
       setSelectedSha(found.commits[0]?.sha ?? '');
       setSelectedFile(null);
       setSecretRemediated(false);
+      setConnectionBanner(null);
     },
     [allRepos]
   );
 
-  const handleRepoConnected = useCallback((connectedList: RepoSnapshot[]) => {
-    if (connectedList.length === 0) return;
-    const ids = new Set(connectedList.map((r) => r.id));
-    setCustomRepos((prev) => [...connectedList, ...prev.filter((r) => !ids.has(r.id))]);
-    const primary = connectedList[0];
-    setRepoId(primary.id);
-    setSelectedSha(primary.commits[0]?.sha ?? '');
-    setSelectedFile(null);
-    setSecretRemediated(false);
-    setTuiMode(false);
-    setView('workbench');
-  }, []);
+  const handleRepoConnected = useCallback(
+    (connectedList: RepoSnapshot[], source?: RepoConnectionSource) => {
+      if (connectedList.length === 0) return;
+      const ids = new Set(connectedList.map((r) => r.id));
+      setCustomRepos((prev) => [...connectedList, ...prev.filter((r) => !ids.has(r.id))]);
+      if (source) {
+        setRepoSources((prev) => {
+          const next = { ...prev };
+          for (const item of connectedList) {
+            next[item.id] = source;
+          }
+          return next;
+        });
+      }
+      const primary = connectedList[0];
+      setRepoId(primary.id);
+      setSelectedSha(primary.commits[0]?.sha ?? '');
+      setSelectedFile(null);
+      setSecretRemediated(false);
+      setConnectionBanner(null);
+      setTuiMode(false);
+      setView('workbench');
+    },
+    []
+  );
+
+  const handleRefreshRepo = useCallback(async () => {
+    if (isRefreshing) return;
+
+    if (activeSource.kind === 'demo') {
+      setConnectionBanner({
+        type: 'info',
+        message: 'Viewing built-in demo dataset. Connect a live Git repository to refresh real commits.',
+        canRetry: false,
+        actionLabel: 'Connect Git',
+        openTab: 'bridge'
+      });
+      return;
+    }
+
+    if (activeSource.kind === 'local') {
+      setConnectionBanner({
+        type: 'info',
+        message: `Browser security prevents silently re-reading "${activeSource.folderName}". Reselect the local .git folder to refresh.`,
+        canRetry: false,
+        actionLabel: 'Reselect Folder',
+        openTab: 'local'
+      });
+      return;
+    }
+
+    setIsRefreshing(true);
+    setConnectionBanner(null);
+    try {
+      const refreshed =
+        activeSource.kind === 'bridge'
+          ? await connectLocalBridge(activeSource.bridgeUrl, { refresh: true })
+          : await connectGitHubRepo(repo.fullName, activeSource.token);
+
+      setCustomRepos((prev) => [
+        refreshed,
+        ...prev.filter((r) => r.id !== refreshed.id && r.id !== repo.id)
+      ]);
+      setRepoSources((prev) => ({
+        ...prev,
+        [refreshed.id]: activeSource
+      }));
+      setRepoId(refreshed.id);
+      setSelectedSha((prevSha) =>
+        refreshed.commits.some((c) => c.sha === prevSha)
+          ? prevSha
+          : (refreshed.commits[0]?.sha ?? '')
+      );
+      setSecretRemediated(false);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      const prefix =
+        activeSource.kind === 'bridge'
+          ? `Bridge disconnected (${activeSource.bridgeUrl}): `
+          : `Refresh failed for ${repo.fullName}: `;
+      setConnectionBanner({
+        type: 'error',
+        message: `${prefix}${detail}`,
+        canRetry: true,
+        actionLabel: activeSource.kind === 'bridge' ? 'Bridge Settings' : 'Reconnect',
+        openTab: activeSource.kind === 'bridge' ? 'bridge' : 'github'
+      });
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [activeSource, isRefreshing, repo.fullName, repo.id]);
 
   const selectedCommit = useMemo(
     () => repo.commits.find((c) => c.sha === selectedSha) ?? repo.commits[0],
@@ -166,6 +284,9 @@ export function App() {
       } else if (e.key === '4') {
         setTuiMode(false);
         setView('mcp');
+      } else if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'R' || e.key === 'r')) {
+        e.preventDefault();
+        void handleRefreshRepo();
       } else if (e.key.toLowerCase() === 'd') {
         setDiffMode((m) => (m === 'split' ? 'unified' : 'split'));
       } else if (e.key.toLowerCase() === 't') {
@@ -181,7 +302,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [stepCommit]);
+  }, [handleRefreshRepo, stepCommit]);
 
   const paletteCommands: PaletteCommand[] = useMemo(() => {
     const base: PaletteCommand[] = [
@@ -253,11 +374,23 @@ export function App() {
         run: () => setTuiMode((v) => !v)
       },
       {
+        id: 'refresh-repo',
+        category: 'Git',
+        label: 'Refresh Active Repository Snapshot',
+        hint: isDemoRepo
+          ? 'Viewing demo dataset — connect a live repository to refresh'
+          : `Reload ${repo.fullName} from source`,
+        shortcut: 'R',
+        run: () => {
+          void handleRefreshRepo();
+        }
+      },
+      {
         id: 'connect-git',
         category: 'Git',
         label: 'Connect Live Git Repository (GitHub / Local .git / Bridge)',
         hint: 'Load real commits, branches, diffs, and secret checks',
-        run: () => setConnectOpen(true)
+        run: () => openConnectModal()
       },
       ...allRepos.filter((r) => r.id !== repo.id).map((other) => ({
         id: `repo-${other.id}`,
@@ -285,8 +418,11 @@ export function App() {
     allRepos,
     diffMode,
     effectiveSelectedCommit.shortSha,
+    handleRefreshRepo,
     handleSelectRepo,
+    isDemoRepo,
     openActionInMcp,
+    openConnectModal,
     repo,
     tuiMode
   ]);
@@ -326,12 +462,20 @@ export function App() {
                 </option>
               ))}
             </select>
+            {isDemoRepo && (
+              <span
+                className="hg-demo-badge"
+                title="Viewing built-in demo dataset. Connect a live repository to inspect real Git data."
+              >
+                DEMO
+              </span>
+            )}
           </div>
 
-          <span className="hg-branch-pill hg-hide-tablet">
+          <span className="hg-branch-pill hg-hide-tablet" title={repo.headBranch}>
             <span className="hg-branch-dot" aria-hidden="true" />
             <BranchIcon size={11} />
-            {repo.headBranch}
+            <span className="hg-branch-name">{repo.headBranch}</span>
           </span>
         </div>
 
@@ -348,6 +492,21 @@ export function App() {
         </button>
 
         <div className="hg-topbar-actions">
+          <button
+            type="button"
+            className={`hg-pill-btn ${isRefreshing ? 'active' : ''}`}
+            onClick={() => void handleRefreshRepo()}
+            disabled={isRefreshing || isDemoRepo}
+            title={
+              isDemoRepo
+                ? 'Viewing demo dataset — connect a live repository to refresh'
+                : 'Refresh active repository (R)'
+            }
+            aria-label="Refresh repository"
+          >
+            <RefreshIcon size={13} className={isRefreshing ? 'hg-spin' : undefined} />
+            <span className="hg-hide-tablet">{isRefreshing ? 'Refreshing…' : 'Refresh'}</span>
+          </button>
           <button
             type="button"
             className={`hg-pill-btn ${tuiMode ? 'active' : ''}`}
@@ -368,7 +527,7 @@ export function App() {
           <button
             type="button"
             className={`hg-pill-btn hg-connect-cta ${repo.id.includes(':') ? 'success' : ''}`}
-            onClick={() => setConnectOpen(true)}
+            onClick={() => openConnectModal()}
             title="Connect GitHub repo, local .git folder, or local CLI bridge"
           >
             <BranchIcon size={13} />
@@ -384,6 +543,50 @@ export function App() {
           </button>
         </div>
       </header>
+
+      {connectionBanner && (
+        <div
+          className={`hg-connection-banner ${connectionBanner.type}`}
+          role="alert"
+        >
+          <div className="hg-connection-banner-copy">
+            <span className={`hg-dot-sm ${connectionBanner.type === 'error' ? 'alert' : 'warn'}`} />
+            <span>{connectionBanner.message}</span>
+          </div>
+          <div className="hg-connection-banner-actions">
+            {connectionBanner.canRetry && (
+              <button
+                type="button"
+                className="hg-pill-btn active"
+                disabled={isRefreshing}
+                onClick={() => void handleRefreshRepo()}
+              >
+                <RefreshIcon size={12} className={isRefreshing ? 'hg-spin' : undefined} />
+                Retry
+              </button>
+            )}
+            {connectionBanner.actionLabel && (
+              <button
+                type="button"
+                className="hg-pill-btn"
+                onClick={() => {
+                  openConnectModal(connectionBanner.openTab);
+                }}
+              >
+                {connectionBanner.actionLabel}
+              </button>
+            )}
+            <button
+              type="button"
+              className="hg-kbd"
+              aria-label="Dismiss banner"
+              onClick={() => setConnectionBanner(null)}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Navigation Subbar */}
       <nav className="hg-subbar" aria-label="Workbench views">
@@ -633,6 +836,7 @@ export function App() {
           </div>
         ) : view === 'pr' ? (
           <PrReviewView
+            key={repo.id}
             repo={repo}
             headCommit={repo.commits[0]}
             secretRemediated={secretRemediated}
@@ -671,7 +875,7 @@ export function App() {
           <span className="hg-hide-tablet">/design CC-BY-SA-4.0</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span className="hg-hide-mobile">⌘K Palette · j/k Commits · d Diff · t TUI</span>
+          <span className="hg-hide-mobile">⌘K Palette · j/k Commits · R Refresh · d Diff · t TUI</span>
           <span style={{ color: commitSecretReport.passed ? 'var(--hg-emerald)' : 'var(--hg-rose)' }}>
             {commitSecretReport.passed ? 'SEC:PASS' : 'SEC:ALERT'}
           </span>
@@ -686,6 +890,7 @@ export function App() {
 
       <ConnectGitModal
         open={connectOpen}
+        initialTab={connectInitialTab}
         onClose={() => setConnectOpen(false)}
         onConnected={handleRepoConnected}
       />
@@ -720,6 +925,7 @@ export function App() {
                 ['⌘K / /', 'Open Command Palette'],
                 ['1 – 4', 'Switch Graph&Diff / PR / Secrets / MCP'],
                 ['j / k', 'Select next / previous commit'],
+                ['R', 'Refresh active repository'],
                 ['d', 'Toggle Split vs Unified diff'],
                 ['t', 'Toggle TUI Terminal Mirror'],
                 ['?', 'Toggle this keyboard reference']

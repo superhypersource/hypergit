@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  BridgeConnectionError,
   connectGitHubOrg,
   connectGitHubRepo,
   connectLocalBridge,
@@ -7,21 +8,23 @@ import {
   parseGitHubOrg,
   parseGitHubSlug,
   readDirectoryPickerGitEntries,
-  type LocalFileEntry
+  type LocalFileEntry,
+  type RepoConnectionSource
 } from '../core/gitBrowserConnector';
 import type { RepoSnapshot } from '../core/types';
 import { BranchIcon } from './Icons';
 
+export type ConnectTab = 'github' | 'local' | 'bridge';
+
 interface ConnectGitModalProps {
   open: boolean;
+  initialTab?: ConnectTab;
   onClose: () => void;
-  onConnected: (repos: RepoSnapshot[]) => void;
+  onConnected: (repos: RepoSnapshot[], source?: RepoConnectionSource) => void;
 }
 
-type ConnectTab = 'github' | 'local' | 'bridge';
-
-export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalProps) {
-  const [tab, setTab] = useState<ConnectTab>('github');
+export function ConnectGitModal({ open, initialTab, onClose, onConnected }: ConnectGitModalProps) {
+  const [tab, setTab] = useState<ConnectTab>(initialTab ?? 'github');
   const [ghInput, setGhInput] = useState('https://github.com/superhypersource');
   const [ghToken, setGhToken] = useState('');
   const [showTokenInput, setShowTokenInput] = useState(false);
@@ -29,6 +32,13 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (open && initialTab) {
+      setTab(initialTab);
+      setError(null);
+    }
+  }, [open, initialTab]);
 
   if (!open) return null;
 
@@ -40,10 +50,10 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
     try {
       if (parseGitHubSlug(target)) {
         const snapshot = await connectGitHubRepo(target, token);
-        onConnected([snapshot]);
+        onConnected([snapshot], { kind: 'github', target, isOrg: false, token });
       } else if (parseGitHubOrg(target)) {
         const snapshots = await connectGitHubOrg(target, token);
-        onConnected(snapshots);
+        onConnected(snapshots, { kind: 'github', target, isOrg: true, token });
       } else {
         throw new Error('Enter a GitHub org URL (e.g. https://github.com/superhypersource) or owner/repo.');
       }
@@ -73,7 +83,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
       const dirHandle = await picker({ mode: 'read' });
       const entries = await readDirectoryPickerGitEntries(dirHandle);
       const snapshot = await connectLocalGitFiles(entries, dirHandle.name);
-      onConnected([snapshot]);
+      onConnected([snapshot], { kind: 'local', folderName: dirHandle.name });
       onClose();
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
@@ -102,7 +112,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
         });
       }
       const snapshot = await connectLocalGitFiles(entries, folderName);
-      onConnected([snapshot]);
+      onConnected([snapshot], { kind: 'local', folderName });
       onClose();
     } catch (err) {
       setError((err as Error).message);
@@ -115,13 +125,18 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
     setError(null);
     setLoading(true);
     try {
-      const snapshot = await connectLocalBridge(bridgeUrl);
-      onConnected([snapshot]);
+      const normalizedUrl = bridgeUrl.trim().replace(/\/+$/, '');
+      const snapshot = await connectLocalBridge(normalizedUrl);
+      onConnected([snapshot], { kind: 'bridge', bridgeUrl: normalizedUrl });
       onClose();
     } catch (err) {
-      setError(
-        `Could not reach hypergit bridge (${(err as Error).message}). Start it with: node dist-cli/cli/hypergit.js bridge --repo .`
-      );
+      if (err instanceof BridgeConnectionError) {
+        setError(err.message);
+      } else {
+        setError(
+          `Could not reach hypergit bridge (${(err as Error).message}). Start it with: node dist-cli/cli/hypergit.js bridge --repo .`
+        );
+      }
     } finally {
       setLoading(false);
     }
