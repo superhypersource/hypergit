@@ -1,0 +1,25 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: superhypersource/.github/.github/workflows/reusable-release-v1.yml@e0443f62b5a9dc12f4dd29e5b9f145072508988f # v1
+    with:
+      node-version: '20'
+      install-command: 'npm ci'
+      cache-npm: true
+      test-command: 'npm run typecheck && npm test'
+      build-command: 'npm run build:all'
+      package-tarball: true
+      generate-provenance: true

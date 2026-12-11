@@ -31,6 +31,18 @@ npm run build:all
 node dist-cli/mcp/server.js --repo .
 ```
 
+## Verification Commands
+```bash
+npm run typecheck
+npm test
+npm run build:all
+cd rust && cargo test
+# Manifesto & secret gates (run in CI):
+node ../super-cli/src/cli.ts doctor --path .
+node ../super-cli/src/cli.ts scan --path .
+node dist-cli/cli/hypergit.js secret-check --repo .
+```
+
 ## Design & Code Invariants
 1. **Command-Palette First**: Every view, diff mode, Git connector, and agent tool must remain reachable via `⌘K` / `Ctrl+K` or `/`.
 2. **Obsidian Palette**: Use tokens from `design/tokens.css` (`--bg-void: #050608`, `--bg-surface: #090b0f`, `--accent-cyan: #22d3ee`).
