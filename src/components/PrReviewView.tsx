@@ -174,7 +174,9 @@ export function PrReviewView({
                     ? 'var(--hg-emerald)'
                     : gate.status === 'fail'
                       ? 'var(--hg-rose)'
-                      : 'var(--hg-amber)';
+                      : gate.status === 'skip'
+                        ? 'var(--hg-text-muted)'
+                        : 'var(--hg-amber)';
                 return (
                   <div
                     key={gate.id}

@@ -26,6 +26,8 @@ Options:
   --demo          Force clean-room superhypersource/hypergit demo repository
   --file <path>   Filter diff to matching file path
   --limit <n>     Limit graph rows
+  --base <ref>    Base Git ref for pr-review diff range
+  --head <ref>    Head Git ref for pr-review diff range
   --staged        Check staged delta only
   --json          Emit structured JSON output
   --tui           Emit TUI terminal view (default)
@@ -89,7 +91,10 @@ function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: n
             };
             const snapshot = await snapshotLoader.load({
               repoPath: options.repoPath,
-              demo: options.demo
+              demo: options.demo,
+              stagedOnly: parsed.params?.stagedOnly,
+              base: parsed.params?.base,
+              head: parsed.params?.head
             });
             const result = executeHyperAction(
               snapshot,
@@ -168,7 +173,13 @@ async function main(): Promise<void> {
     stagedOnly: argv.includes('--staged')
   };
 
-  const snapshot = await loadRepoSnapshot({ repoPath, demo });
+  const snapshot = await loadRepoSnapshot({
+    repoPath,
+    demo,
+    stagedOnly: params.stagedOnly,
+    base: params.base,
+    head: params.head
+  });
   const result = executeHyperAction(snapshot, action, params);
 
   if (argv.includes('--json')) {
@@ -176,6 +187,26 @@ async function main(): Promise<void> {
   } else {
     process.stdout.write(`${result.tuiText}\n`);
   }
+
+  if (action === 'secret_check') {
+    const report = result.data as { passed?: boolean };
+    if (report.passed === false) {
+      process.exitCode = 1;
+    }
+  } else if (action === 'pr_review') {
+    const report = result.data as {
+      mergeable?: boolean;
+      gates?: Array<{ status: string }>;
+    };
+    const hasFailedGate = report.gates?.some((g) => g.status === 'fail') ?? false;
+    if (report.mergeable === false || hasFailedGate) {
+      process.exitCode = 1;
+    }
+  }
 }
 
-void main();
+void main().catch((err: unknown) => {
+  const message = err instanceof Error ? err.message : String(err);
+  process.stderr.write(`hypergit error: ${message}\n`);
+  process.exitCode = 1;
+});
