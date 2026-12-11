@@ -150,9 +150,18 @@ export interface PrReviewReport {
 
 export interface WorkingTreeEntry {
   path: string;
+  oldPath?: string;
   status: 'staged' | 'modified' | 'untracked';
+  indexStatus?: string;
+  worktreeStatus?: string;
+  staged?: boolean;
+  unstaged?: boolean;
   additions: number;
   deletions: number;
+  stagedAdditions?: number;
+  stagedDeletions?: number;
+  unstagedAdditions?: number;
+  unstagedDeletions?: number;
 }
 
 export interface RepoSnapshot {
@@ -171,6 +180,8 @@ export interface RepoSnapshot {
   commits: CommitNode[];
   pr: PullRequestContext;
   stagedFiles?: DiffFile[];
+  unstagedFiles?: DiffFile[];
+  bridgeUrl?: string;
   prRangeFiles?: DiffFile[];
   checkResults?: Partial<Record<'gate-ts' | 'gate-rust', Omit<PrGateCheck, 'id' | 'label'>>>;
 }

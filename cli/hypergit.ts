@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-import { createServer } from 'node:http';
 import { executeHyperAction } from '../src/core/engine.js';
-import type { ActionParams, HyperActionName, RepoSnapshot } from '../src/core/types.js';
+import type { ActionParams, HyperActionName } from '../src/core/types.js';
 import { startMcpServer } from '../mcp/server.js';
-import { createSnapshotLoader, loadRepoSnapshot } from './gitLoader.js';
+import { startBridgeServer } from './bridgeServer.js';
+import { loadRepoSnapshot } from './gitLoader.js';
+import { commitChanges, stageFiles, unstageFiles } from './gitMutations.js';
 
 function printHelp(): void {
   process.stdout.write(`hypergit — superhypersource Hyper Open-Source Git CLI & MCP Server (AGPLv3)
@@ -17,6 +18,9 @@ Commands:
   graph         Render DAG branch/commit graph
   pr-review     Run PR risk analysis and automated gates
   secret-check  Run secret & Shannon entropy check on changes
+  stage         Stage file(s) or all changes (--all) into the Git index
+  unstage       Unstage file(s) or all staged changes (--all) from the Git index
+  commit        Create a Git commit (-m <subject> [--body <body>] [--amend])
   mcp           Start stdio JSON-RPC 2.0 MCP server
   bridge        Start local HTTP bridge for browser workbench live Git access
 
@@ -29,98 +33,52 @@ Options:
   --base <ref>    Base Git ref for pr-review diff range
   --head <ref>    Head Git ref for pr-review diff range
   --staged        Check staged delta only
+  --all, -A       Stage or unstage all working tree files
+  -m, --message   Commit subject line (required for commit)
+  --body <text>   Optional commit body text
+  --amend         Amend the previous commit
   --json          Emit structured JSON output
   --tui           Emit TUI terminal view (default)
   --help, -h      Show help
 `);
 }
 
-function getFlagValue(args: string[], flag: string): string | undefined {
-  const idx = args.indexOf(flag);
-  if (idx !== -1 && idx + 1 < args.length) {
-    return args[idx + 1];
+function getFlagValue(args: string[], ...flags: string[]): string | undefined {
+  for (const flag of flags) {
+    const idx = args.indexOf(flag);
+    if (idx !== -1 && idx + 1 < args.length) {
+      return args[idx + 1];
+    }
   }
   return undefined;
 }
 
-function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: number }): void {
-  const snapshotLoader = createSnapshotLoader();
-  const serializedSnapshots = new WeakMap<RepoSnapshot, string>();
-  const server = createServer((req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+const VALUE_FLAGS = new Set([
+  '--repo',
+  '--port',
+  '--file',
+  '--limit',
+  '--base',
+  '--head',
+  '-m',
+  '--message',
+  '--body'
+]);
 
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204);
-      res.end();
-      return;
+function getPositionalArgs(args: string[]): string[] {
+  const positionals: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i];
+    if (VALUE_FLAGS.has(token)) {
+      i++;
+      continue;
     }
-
-    const urlPath = (req.url ?? '/').split('?')[0];
-    if (req.method === 'GET' && urlPath === '/api/snapshot') {
-      void snapshotLoader
-        .load({ repoPath: options.repoPath, demo: options.demo })
-        .then((snapshot) => {
-          let payload = serializedSnapshots.get(snapshot);
-          if (payload === undefined) {
-            payload = JSON.stringify(snapshot);
-            serializedSnapshots.set(snapshot, payload);
-          }
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(payload);
-        })
-        .catch((err: unknown) => {
-          res.writeHead(500, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: (err as Error).message }));
-        });
-      return;
+    if (token.startsWith('-')) {
+      continue;
     }
-
-    if (req.method === 'POST' && urlPath === '/api/action') {
-      let body = '';
-      req.on('data', (chunk) => {
-        body += String(chunk);
-      });
-      req.on('end', () => {
-        void (async () => {
-          try {
-            const parsed = JSON.parse(body || '{}') as {
-              action?: HyperActionName;
-              params?: ActionParams;
-            };
-            const snapshot = await snapshotLoader.load({
-              repoPath: options.repoPath,
-              demo: options.demo,
-              stagedOnly: parsed.params?.stagedOnly,
-              base: parsed.params?.base,
-              head: parsed.params?.head
-            });
-            const result = executeHyperAction(
-              snapshot,
-              parsed.action ?? 'inspect_repo',
-              parsed.params ?? {}
-            );
-            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify(result));
-          } catch (err) {
-            res.writeHead(400, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: (err as Error).message }));
-          }
-        })();
-      });
-      return;
-    }
-
-    res.writeHead(404, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Not found' }));
-  });
-
-  server.listen(options.port, '127.0.0.1', () => {
-    process.stdout.write(
-      `hypergit bridge listening on http://127.0.0.1:${options.port} (repo: ${options.repoPath ?? process.cwd()})\n`
-    );
-  });
+    positionals.push(token);
+  }
+  return positionals;
 }
 
 async function main(): Promise<void> {
@@ -134,6 +92,7 @@ async function main(): Promise<void> {
 
   const demo = argv.includes('--demo');
   const repoPath = getFlagValue(argv, '--repo');
+  const jsonMode = argv.includes('--json');
 
   if (subcommand === 'mcp') {
     startMcpServer({ repoPath, demo });
@@ -143,6 +102,47 @@ async function main(): Promise<void> {
   if (subcommand === 'bridge') {
     const port = Number(getFlagValue(argv, '--port') ?? '7420') || 7420;
     startBridgeServer({ repoPath, demo, port });
+    return;
+  }
+
+  if (subcommand === 'stage' || subcommand === 'unstage') {
+    const rest = argv.slice(1);
+    const all = rest.includes('--all') || rest.includes('-A');
+    const paths = getPositionalArgs(rest);
+    const result =
+      subcommand === 'stage'
+        ? await stageFiles({ repoPath, paths, all })
+        : await unstageFiles({ repoPath, paths, all });
+    const snapshot = await loadRepoSnapshot({ repoPath });
+    if (jsonMode) {
+      process.stdout.write(
+        `${JSON.stringify({ ok: true, command: subcommand, ...result, dirtyCount: snapshot.dirtyCount, workingTree: snapshot.workingTree }, null, 2)}\n`
+      );
+    } else {
+      const targetDesc = all ? 'all files' : paths.join(', ');
+      process.stdout.write(
+        `hypergit ${subcommand}: ${targetDesc} (dirty: ${snapshot.dirtyCount})\n`
+      );
+    }
+    return;
+  }
+
+  if (subcommand === 'commit') {
+    const rest = argv.slice(1);
+    const subject = getFlagValue(rest, '-m', '--message') ?? '';
+    const body = getFlagValue(rest, '--body');
+    const amend = rest.includes('--amend');
+    const result = await commitChanges({ repoPath, subject, body, amend });
+    const snapshot = await loadRepoSnapshot({ repoPath });
+    if (jsonMode) {
+      process.stdout.write(
+        `${JSON.stringify({ ok: true, command: 'commit', ...result, headBranch: snapshot.headBranch, dirtyCount: snapshot.dirtyCount }, null, 2)}\n`
+      );
+    } else {
+      process.stdout.write(
+        `[${snapshot.headBranch} ${result.shortSha}] ${result.subject}\n`
+      );
+    }
     return;
   }
 

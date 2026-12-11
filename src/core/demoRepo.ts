@@ -324,9 +324,53 @@ export const DEMO_REPOS: RepoSnapshot[] = [
     license: 'AGPL-3.0-or-later',
     dirtyCount: 3,
     workingTree: [
-      { path: 'mcp/server.ts', status: 'staged', additions: 22, deletions: 0 },
-      { path: 'src/core/engine.ts', status: 'modified', additions: 4, deletions: 1 },
-      { path: 'rust/src/graph.rs', status: 'untracked', additions: 14, deletions: 0 }
+      {
+        path: 'mcp/server.ts',
+        status: 'staged',
+        indexStatus: 'A',
+        worktreeStatus: ' ',
+        staged: true,
+        unstaged: false,
+        additions: 22,
+        deletions: 0,
+        stagedAdditions: 22,
+        stagedDeletions: 0,
+        unstagedAdditions: 0,
+        unstagedDeletions: 0
+      },
+      {
+        path: 'src/core/engine.ts',
+        status: 'modified',
+        indexStatus: ' ',
+        worktreeStatus: 'M',
+        staged: false,
+        unstaged: true,
+        additions: 4,
+        deletions: 1,
+        stagedAdditions: 0,
+        stagedDeletions: 0,
+        unstagedAdditions: 4,
+        unstagedDeletions: 1
+      },
+      {
+        path: 'rust/src/graph.rs',
+        status: 'untracked',
+        indexStatus: '?',
+        worktreeStatus: '?',
+        staged: false,
+        unstaged: true,
+        additions: 14,
+        deletions: 0,
+        stagedAdditions: 0,
+        stagedDeletions: 0,
+        unstagedAdditions: 14,
+        unstagedDeletions: 0
+      }
+    ],
+    stagedFiles: HYPERGIT_COMMITS[0].files.filter((f) => f.path === 'mcp/server.ts'),
+    unstagedFiles: [
+      ...HYPERGIT_COMMITS[0].files.filter((f) => f.path === 'src/core/engine.ts'),
+      ...HYPERGIT_COMMITS[1].files.filter((f) => f.path === 'rust/src/graph.rs')
     ],
     branches: [
       { name: 'feat/mcp-stdio', sha: HYPERGIT_COMMITS[0].sha, isHead: true, ahead: 3, behind: 0, laneColorIndex: 0 },

@@ -3,11 +3,13 @@ import { DEMO_REPOS } from './core/demoRepo';
 import { analyzeSecretRisk, evaluatePrReview } from './core/engine';
 import type { HyperActionName, RepoSnapshot } from './core/types';
 import { BranchGraph } from './components/BranchGraph';
+import { ChangesView } from './components/ChangesView';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
 import { ConnectGitModal } from './components/ConnectGitModal';
 import { DiffViewer } from './components/DiffViewer';
 import {
   BranchIcon,
+  DiffIcon,
   HypergitLogo,
   McpIcon,
   PrIcon,
@@ -20,7 +22,7 @@ import { PrReviewView } from './components/PrReviewView';
 import { SecretCheckView } from './components/SecretCheckView';
 import { TuiMirror } from './components/TuiMirror';
 
-type PrimaryView = 'workbench' | 'pr' | 'secrets' | 'mcp';
+type PrimaryView = 'workbench' | 'changes' | 'pr' | 'secrets' | 'mcp';
 
 export function App() {
   const [customRepos, setCustomRepos] = useState<RepoSnapshot[]>([]);
@@ -66,6 +68,18 @@ export function App() {
     setTuiMode(false);
     setView('workbench');
   }, []);
+
+  const handleRepoUpdated = useCallback(
+    (updated: RepoSnapshot, opts?: { selectHead?: boolean }) => {
+      setCustomRepos((prev) => [updated, ...prev.filter((r) => r.id !== updated.id)]);
+      setRepoId(updated.id);
+      if (opts?.selectHead) {
+        setSelectedSha(updated.commits[0]?.sha ?? '');
+        setSelectedFile(null);
+      }
+    },
+    []
+  );
 
   const selectedCommit = useMemo(
     () => repo.commits.find((c) => c.sha === selectedSha) ?? repo.commits[0],
@@ -159,21 +173,24 @@ export function App() {
         setView('workbench');
       } else if (e.key === '2') {
         setTuiMode(false);
-        setView('pr');
+        setView('changes');
       } else if (e.key === '3') {
         setTuiMode(false);
-        setView('secrets');
+        setView('pr');
       } else if (e.key === '4') {
+        setTuiMode(false);
+        setView('secrets');
+      } else if (e.key === '5') {
         setTuiMode(false);
         setView('mcp');
       } else if (e.key.toLowerCase() === 'd') {
         setDiffMode((m) => (m === 'split' ? 'unified' : 'split'));
       } else if (e.key.toLowerCase() === 't') {
         setTuiMode((v) => !v);
-      } else if (e.key.toLowerCase() === 'j' || e.key === 'ArrowDown') {
+      } else if (view === 'workbench' && (e.key.toLowerCase() === 'j' || e.key === 'ArrowDown')) {
         e.preventDefault();
         stepCommit(1);
-      } else if (e.key.toLowerCase() === 'k' || e.key === 'ArrowUp') {
+      } else if (view === 'workbench' && (e.key.toLowerCase() === 'k' || e.key === 'ArrowUp')) {
         e.preventDefault();
         stepCommit(-1);
       }
@@ -181,7 +198,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [stepCommit]);
+  }, [stepCommit, view]);
 
   const paletteCommands: PaletteCommand[] = useMemo(() => {
     const base: PaletteCommand[] = [
@@ -211,7 +228,7 @@ export function App() {
         category: 'MCP/CLI',
         label: `PR #${repo.pr.number} Review & Gates (hypergit_pr_review)`,
         hint: `hypergit pr-review --base ${repo.pr.baseRef} --head ${repo.pr.headRef}`,
-        shortcut: '2',
+        shortcut: '3',
         run: () => {
           setTuiMode(false);
           setView('pr');
@@ -222,7 +239,7 @@ export function App() {
         category: 'MCP/CLI',
         label: 'Secret & Entropy Gate Check (hypergit_secret_check)',
         hint: 'hypergit secret-check --json',
-        shortcut: '3',
+        shortcut: '4',
         run: () => {
           setTuiMode(false);
           setView('secrets');
@@ -236,6 +253,17 @@ export function App() {
         run: () => {
           setTuiMode(false);
           setView('workbench');
+        }
+      },
+      {
+        id: 'view-changes',
+        category: 'View',
+        label: `Switch to Working Tree Changes & Staging (${repo.dirtyCount} dirty)`,
+        hint: 'Stage, unstage, discard, and commit local changes',
+        shortcut: '2',
+        run: () => {
+          setTuiMode(false);
+          setView('changes');
         }
       },
       {
@@ -405,6 +433,22 @@ export function App() {
 
           <button
             type="button"
+            className={`hg-nav-tab ${!tuiMode && view === 'changes' ? 'active' : ''}`}
+            onClick={() => {
+              setTuiMode(false);
+              setView('changes');
+            }}
+          >
+            <DiffIcon size={13} />
+            <span>Changes</span>
+            <span className={`hg-badge-count ${repo.dirtyCount > 0 ? 'dirty' : ''}`}>
+              {repo.dirtyCount}
+            </span>
+            <span className="hg-kbd hg-hide-mobile">2</span>
+          </button>
+
+          <button
+            type="button"
             className={`hg-nav-tab ${!tuiMode && view === 'pr' ? 'active' : ''}`}
             onClick={() => {
               setTuiMode(false);
@@ -413,7 +457,7 @@ export function App() {
           >
             <PrIcon size={13} />
             <span>PR #{repo.pr.number}</span>
-            <span className="hg-kbd hg-hide-mobile">2</span>
+            <span className="hg-kbd hg-hide-mobile">3</span>
           </button>
 
           <button
@@ -445,14 +489,24 @@ export function App() {
             <span>
               <span className="hg-hide-mobile">MCP </span>Console
             </span>
-            <span className="hg-kbd hg-hide-mobile">4</span>
+            <span className="hg-kbd hg-hide-mobile">5</span>
           </button>
         </div>
 
         <div className="hg-subbar-meta hg-hide-tablet">
           <span>HEAD {repo.headSha.slice(0, 7)}</span>
           <span>·</span>
-          <span>dirty:{repo.dirtyCount}</span>
+          <button
+            type="button"
+            className="hg-subbar-dirty-btn mono"
+            onClick={() => {
+              setTuiMode(false);
+              setView('changes');
+            }}
+            title="Open Working Tree Changes view (2)"
+          >
+            dirty:{repo.dirtyCount}
+          </button>
           <span>·</span>
           <span className="hg-mcp-ready-pill">
             <span className="hg-mcp-dot" aria-hidden="true" />
@@ -486,7 +540,7 @@ export function App() {
           <button
             type="button"
             className="hg-kpi-card"
-            onClick={() => setView('workbench')}
+            onClick={() => setView('changes')}
           >
             <div className="hg-kpi-copy">
               <span className="hg-kpi-label">Ahead / Behind</span>
@@ -631,6 +685,15 @@ export function App() {
               />
             </div>
           </div>
+        ) : view === 'changes' ? (
+          <ChangesView
+            repo={repo}
+            diffMode={diffMode}
+            onToggleDiffMode={() => setDiffMode((m) => (m === 'split' ? 'unified' : 'split'))}
+            onRepoUpdated={handleRepoUpdated}
+            onOpenConnectBridge={() => setConnectOpen(true)}
+            onInspectSecrets={() => setView('secrets')}
+          />
         ) : view === 'pr' ? (
           <PrReviewView
             repo={repo}
@@ -718,8 +781,9 @@ export function App() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
               {[
                 ['⌘K / /', 'Open Command Palette'],
-                ['1 – 4', 'Switch Graph&Diff / PR / Secrets / MCP'],
+                ['1 – 5', 'Switch Graph&Diff / Changes / PR / Secrets / MCP'],
                 ['j / k', 'Select next / previous commit'],
+                ['s / x', 'Stage/unstage or discard file (Changes view)'],
                 ['d', 'Toggle Split vs Unified diff'],
                 ['t', 'Toggle TUI Terminal Mirror'],
                 ['?', 'Toggle this keyboard reference']

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { analyzeSecretRisk } from '../core/engine';
-import type { CommitNode, DiffFile, DiffHunk, DiffLine } from '../core/types';
+import type { CommitNode, DiffFile, DiffHunk, DiffLine, SecretFinding } from '../core/types';
 import { DiffIcon, ShieldIcon } from './Icons';
 
 interface DiffViewerProps {
@@ -50,6 +50,175 @@ function pairHunkLines(hunk: DiffHunk): SplitPair[] {
     }
   }
   return pairs;
+}
+
+export interface DiffFileCardProps {
+  file: DiffFile;
+  diffMode: 'split' | 'unified';
+  fileSecrets?: SecretFinding[];
+  onInspectSecrets?: () => void;
+  onCopyCli?: (file: DiffFile) => void;
+  copied?: boolean;
+  badgeLabel?: string;
+}
+
+export function DiffFileCard({
+  file,
+  diffMode,
+  fileSecrets = [],
+  onInspectSecrets,
+  onCopyCli,
+  copied = false,
+  badgeLabel
+}: DiffFileCardProps) {
+  return (
+    <div className="hg-diff-file-card">
+      <div className="hg-diff-file-head">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <span
+            style={{
+              padding: '1px 5px',
+              borderRadius: 3,
+              fontSize: 10,
+              textTransform: 'uppercase',
+              background:
+                file.status === 'added'
+                  ? 'var(--hg-emerald-soft)'
+                  : file.status === 'deleted'
+                    ? 'var(--hg-rose-soft)'
+                    : 'var(--hg-cyan-soft)',
+              color:
+                file.status === 'added'
+                  ? 'var(--hg-emerald)'
+                  : file.status === 'deleted'
+                    ? 'var(--hg-rose)'
+                    : 'var(--hg-cyan)'
+            }}
+          >
+            {badgeLabel ?? file.status}
+          </span>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {file.path}
+          </span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+          <span style={{ color: 'var(--hg-emerald)' }}>+{file.additions}</span>
+          <span style={{ color: 'var(--hg-rose)' }}>-{file.deletions}</span>
+          {onCopyCli && (
+            <button
+              type="button"
+              className="hg-pill-btn"
+              style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
+              onClick={() => onCopyCli(file)}
+            >
+              {copied ? 'Copied' : 'Copy CLI'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {fileSecrets.map((finding) => (
+        <div key={finding.id} className="hg-inline-secret-alert">
+          <div>
+            <strong className="mono">
+              [{finding.severity}] {finding.ruleId}
+            </strong>{' '}
+            Line {finding.line}: {finding.title} ({finding.redactedPreview}, H={finding.entropy})
+          </div>
+          {onInspectSecrets && (
+            <button
+              type="button"
+              className="hg-pill-btn danger"
+              style={{ height: 22, fontSize: 11 }}
+              onClick={onInspectSecrets}
+            >
+              Open Secret Gate
+            </button>
+          )}
+        </div>
+      ))}
+
+      {file.hunks.length === 0 ? (
+        <div
+          className="mono"
+          style={{
+            padding: '14px 12px',
+            fontSize: 11.5,
+            color: 'var(--hg-text-muted)'
+          }}
+        >
+          No textual diff hunks (empty or binary file).
+        </div>
+      ) : (
+        file.hunks.map((hunk, hIdx) => {
+          const useSplit =
+            diffMode === 'split' && file.status !== 'added' && file.status !== 'deleted';
+          return (
+            <div key={`${file.path}-hunk-${hIdx}`}>
+              <div className="hg-hunk-bar">{hunk.header}</div>
+              {!useSplit ? (
+                <div className="hg-diff-scroll">
+                  <table className="hg-diff-table">
+                    <tbody>
+                      {hunk.lines.map((line, lIdx) => (
+                        <tr key={lIdx} className={`hg-diff-row ${line.type}`}>
+                          <td className="hg-diff-ln">{line.oldLine ?? ''}</td>
+                          <td className="hg-diff-ln">{line.newLine ?? ''}</td>
+                          <td className="hg-diff-sign">
+                            {line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' '}
+                          </td>
+                          <td className="hg-diff-code">{line.content || ' '}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="hg-split-grid">
+                  <div className="hg-split-col">
+                    <table className="hg-diff-table">
+                      <tbody>
+                        {pairHunkLines(hunk).map((pair, pIdx) => (
+                          <tr
+                            key={`L-${pIdx}`}
+                            className={`hg-diff-row ${pair.left?.type ?? 'empty'}`}
+                          >
+                            <td className="hg-diff-ln">{pair.left?.oldLine ?? ''}</td>
+                            <td className="hg-diff-sign">
+                              {pair.left?.type === 'del' ? '-' : ' '}
+                            </td>
+                            <td className="hg-diff-code">{pair.left?.content ?? ' '}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="hg-split-col">
+                    <table className="hg-diff-table">
+                      <tbody>
+                        {pairHunkLines(hunk).map((pair, pIdx) => (
+                          <tr
+                            key={`R-${pIdx}`}
+                            className={`hg-diff-row ${pair.right?.type ?? 'empty'}`}
+                          >
+                            <td className="hg-diff-ln">{pair.right?.newLine ?? ''}</td>
+                            <td className="hg-diff-sign">
+                              {pair.right?.type === 'add' ? '+' : ' '}
+                            </td>
+                            <td className="hg-diff-code">{pair.right?.content ?? ' '}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
 }
 
 export function DiffViewer({
@@ -229,135 +398,15 @@ export function DiffViewer({
           visibleFiles.map((file) => {
             const fileSecrets = secretReport.findings.filter((s) => s.file === file.path);
             return (
-              <div key={file.path} className="hg-diff-file-card">
-                <div className="hg-diff-file-head">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    <span
-                      style={{
-                        padding: '1px 5px',
-                        borderRadius: 3,
-                        fontSize: 10,
-                        textTransform: 'uppercase',
-                        background:
-                          file.status === 'added'
-                            ? 'var(--hg-emerald-soft)'
-                            : file.status === 'deleted'
-                              ? 'var(--hg-rose-soft)'
-                              : 'var(--hg-cyan-soft)',
-                        color:
-                          file.status === 'added'
-                            ? 'var(--hg-emerald)'
-                            : file.status === 'deleted'
-                              ? 'var(--hg-rose)'
-                              : 'var(--hg-cyan)'
-                      }}
-                    >
-                      {file.status}
-                    </span>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {file.path}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                    <span style={{ color: 'var(--hg-emerald)' }}>+{file.additions}</span>
-                    <span style={{ color: 'var(--hg-rose)' }}>-{file.deletions}</span>
-                    <button
-                      type="button"
-                      className="hg-pill-btn"
-                      style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
-                      onClick={() => copyCliDiff(file)}
-                    >
-                      {copiedPath === file.path ? 'Copied' : 'Copy CLI'}
-                    </button>
-                  </div>
-                </div>
-
-                {fileSecrets.map((finding) => (
-                  <div key={finding.id} className="hg-inline-secret-alert">
-                    <div>
-                      <strong className="mono">
-                        [{finding.severity}] {finding.ruleId}
-                      </strong>{' '}
-                      Line {finding.line}: {finding.title} ({finding.redactedPreview}, H={finding.entropy})
-                    </div>
-                    <button
-                      type="button"
-                      className="hg-pill-btn danger"
-                      style={{ height: 22, fontSize: 11 }}
-                      onClick={onInspectSecrets}
-                    >
-                      Open Secret Gate
-                    </button>
-                  </div>
-                ))}
-
-                {file.hunks.map((hunk, hIdx) => {
-                  const useSplit =
-                    diffMode === 'split' && file.status !== 'added' && file.status !== 'deleted';
-                  return (
-                  <div key={`${file.path}-hunk-${hIdx}`}>
-                    <div className="hg-hunk-bar">{hunk.header}</div>
-                    {!useSplit ? (
-                      <div className="hg-diff-scroll">
-                        <table className="hg-diff-table">
-                          <tbody>
-                            {hunk.lines.map((line, lIdx) => (
-                              <tr key={lIdx} className={`hg-diff-row ${line.type}`}>
-                                <td className="hg-diff-ln">{line.oldLine ?? ''}</td>
-                                <td className="hg-diff-ln">{line.newLine ?? ''}</td>
-                                <td className="hg-diff-sign">
-                                  {line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' '}
-                                </td>
-                                <td className="hg-diff-code">{line.content || ' '}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    ) : (
-                      <div className="hg-split-grid">
-                        <div className="hg-split-col">
-                          <table className="hg-diff-table">
-                            <tbody>
-                              {pairHunkLines(hunk).map((pair, pIdx) => (
-                                <tr
-                                  key={`L-${pIdx}`}
-                                  className={`hg-diff-row ${pair.left?.type ?? 'empty'}`}
-                                >
-                                  <td className="hg-diff-ln">{pair.left?.oldLine ?? ''}</td>
-                                  <td className="hg-diff-sign">
-                                    {pair.left?.type === 'del' ? '-' : ' '}
-                                  </td>
-                                  <td className="hg-diff-code">{pair.left?.content ?? ' '}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                        <div className="hg-split-col">
-                          <table className="hg-diff-table">
-                            <tbody>
-                              {pairHunkLines(hunk).map((pair, pIdx) => (
-                                <tr
-                                  key={`R-${pIdx}`}
-                                  className={`hg-diff-row ${pair.right?.type ?? 'empty'}`}
-                                >
-                                  <td className="hg-diff-ln">{pair.right?.newLine ?? ''}</td>
-                                  <td className="hg-diff-sign">
-                                    {pair.right?.type === 'add' ? '+' : ' '}
-                                  </td>
-                                  <td className="hg-diff-code">{pair.right?.content ?? ' '}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                  );
-                })}
-              </div>
+              <DiffFileCard
+                key={file.path}
+                file={file}
+                diffMode={diffMode}
+                fileSecrets={fileSecrets}
+                onInspectSecrets={onInspectSecrets}
+                onCopyCli={copyCliDiff}
+                copied={copiedPath === file.path}
+              />
             );
           })
         )}
