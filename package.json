@@ -22,7 +22,7 @@
     "prepack": "npm run build:cli",
     "prepublishOnly": "npm run build:cli",
     "typecheck": "tsc -b --noEmit && tsc -p tsconfig.cli.json --noEmit",
-    "test": "npm run build:cli && node --test dist-cli/src/core/*.test.js",
+    "test": "npm run build:cli && node --test dist-cli/src/core/*.test.js dist-cli/cli/*.test.js",
     "mcp": "node dist-cli/mcp/server.js --demo"
   },
   "dependencies": {
