@@ -1,4 +1,5 @@
 import { detectLanguage, parseUnifiedDiff } from './engine.js';
+import { fetchWithResilience } from './httpResilience.js';
 import type {
   BranchRef,
   CommitNode,
@@ -221,7 +222,7 @@ async function fetchJson<T>(url: string, token?: string): Promise<T> {
     headers['If-None-Match'] = cached.etag;
   }
 
-  const res = await fetch(url, { headers });
+  const res = await fetchWithResilience(url, { headers });
   if (res.status === 304 && cached) {
     return cached.data as T;
   }
@@ -901,7 +902,7 @@ export async function readDirectoryPickerGitEntries(
 
 export async function connectLocalBridge(bridgeUrl: string): Promise<RepoSnapshot> {
   const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
-  const res = await fetch(`${cleanUrl}/api/snapshot`);
+  const res = await fetchWithResilience(`${cleanUrl}/api/snapshot`);
   if (!res.ok) {
     throw new Error(`hypergit bridge returned HTTP ${res.status}`);
   }

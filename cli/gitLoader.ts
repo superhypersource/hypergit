@@ -1,7 +1,6 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { promisify } from 'node:util';
 import { DEMO_REPOS } from '../src/core/demoRepo.js';
 import { parseUnifiedDiff } from '../src/core/engine.js';
 import type {
@@ -12,12 +11,21 @@ import type {
   WorkingTreeEntry
 } from '../src/core/types.js';
 
-const execFileAsync = promisify(execFile);
 const GIT_META_MAX_BUFFER = 20 * 1024 * 1024;
 const DEFAULT_GIT_DIFF_MAX_BYTES = 64 * 1024 * 1024;
+const DEFAULT_GIT_TIMEOUT_MS = 15_000;
+const DEFAULT_GIT_STREAM_TIMEOUT_MS = 30_000;
+const DEFAULT_KILL_GRACE_MS = 1_500;
 const COMMIT_PATCH_MARKER = '\x1eHYPERGIT_COMMIT_PATCH\x1f';
 const DEFAULT_CACHE_TTL_MS = 1500;
 const DEFAULT_CACHE_MAX_ENTRIES = 16;
+
+export interface RunGitOptions {
+  timeoutMs?: number;
+  killGraceMs?: number;
+  env?: NodeJS.ProcessEnv;
+  gitBin?: string;
+}
 
 export class DiffLoadError extends Error {
   constructor(message: string) {
@@ -71,19 +79,60 @@ function resolveMaxDiffBytes(explicit?: number): number {
   return DEFAULT_GIT_DIFF_MAX_BYTES;
 }
 
-async function runGit(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    maxBuffer: GIT_META_MAX_BUFFER
-  });
-  return stdout.trimEnd();
+function resolveGitTimeoutMs(explicit: number | undefined, fallbackMs: number): number {
+  if (explicit !== undefined && Number.isFinite(explicit) && explicit > 0) {
+    return Math.floor(explicit);
+  }
+  const envVal = process.env.HYPERGIT_GIT_TIMEOUT_MS;
+  if (envVal) {
+    const parsed = Number(envVal);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.floor(parsed);
+    }
+  }
+  return fallbackMs;
 }
 
-async function runGitStreaming(cwd: string, args: string[], maxBytes: number): Promise<string> {
+function terminateChildWithEscalation(child: ChildProcess, killGraceMs: number): () => void {
+  try {
+    child.kill('SIGTERM');
+  } catch {
+    // ignore if already exited
+  }
+  const killTimer = setTimeout(() => {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // ignore if already exited
+    }
+  }, killGraceMs);
+  killTimer.unref?.();
+
+  const clear = () => {
+    clearTimeout(killTimer);
+  };
+  child.once('exit', clear);
+  child.once('close', clear);
+  return clear;
+}
+
+export async function runGit(cwd: string, args: string[], options: RunGitOptions = {}): Promise<string> {
+  const timeoutMs = resolveGitTimeoutMs(options.timeoutMs, DEFAULT_GIT_TIMEOUT_MS);
+  const killGraceMs =
+    options.killGraceMs !== undefined && Number.isFinite(options.killGraceMs) && options.killGraceMs > 0
+      ? Math.floor(options.killGraceMs)
+      : DEFAULT_KILL_GRACE_MS;
+  const gitBin = options.gitBin ?? 'git';
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: '0',
+    ...(options.env ?? {})
+  };
+
   return new Promise<string>((resolvePromise, rejectPromise) => {
-    const child = spawn('git', args, {
+    const child = spawn(gitBin, args, {
       cwd,
+      env,
       stdio: ['ignore', 'pipe', 'pipe']
     });
 
@@ -92,6 +141,14 @@ async function runGitStreaming(cwd: string, args: string[], maxBytes: number): P
     let totalBytes = 0;
     let stderrBytes = 0;
     let settled = false;
+    let timedOut = false;
+    let clearKillTimer: (() => void) | null = null;
+
+    const cleanup = () => {
+      clearTimeout(timeoutTimer);
+      clearKillTimer?.();
+      clearKillTimer = null;
+    };
 
     const finishReject = (err: Error) => {
       if (settled) return;
@@ -105,11 +162,128 @@ async function runGitStreaming(cwd: string, args: string[], maxBytes: number): P
       resolvePromise(value);
     };
 
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      clearKillTimer = terminateChildWithEscalation(child, killGraceMs);
+    }, timeoutMs);
+    timeoutTimer.unref?.();
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      totalBytes += chunk.length;
+      if (totalBytes > GIT_META_MAX_BUFFER) {
+        clearTimeout(timeoutTimer);
+        clearKillTimer = terminateChildWithEscalation(child, killGraceMs);
+        finishReject(
+          new Error(`git ${args.join(' ')} output exceeded maxBuffer (${GIT_META_MAX_BUFFER} bytes)`)
+        );
+        return;
+      }
+      stdoutChunks.push(chunk);
+    });
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderrBytes < 65536) {
+        stderrChunks.push(chunk);
+        stderrBytes += chunk.length;
+      }
+    });
+
+    child.on('error', (err) => {
+      cleanup();
+      finishReject(err);
+    });
+
+    child.on('close', (code, signal) => {
+      cleanup();
+      if (settled) return;
+      if (timedOut) {
+        const err = new Error(
+          `git ${args.join(' ')} timed out after ${timeoutMs}ms`
+        ) as NodeJS.ErrnoException & { killed?: boolean; signal?: string };
+        err.code = 'ETIMEDOUT';
+        err.killed = true;
+        err.signal = signal ?? 'SIGTERM';
+        finishReject(err);
+        return;
+      }
+      if (code !== 0) {
+        const stderrText = Buffer.concat(stderrChunks).toString('utf8').trim();
+        finishReject(
+          new Error(
+            `git ${args.join(' ')} failed with exit code ${code ?? signal}${stderrText ? `: ${stderrText}` : ''}`
+          )
+        );
+        return;
+      }
+      finishResolve(Buffer.concat(stdoutChunks).toString('utf8').trimEnd());
+    });
+  });
+}
+
+export async function runGitStreaming(
+  cwd: string,
+  args: string[],
+  maxBytes: number,
+  options: RunGitOptions = {}
+): Promise<string> {
+  const timeoutMs = resolveGitTimeoutMs(options.timeoutMs, DEFAULT_GIT_STREAM_TIMEOUT_MS);
+  const killGraceMs =
+    options.killGraceMs !== undefined && Number.isFinite(options.killGraceMs) && options.killGraceMs > 0
+      ? Math.floor(options.killGraceMs)
+      : DEFAULT_KILL_GRACE_MS;
+  const gitBin = options.gitBin ?? 'git';
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: '0',
+    ...(options.env ?? {})
+  };
+
+  return new Promise<string>((resolvePromise, rejectPromise) => {
+    const child = spawn(gitBin, args, {
+      cwd,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    let totalBytes = 0;
+    let stderrBytes = 0;
+    let settled = false;
+    let timedOut = false;
+    let clearKillTimer: (() => void) | null = null;
+
+    const cleanup = () => {
+      clearTimeout(timeoutTimer);
+      clearKillTimer?.();
+      clearKillTimer = null;
+    };
+
+    const finishReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      rejectPromise(err);
+    };
+
+    const finishResolve = (value: string) => {
+      if (settled) return;
+      settled = true;
+      resolvePromise(value);
+    };
+
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      clearKillTimer = terminateChildWithEscalation(child, killGraceMs);
+    }, timeoutMs);
+    timeoutTimer.unref?.();
+
     child.stdout.on('data', (chunk: Buffer) => {
       if (settled) return;
       totalBytes += chunk.length;
       if (totalBytes > maxBytes) {
-        child.kill('SIGTERM');
+        clearTimeout(timeoutTimer);
+        clearKillTimer = terminateChildWithEscalation(child, killGraceMs);
         finishReject(
           new DiffLoadError(
             `Git diff size exceeded limit of ${maxBytes} bytes while running: git ${args.join(' ')}`
@@ -128,16 +302,28 @@ async function runGitStreaming(cwd: string, args: string[], maxBytes: number): P
     });
 
     child.on('error', (err) => {
+      cleanup();
       finishReject(new DiffLoadError(`Failed to execute git ${args[0]}: ${err.message}`));
     });
 
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
+      cleanup();
       if (settled) return;
+      if (timedOut) {
+        const err = new DiffLoadError(
+          `git ${args.join(' ')} timed out after ${timeoutMs}ms`
+        ) as DiffLoadError & { code?: string; killed?: boolean; signal?: string };
+        err.code = 'ETIMEDOUT';
+        err.killed = true;
+        err.signal = signal ?? 'SIGTERM';
+        finishReject(err);
+        return;
+      }
       if (code !== 0) {
         const stderrText = Buffer.concat(stderrChunks).toString('utf8').trim();
         finishReject(
           new DiffLoadError(
-            `git ${args.join(' ')} failed with exit code ${code}${stderrText ? `: ${stderrText}` : ''}`
+            `git ${args.join(' ')} failed with exit code ${code ?? signal}${stderrText ? `: ${stderrText}` : ''}`
           )
         );
         return;
