@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
   BridgeConnectionError,
   clearGitHubCache,
+  clearGitHubConnectorCache,
   connectGitHubOrg,
   connectGitHubRepo,
   connectLocalBridge
@@ -181,18 +182,21 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
     }
   });
 
-  it('connectGitHubOrg for 5 repositories sends 26 requests on cold cache instead of 51', async () => {
+  it('connectGitHubOrg for 5 repositories sends 6 requests on cold cache (lazy-loading secondary repos)', async () => {
     const repos = ['hypergit', 'super-cli', 'repostitch', 'devstack-box', '.github'];
     const { mockFetch, calls } = buildMockGitHubFetch(repos);
     globalThis.fetch = mockFetch;
 
     const snapshots = await connectGitHubOrg('https://github.com/superhypersource');
 
-    assert.equal(calls.length, 26);
+    assert.equal(calls.length, 6);
     assert.equal(snapshots.length, 5);
-    for (const snap of snapshots) {
-      assert.equal(snap.commits[0].files.length, 1);
-      assert.ok(snap.commits[0].files[0].hunks.length > 0);
+    assert.equal(snapshots[0].hydrated, true);
+    assert.equal(snapshots[0].commits[0].files.length, 1);
+    assert.ok(snapshots[0].commits[0].files[0].hunks.length > 0);
+    for (const snap of snapshots.slice(1)) {
+      assert.equal(snap.hydrated, false);
+      assert.equal(snap.commits.length, 0);
     }
   });
 
@@ -202,13 +206,16 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
     globalThis.fetch = mockFetch;
 
     const first = await connectGitHubOrg('https://github.com/superhypersource');
-    assert.equal(calls.length, 11);
+    assert.equal(calls.length, 6);
     assert.ok(calls.every((c) => !c.headers['if-none-match']));
 
-    const second = await connectGitHubOrg('https://github.com/superhypersource');
-    assert.equal(calls.length, 22);
+    // Simulate a page reload where in-memory snapshot cache is cleared while ETag cache persists
+    clearGitHubConnectorCache();
 
-    const secondPassCalls = calls.slice(11);
+    const second = await connectGitHubOrg('https://github.com/superhypersource');
+    assert.equal(calls.length, 12);
+
+    const secondPassCalls = calls.slice(6);
     assert.ok(secondPassCalls.every((c) => Boolean(c.headers['if-none-match'])));
     assert.equal(second.length, first.length);
     assert.equal(second[0].fullName, first[0].fullName);
@@ -286,6 +293,9 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
       assert.equal(snap.name, name);
     }
     assert.equal(calls.length, 110);
+
+    // Clear in-memory snapshot cache so re-fetches exercise the 100-entry ETag cache
+    clearGitHubConnectorCache();
 
     // repo-0 was evicted (FIFO), so re-fetching it should not send If-None-Match on its first endpoint
     await connectGitHubRepo('superhypersource/repo-0');
