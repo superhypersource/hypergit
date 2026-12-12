@@ -32,3 +32,4 @@ jobs:
     with:
       run-npm-audit: true
       npm-audit-level: 'critical'
+      super-cli-ref: 'e2ca69907458aeeff65569863d1dc958a217cf33' # pinned to zero-dep commit before @modelcontextprotocol/sdk import
