@@ -25,6 +25,7 @@ export interface RunGitOptions {
   killGraceMs?: number;
   env?: NodeJS.ProcessEnv;
   gitBin?: string;
+  signal?: AbortSignal;
 }
 
 export class DiffLoadError extends Error {
@@ -41,6 +42,7 @@ export interface LoadRepoSnapshotOptions {
   base?: string;
   head?: string;
   maxDiffBytes?: number;
+  signal?: AbortSignal;
 }
 
 export interface SnapshotLoaderOptions {
@@ -92,6 +94,33 @@ function resolveGitTimeoutMs(explicit: number | undefined, fallbackMs: number): 
   return fallbackMs;
 }
 
+function createAbortError(signal?: AbortSignal): Error {
+  const reason = signal?.reason;
+  const message =
+    reason instanceof Error
+      ? reason.message
+      : typeof reason === 'string' && reason.length > 0
+        ? reason
+        : 'Operation aborted';
+  const err = new Error(message);
+  err.name = 'AbortError';
+  return err;
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw createAbortError(signal);
+  }
+}
+
+function normalizeRunGitOptions(optionsOrSignal?: RunGitOptions | AbortSignal): RunGitOptions {
+  if (!optionsOrSignal) return {};
+  if (typeof (optionsOrSignal as AbortSignal).aborted === 'boolean') {
+    return { signal: optionsOrSignal as AbortSignal };
+  }
+  return optionsOrSignal as RunGitOptions;
+}
+
 function terminateChildWithEscalation(child: ChildProcess, killGraceMs: number): () => void {
   try {
     child.kill('SIGTERM');
@@ -115,7 +144,15 @@ function terminateChildWithEscalation(child: ChildProcess, killGraceMs: number):
   return clear;
 }
 
-export async function runGit(cwd: string, args: string[], options: RunGitOptions = {}): Promise<string> {
+export async function runGit(
+  cwd: string,
+  args: string[],
+  optionsOrSignal: RunGitOptions | AbortSignal = {}
+): Promise<string> {
+  const options = normalizeRunGitOptions(optionsOrSignal);
+  const { signal } = options;
+  throwIfAborted(signal);
+
   const timeoutMs = resolveGitTimeoutMs(options.timeoutMs, DEFAULT_GIT_TIMEOUT_MS);
   const killGraceMs =
     options.killGraceMs !== undefined && Number.isFinite(options.killGraceMs) && options.killGraceMs > 0
@@ -141,29 +178,36 @@ export async function runGit(cwd: string, args: string[], options: RunGitOptions
     let stderrBytes = 0;
     let settled = false;
     let timedOut = false;
-    let clearKillTimer: (() => void) | null = null;
 
     const cleanup = () => {
       clearTimeout(timeoutTimer);
-      clearKillTimer?.();
-      clearKillTimer = null;
+      signal?.removeEventListener('abort', onAbort);
     };
 
     const finishReject = (err: Error) => {
       if (settled) return;
       settled = true;
+      cleanup();
       rejectPromise(err);
     };
 
     const finishResolve = (value: string) => {
       if (settled) return;
       settled = true;
+      cleanup();
       resolvePromise(value);
     };
 
+    const onAbort = () => {
+      terminateChildWithEscalation(child, killGraceMs);
+      finishReject(createAbortError(signal));
+    };
+
+    signal?.addEventListener('abort', onAbort, { once: true });
+
     const timeoutTimer = setTimeout(() => {
       timedOut = true;
-      clearKillTimer = terminateChildWithEscalation(child, killGraceMs);
+      terminateChildWithEscalation(child, killGraceMs);
     }, timeoutMs);
     timeoutTimer.unref?.();
 
@@ -171,8 +215,7 @@ export async function runGit(cwd: string, args: string[], options: RunGitOptions
       if (settled) return;
       totalBytes += chunk.length;
       if (totalBytes > GIT_META_MAX_BUFFER) {
-        clearTimeout(timeoutTimer);
-        clearKillTimer = terminateChildWithEscalation(child, killGraceMs);
+        terminateChildWithEscalation(child, killGraceMs);
         finishReject(
           new Error(`git ${args.join(' ')} output exceeded maxBuffer (${GIT_META_MAX_BUFFER} bytes)`)
         );
@@ -189,12 +232,10 @@ export async function runGit(cwd: string, args: string[], options: RunGitOptions
     });
 
     child.on('error', (err) => {
-      cleanup();
       finishReject(err);
     });
 
-    child.on('close', (code, signal) => {
-      cleanup();
+    child.on('close', (code, exitSignal) => {
       if (settled) return;
       if (timedOut) {
         const err = new Error(
@@ -202,7 +243,7 @@ export async function runGit(cwd: string, args: string[], options: RunGitOptions
         ) as NodeJS.ErrnoException & { killed?: boolean; signal?: string };
         err.code = 'ETIMEDOUT';
         err.killed = true;
-        err.signal = signal ?? 'SIGTERM';
+        err.signal = exitSignal ?? 'SIGTERM';
         finishReject(err);
         return;
       }
@@ -210,7 +251,7 @@ export async function runGit(cwd: string, args: string[], options: RunGitOptions
         const stderrText = Buffer.concat(stderrChunks).toString('utf8').trim();
         finishReject(
           new Error(
-            `git ${args.join(' ')} failed with exit code ${code ?? signal}${stderrText ? `: ${stderrText}` : ''}`
+            `git ${args.join(' ')} failed with exit code ${code ?? exitSignal}${stderrText ? `: ${stderrText}` : ''}`
           )
         );
         return;
@@ -224,8 +265,12 @@ export async function runGitStreaming(
   cwd: string,
   args: string[],
   maxBytes: number,
-  options: RunGitOptions = {}
+  optionsOrSignal: RunGitOptions | AbortSignal = {}
 ): Promise<string> {
+  const options = normalizeRunGitOptions(optionsOrSignal);
+  const { signal } = options;
+  throwIfAborted(signal);
+
   const timeoutMs = resolveGitTimeoutMs(options.timeoutMs, DEFAULT_GIT_STREAM_TIMEOUT_MS);
   const killGraceMs =
     options.killGraceMs !== undefined && Number.isFinite(options.killGraceMs) && options.killGraceMs > 0
@@ -251,29 +296,36 @@ export async function runGitStreaming(
     let stderrBytes = 0;
     let settled = false;
     let timedOut = false;
-    let clearKillTimer: (() => void) | null = null;
 
     const cleanup = () => {
       clearTimeout(timeoutTimer);
-      clearKillTimer?.();
-      clearKillTimer = null;
+      signal?.removeEventListener('abort', onAbort);
     };
 
     const finishReject = (err: Error) => {
       if (settled) return;
       settled = true;
+      cleanup();
       rejectPromise(err);
     };
 
     const finishResolve = (value: string) => {
       if (settled) return;
       settled = true;
+      cleanup();
       resolvePromise(value);
     };
 
+    const onAbort = () => {
+      terminateChildWithEscalation(child, killGraceMs);
+      finishReject(createAbortError(signal));
+    };
+
+    signal?.addEventListener('abort', onAbort, { once: true });
+
     const timeoutTimer = setTimeout(() => {
       timedOut = true;
-      clearKillTimer = terminateChildWithEscalation(child, killGraceMs);
+      terminateChildWithEscalation(child, killGraceMs);
     }, timeoutMs);
     timeoutTimer.unref?.();
 
@@ -281,8 +333,7 @@ export async function runGitStreaming(
       if (settled) return;
       totalBytes += chunk.length;
       if (totalBytes > maxBytes) {
-        clearTimeout(timeoutTimer);
-        clearKillTimer = terminateChildWithEscalation(child, killGraceMs);
+        terminateChildWithEscalation(child, killGraceMs);
         finishReject(
           new DiffLoadError(
             `Git diff size exceeded limit of ${maxBytes} bytes while running: git ${args.join(' ')}`
@@ -301,12 +352,10 @@ export async function runGitStreaming(
     });
 
     child.on('error', (err) => {
-      cleanup();
       finishReject(new DiffLoadError(`Failed to execute git ${args[0]}: ${err.message}`));
     });
 
-    child.on('close', (code, signal) => {
-      cleanup();
+    child.on('close', (code, exitSignal) => {
       if (settled) return;
       if (timedOut) {
         const err = new DiffLoadError(
@@ -314,7 +363,7 @@ export async function runGitStreaming(
         ) as DiffLoadError & { code?: string; killed?: boolean; signal?: string };
         err.code = 'ETIMEDOUT';
         err.killed = true;
-        err.signal = signal ?? 'SIGTERM';
+        err.signal = exitSignal ?? 'SIGTERM';
         finishReject(err);
         return;
       }
@@ -322,7 +371,7 @@ export async function runGitStreaming(
         const stderrText = Buffer.concat(stderrChunks).toString('utf8').trim();
         finishReject(
           new DiffLoadError(
-            `git ${args.join(' ')} failed with exit code ${code ?? signal}${stderrText ? `: ${stderrText}` : ''}`
+            `git ${args.join(' ')} failed with exit code ${code ?? exitSignal}${stderrText ? `: ${stderrText}` : ''}`
           )
         );
         return;
@@ -614,19 +663,23 @@ async function loadBranchRangeDiff(
   root: string,
   baseRef: string,
   headRef: string,
-  maxDiffBytes: number
+  maxDiffBytes: number,
+  signal?: AbortSignal
 ): Promise<DiffFile[]> {
+  throwIfAborted(signal);
   // Verify both refs resolve to valid commits so invalid refs fail closed immediately.
   try {
-    await runGit(root, ['rev-parse', '--verify', `${baseRef}^{commit}`]);
+    await runGit(root, ['rev-parse', '--verify', `${baseRef}^{commit}`], signal);
   } catch (err) {
+    if (signal?.aborted) throw createAbortError(signal);
     throw new DiffLoadError(
       `Invalid base ref "${baseRef}": ${err instanceof Error ? err.message : String(err)}`
     );
   }
   try {
-    await runGit(root, ['rev-parse', '--verify', `${headRef}^{commit}`]);
+    await runGit(root, ['rev-parse', '--verify', `${headRef}^{commit}`], signal);
   } catch (err) {
+    if (signal?.aborted) throw createAbortError(signal);
     throw new DiffLoadError(
       `Invalid head ref "${headRef}": ${err instanceof Error ? err.message : String(err)}`
     );
@@ -636,7 +689,8 @@ async function loadBranchRangeDiff(
     const rawRangeDiff = await runGitStreaming(
       root,
       ['diff', '--unified=3', '--no-color', '--no-ext-diff', `${baseRef}...${headRef}`],
-      maxDiffBytes
+      maxDiffBytes,
+      signal
     );
     return parseUnifiedDiff(rawRangeDiff);
   } catch (err) {
@@ -645,7 +699,8 @@ async function loadBranchRangeDiff(
       const rawTwoDot = await runGitStreaming(
         root,
         ['diff', '--unified=3', '--no-color', '--no-ext-diff', `${baseRef}..${headRef}`],
-        maxDiffBytes
+        maxDiffBytes,
+        signal
       );
       return parseUnifiedDiff(rawTwoDot);
     }
@@ -654,6 +709,8 @@ async function loadBranchRangeDiff(
 }
 
 export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promise<RepoSnapshot> {
+  const { signal } = options;
+  throwIfAborted(signal);
   if (options.demo) {
     return DEMO_REPOS[0];
   }
@@ -663,8 +720,9 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
 
   let root: string;
   try {
-    root = await runGit(targetDir, ['rev-parse', '--show-toplevel']);
-  } catch {
+    root = await runGit(targetDir, ['rev-parse', '--show-toplevel'], signal);
+  } catch (err) {
+    if (signal?.aborted) throw createAbortError(signal);
     if (!options.repoPath && !options.stagedOnly && !options.base && !options.head) {
       return DEMO_REPOS[0];
     }
@@ -675,14 +733,15 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
   const logFormat = '%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%ar%x1f%s%x1f%D';
 
   const [headBranchRaw, headShaRaw, statusOut, branchOut, licenseInfo] = await Promise.all([
-    runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() =>
-      runGit(root, ['symbolic-ref', '--short', 'HEAD']).catch(() => 'HEAD')
+    runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD'], signal).catch(() =>
+      runGit(root, ['symbolic-ref', '--short', 'HEAD'], signal).catch(() => 'HEAD')
     ),
-    runGit(root, ['rev-parse', 'HEAD']).catch(() => ''),
-    runGit(root, ['--no-optional-locks', 'status', '--porcelain']),
-    runGit(root, ['for-each-ref', '--format=%(refname:short)|%(objectname)|%(HEAD)', 'refs/heads']),
+    runGit(root, ['rev-parse', 'HEAD'], signal).catch(() => ''),
+    runGit(root, ['--no-optional-locks', 'status', '--porcelain'], signal),
+    runGit(root, ['for-each-ref', '--format=%(refname:short)|%(objectname)|%(HEAD)', 'refs/heads'], signal),
     detectRepoLicense(root)
   ]);
+  throwIfAborted(signal);
 
   const hasHeadCommit = headShaRaw.length > 0;
   const headBranch = headBranchRaw || 'HEAD';
@@ -719,25 +778,28 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
   const needCommitPatches = hasHeadCommit && !options.stagedOnly && !options.base && !options.head;
 
   const [logOut, batchedPatchesOut, stagedFiles, prRangeFiles] = await Promise.all([
-    hasHeadCommit ? runGit(root, ['log', '-n', '12', `--format=${logFormat}`]) : Promise.resolve(''),
+    hasHeadCommit ? runGit(root, ['log', '-n', '12', `--format=${logFormat}`], signal) : Promise.resolve(''),
     needCommitPatches
       ? runGitStreaming(
           root,
           ['log', '-n', '5', '-p', '--cc', '--unified=3', `--format=${COMMIT_PATCH_MARKER}%H`],
-          maxDiffBytes
+          maxDiffBytes,
+          signal
         )
       : Promise.resolve(''),
     options.stagedOnly
       ? runGitStreaming(
           root,
           ['diff', '--cached', '--unified=3', '--no-color', '--no-ext-diff'],
-          maxDiffBytes
+          maxDiffBytes,
+          signal
         ).then((raw) => parseUnifiedDiff(raw))
       : Promise.resolve(undefined),
     options.base || options.head
-      ? loadBranchRangeDiff(root, options.base ?? defaultBranch, options.head ?? 'HEAD', maxDiffBytes)
+      ? loadBranchRangeDiff(root, options.base ?? defaultBranch, options.head ?? 'HEAD', maxDiffBytes, signal)
       : Promise.resolve(undefined)
   ]);
+  throwIfAborted(signal);
 
   const patchBySha = splitBatchedCommitPatches(batchedPatchesOut);
   const commits: CommitNode[] = logOut
@@ -827,8 +889,13 @@ export function createSnapshotLoader(config: SnapshotLoaderOptions = {}): Snapsh
 
   return {
     async load(options: LoadRepoSnapshotOptions): Promise<RepoSnapshot> {
+      throwIfAborted(options.signal);
       if (options.demo) {
         return DEMO_REPOS[0];
+      }
+
+      if (options.signal) {
+        return loader(options);
       }
 
       const keyInfo = await computeSnapshotCacheKey(options.repoPath);
