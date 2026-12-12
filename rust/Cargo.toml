@@ -8,3 +8,11 @@ description = "Clean-room Phase 2 Rust core engine for hypergit (DAG graph lanes
 [lib]
 name = "hypergit_core"
 path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+napi = { version = "2", default-features = false, features = ["napi4"] }
+napi-derive = "2"
+
+[build-dependencies]
+napi-build = "2"
