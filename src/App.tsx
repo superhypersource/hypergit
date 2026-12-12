@@ -317,6 +317,7 @@ export function App() {
 
   useKeyboardShortcuts({
     mode: shortcutMode,
+    tuiMode,
     onTogglePalette: handleTogglePalette,
     onOpenPalette: handleOpenPalette,
     onToggleShortcuts: handleToggleShortcuts,
@@ -469,10 +470,16 @@ export function App() {
   const helpHint = formatShortcutHint('?', shortcutMode);
   const nav1Hint = formatShortcutHint('1', shortcutMode);
   const nav2Hint = formatShortcutHint('2', shortcutMode);
+  const nav3Hint = formatShortcutHint('3', shortcutMode);
   const nav4Hint = formatShortcutHint('4', shortcutMode);
 
-  const statusShortcutSummary =
-    shortcutMode === 'single-key'
+  const statusShortcutSummary = tuiMode
+    ? shortcutMode === 'single-key'
+      ? '1-5 TUI Tabs · t Exit TUI · ⌘K Palette'
+      : shortcutMode === 'modifier-only'
+        ? 'Alt+Shift+1-5 TUI Tabs · Alt+Shift+T Exit TUI · ⌘K Palette'
+        : '⌘K Palette · Shortcuts: Off'
+    : shortcutMode === 'single-key'
       ? '⌘K Palette · j/k Commits · d Diff · t TUI'
       : shortcutMode === 'modifier-only'
         ? '⌘K Palette · Alt+Shift+J/K Commits · Alt+Shift+D Diff · Alt+Shift+T TUI'
@@ -588,7 +595,9 @@ export function App() {
             <span>
               Graph<span className="hg-hide-mobile"> &amp; Diff</span>
             </span>
-            {nav1Hint && <span className="hg-kbd hg-hide-mobile">{nav1Hint}</span>}
+            {nav1Hint && (
+              <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>{nav1Hint}</span>
+            )}
           </button>
 
           <button
@@ -601,7 +610,9 @@ export function App() {
           >
             <PrIcon size={13} />
             <span>PR #{repo.pr.number}</span>
-            {nav2Hint && <span className="hg-kbd hg-hide-mobile">{nav2Hint}</span>}
+            {nav2Hint && (
+              <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>{nav2Hint}</span>
+            )}
           </button>
 
           <button
@@ -619,6 +630,9 @@ export function App() {
             >
               {commitSecretReport.passed ? '0' : commitSecretReport.findings.length}
             </span>
+            {nav3Hint && (
+              <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>{nav3Hint}</span>
+            )}
           </button>
 
           <button
@@ -633,7 +647,9 @@ export function App() {
             <span>
               <span className="hg-hide-mobile">MCP </span>Console
             </span>
-            {nav4Hint && <span className="hg-kbd hg-hide-mobile">{nav4Hint}</span>}
+            {nav4Hint && (
+              <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>{nav4Hint}</span>
+            )}
           </button>
         </div>
 
@@ -990,7 +1006,15 @@ export function App() {
                     : shortcutMode === 'modifier-only'
                       ? 'Alt+Shift+1–4'
                       : 'Off',
-                  'Switch Graph&Diff / PR / Secrets / MCP'
+                  'Switch Graph&Diff / PR / Secrets / MCP (Web)'
+                ],
+                [
+                  shortcutMode === 'single-key'
+                    ? '1 – 5'
+                    : shortcutMode === 'modifier-only'
+                      ? 'Alt+Shift+1–5'
+                      : 'Off',
+                  'Switch :graph / :diff / :inspect / :pr / :secret (TUI)'
                 ],
                 [
                   shortcutMode === 'single-key'

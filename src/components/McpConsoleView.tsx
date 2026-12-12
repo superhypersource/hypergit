@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { executeHyperAction } from '../core/engine';
 import type { HyperActionName, RepoSnapshot } from '../core/types';
+import { CopyCodeBlock, formatCliCommand } from './CopyCodeBlock';
 import { McpIcon } from './Icons';
 
 interface McpConsoleViewProps {
@@ -97,8 +98,8 @@ export function McpConsoleView({
 
   const agentConfigSnippet = useMemo(() => {
     const serverEntry = {
-      command: 'node',
-      args: ['dist-cli/mcp/server.js', '--repo', '.']
+      command: 'npx',
+      args: ['@superhypersource/hypergit', 'mcp', '--repo', '.']
     };
     if (agentTarget === 'opencode') {
       return JSON.stringify({ mcp: { hypergit: { type: 'local', ...serverEntry } } }, null, 2);
@@ -108,6 +109,11 @@ export function McpConsoleView({
     }
     return JSON.stringify({ mcpServers: { hypergit: serverEntry } }, null, 2);
   }, [agentTarget]);
+
+  const publicCliCommand = useMemo(
+    () => formatCliCommand(result.cliCommand),
+    [result.cliCommand]
+  );
 
   return (
     <div className="hg-panel-scroll">
@@ -124,8 +130,8 @@ export function McpConsoleView({
               </span>
             </div>
             <div style={{ fontSize: 12, color: 'var(--hg-text-secondary)', marginTop: 4 }}>
-              Every Git action executes through the shared <span className="mono">src/core/engine.ts</span>{' '}
-              runtime—identical across the Web UI, Node CLI, and stdio MCP server for{' '}
+              Every Git action executes through the shared HyperGit engine—identical across the
+              Web UI, Node CLI, and stdio MCP server for{' '}
               <span className="mono">opencode</span>, <span className="mono">REA</span>, and{' '}
               <span className="mono">Gemini CLI</span>.
             </div>
@@ -218,51 +224,28 @@ export function McpConsoleView({
                   Agent Configs
                 </button>
               </div>
-              <span className="mono" style={{ fontSize: 11, color: 'var(--hg-cyan)' }}>
-                $ {result.cliCommand}
-              </span>
+              <CopyCodeBlock
+                variant="inline"
+                text={publicCliCommand}
+                label="CLI command"
+              />
             </div>
 
             {outputTab === 'tui' && (
-              <pre
-                className="hg-pre-terminal hg-scroll-region"
-                tabIndex={0}
-                role="region"
-                aria-label="CLI and TUI output"
-              >
-                {result.tuiText}
-              </pre>
+              <CopyCodeBlock label="CLI / TUI Output" text={result.tuiText} />
             )}
 
             {outputTab === 'mcp' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div>
-                  <div className="hg-metric-label" style={{ marginBottom: 4 }}>
-                    Request (stdin → hypergit mcp)
-                  </div>
-                  <pre
-                    className="hg-pre-terminal hg-scroll-region"
-                    tabIndex={0}
-                    role="region"
-                    aria-label="MCP JSON-RPC request"
-                  >
-                    {mcpRequestJson}
-                  </pre>
-                </div>
-                <div>
-                  <div className="hg-metric-label" style={{ marginBottom: 4 }}>
-                    Response (stdout structuredContent)
-                  </div>
-                  <pre
-                    className="hg-pre-terminal hg-scroll-region"
-                    tabIndex={0}
-                    role="region"
-                    aria-label="MCP JSON-RPC response"
-                    style={{ maxHeight: 280 }}
-                  >
-                    {mcpResponseJson}
-                  </pre>
-                </div>
+                <CopyCodeBlock
+                  label="Request (stdin → hypergit mcp)"
+                  text={mcpRequestJson}
+                />
+                <CopyCodeBlock
+                  label="Response (stdout structuredContent)"
+                  text={mcpResponseJson}
+                  maxHeight={280}
+                />
               </div>
             )}
 
@@ -280,14 +263,10 @@ export function McpConsoleView({
                     </button>
                   ))}
                 </div>
-                <pre
-                  className="hg-pre-terminal hg-scroll-region"
-                  tabIndex={0}
-                  role="region"
-                  aria-label={`${agentTarget} MCP configuration`}
-                >
-                  {agentConfigSnippet}
-                </pre>
+                <CopyCodeBlock
+                  label={`${agentTarget} MCP Config`}
+                  text={agentConfigSnippet}
+                />
               </div>
             )}
           </div>

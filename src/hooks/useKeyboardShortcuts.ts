@@ -48,6 +48,7 @@ export function shortcutModeLabel(mode: ShortcutMode): string {
 
 export interface KeyboardShortcutHandlers {
   mode: ShortcutMode;
+  tuiMode?: boolean;
   onTogglePalette: () => void;
   onOpenPalette: () => void;
   onToggleShortcuts: () => void;
@@ -70,6 +71,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 export function useKeyboardShortcuts({
   mode,
+  tuiMode = false,
   onTogglePalette,
   onOpenPalette,
   onToggleShortcuts,
@@ -106,13 +108,13 @@ export function useKeyboardShortcuts({
         } else if (e.key === '?') {
           e.preventDefault();
           onToggleShortcuts();
-        } else if (e.key === '1') {
+        } else if (!tuiMode && e.key === '1') {
           onSelectView('workbench');
-        } else if (e.key === '2') {
+        } else if (!tuiMode && e.key === '2') {
           onSelectView('pr');
-        } else if (e.key === '3') {
+        } else if (!tuiMode && e.key === '3') {
           onSelectView('secrets');
-        } else if (e.key === '4') {
+        } else if (!tuiMode && e.key === '4') {
           onSelectView('mcp');
         } else if (e.key.toLowerCase() === 'd') {
           onToggleDiffMode();
@@ -141,16 +143,16 @@ export function useKeyboardShortcuts({
       } else if (code === 'Slash' || e.key === '?') {
         e.preventDefault();
         onToggleShortcuts();
-      } else if (code === 'Digit1' || (!code && keyLower === '1')) {
+      } else if (!tuiMode && (code === 'Digit1' || (!code && keyLower === '1'))) {
         e.preventDefault();
         onSelectView('workbench');
-      } else if (code === 'Digit2' || (!code && keyLower === '2')) {
+      } else if (!tuiMode && (code === 'Digit2' || (!code && keyLower === '2'))) {
         e.preventDefault();
         onSelectView('pr');
-      } else if (code === 'Digit3' || (!code && keyLower === '3')) {
+      } else if (!tuiMode && (code === 'Digit3' || (!code && keyLower === '3'))) {
         e.preventDefault();
         onSelectView('secrets');
-      } else if (code === 'Digit4' || (!code && keyLower === '4')) {
+      } else if (!tuiMode && (code === 'Digit4' || (!code && keyLower === '4'))) {
         e.preventDefault();
         onSelectView('mcp');
       } else if (code === 'KeyD' || (!code && keyLower === 'd')) {
@@ -172,6 +174,7 @@ export function useKeyboardShortcuts({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     mode,
+    tuiMode,
     onCloseModals,
     onOpenPalette,
     onSelectView,

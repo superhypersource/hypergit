@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { executeHyperAction } from '../core/engine';
 import type { HyperActionName, RepoSnapshot } from '../core/types';
 import { formatShortcutHint, type ShortcutMode } from '../hooks/useKeyboardShortcuts';
+import { CopyCodeBlock, formatCliCommand } from './CopyCodeBlock';
 import { TerminalIcon } from './Icons';
 
 interface TuiMirrorProps {
@@ -23,21 +24,82 @@ export function TuiMirror({ repo, selectedSha, shortcutMode, onExitTui }: TuiMir
   const [action, setAction] = useState<HyperActionName>('branch_graph');
   const [promptInput, setPromptInput] = useState('');
   const tuiShortcutHint = formatShortcutHint('t', shortcutMode);
+  const [promptError, setPromptError] = useState<string | null>(null);
 
   const result = useMemo(
     () => executeHyperAction(repo, action, { rev: selectedSha.slice(0, 7) }),
     [repo, action, selectedSha]
   );
 
+  const publicCliCommand = useMemo(
+    () => formatCliCommand(result.cliCommand),
+    [result.cliCommand]
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (shortcutMode === 'off') return;
+
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (isTyping) return;
+
+      let matchedKey: string | undefined;
+      if (shortcutMode === 'single-key') {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        matchedKey = e.key;
+      } else {
+        if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey) return;
+        const digitMatch = /^Digit([1-5])$/.exec(e.code);
+        matchedKey = digitMatch ? digitMatch[1] : !e.code ? e.key : undefined;
+      }
+
+      const matched = matchedKey ? TUI_TABS.find((t) => t.key === matchedKey) : undefined;
+      if (matched) {
+        e.preventDefault();
+        setAction(matched.action);
+        setPromptError(null);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [shortcutMode]);
+
   const runPrompt = (e: React.FormEvent) => {
     e.preventDefault();
-    const raw = promptInput.trim().toLowerCase();
+    const trimmed = promptInput.trim();
+    if (!trimmed) {
+      setPromptError(null);
+      return;
+    }
+
+    const raw = trimmed.toLowerCase();
     if (raw === ':gui' || raw === ':q' || raw === 'exit') {
+      setPromptError(null);
       onExitTui();
       return;
     }
-    const matched = TUI_TABS.find((t) => t.cmd === raw || raw.includes(t.action.split('_')[0]));
-    if (matched) setAction(matched.action);
+
+    const matched = TUI_TABS.find(
+      (t) => t.cmd === raw || t.cmd.slice(1) === raw || t.key === raw || t.action === raw
+    );
+    if (matched) {
+      setAction(matched.action);
+      setPromptError(null);
+      setPromptInput('');
+      return;
+    }
+
+    setPromptError(
+      `Unknown command "${trimmed}". Try :graph, :diff, :inspect, :pr, :secret, or :gui`
+    );
     setPromptInput('');
   };
 
@@ -77,7 +139,10 @@ export function TuiMirror({ repo, selectedSha, shortcutMode, onExitTui }: TuiMir
               type="button"
               className={`hg-pill-btn ${action === tab.action ? 'active' : ''}`}
               style={{ height: 24, fontSize: 11 }}
-              onClick={() => setAction(tab.action)}
+              onClick={() => {
+                setAction(tab.action);
+                setPromptError(null);
+              }}
             >
               [{tab.key}] {tab.cmd}
             </button>
@@ -106,11 +171,18 @@ export function TuiMirror({ repo, selectedSha, shortcutMode, onExitTui }: TuiMir
         {result.tuiText}
       </pre>
 
-      <form
-        onSubmit={runPrompt}
+      {promptError && (
+        <div className="hg-tui-validation" role="alert">
+          {promptError}
+        </div>
+      )}
+
+      <div
         style={{
           display: 'flex',
           alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
           gap: 8,
           padding: '6px 10px',
           borderRadius: 6,
@@ -118,24 +190,41 @@ export function TuiMirror({ repo, selectedSha, shortcutMode, onExitTui }: TuiMir
           background: 'var(--hg-bg-base)'
         }}
       >
-        <span className="mono" style={{ color: 'var(--hg-cyan)', fontWeight: 700 }}>
-          hypergit&gt;
-        </span>
-        <input
-          className="hg-input hg-input-bare mono"
-          aria-label="TUI command prompt"
-          value={promptInput}
-          onChange={(e) => setPromptInput(e.target.value)}
-          placeholder="Type :graph, :diff, :inspect, :pr, :secret, or :gui"
+        <form
+          onSubmit={runPrompt}
           style={{
-            flex: 1,
-            fontSize: 12
+            flex: '1 1 260px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            minWidth: 0
           }}
+        >
+          <span className="mono" style={{ color: 'var(--hg-cyan)', fontWeight: 700 }}>
+            hypergit&gt;
+          </span>
+          <input
+            className="hg-input hg-input-bare mono"
+            aria-label="TUI command prompt"
+            value={promptInput}
+            onChange={(e) => {
+              setPromptInput(e.target.value);
+              if (promptError) setPromptError(null);
+            }}
+            placeholder="Type :graph, :diff, :inspect, :pr, :secret, or :gui"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              fontSize: 12
+            }}
+          />
+        </form>
+        <CopyCodeBlock
+          variant="inline"
+          text={publicCliCommand}
+          label="TUI CLI command"
         />
-        <span className="mono" style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>
-          {result.cliCommand}
-        </span>
-      </form>
+      </div>
     </div>
   );
 }

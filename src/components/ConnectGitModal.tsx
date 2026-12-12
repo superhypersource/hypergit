@@ -10,6 +10,7 @@ import {
   type LocalFileEntry
 } from '../core/gitBrowserConnector';
 import type { RepoSnapshot } from '../core/types';
+import { CopyCodeBlock } from './CopyCodeBlock';
 import { BranchIcon } from './Icons';
 
 interface ConnectGitModalProps {
@@ -120,7 +121,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
       onClose();
     } catch (err) {
       setError(
-        `Could not reach hypergit bridge (${(err as Error).message}). Start it with: node dist-cli/cli/hypergit.js bridge --repo .`
+        `Could not reach hypergit bridge (${(err as Error).message}). Start it with: npx @superhypersource/hypergit bridge --repo /path/to/your/repo`
       );
     } finally {
       setLoading(false);
@@ -355,15 +356,11 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
             <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
               Run the local <span className="mono">hypergit</span> CLI bridge inside any repository for full native <span className="mono">git</span> binary speed (packed objects, working tree status, and staged diffs):
             </div>
-            <pre
-              className="hg-pre-terminal hg-scroll-region"
-              tabIndex={0}
-              role="region"
-              aria-label="Local CLI bridge command"
-              style={{ fontSize: 11.5 }}
-            >
-              node dist-cli/cli/hypergit.js bridge --repo /path/to/your/repo
-            </pre>
+            <CopyCodeBlock
+              label="Local CLI Bridge Command"
+              text="npx @superhypersource/hypergit bridge --repo /path/to/your/repo"
+              fontSize={11.5}
+            />
             <div style={{ display: 'flex', gap: 8 }}>
               <input
                 className="hg-input mono"
