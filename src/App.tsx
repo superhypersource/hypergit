@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEMO_REPOS } from './core/demoRepo';
 import { analyzeSecretRisk, evaluatePrReview } from './core/engine';
-import type { RepoDiffLoader } from './core/gitBrowserConnector';
+import {
+  connectGitHubRepo,
+  fetchGitHubCommitDiff,
+  type RepoDiffLoader
+} from './core/gitBrowserConnector';
 import type { CommitNode, HyperActionName, RepoSnapshot } from './core/types';
 import { BranchGraph } from './components/BranchGraph';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
@@ -23,6 +27,24 @@ import { TuiMirror } from './components/TuiMirror';
 
 type PrimaryView = 'workbench' | 'pr' | 'secrets' | 'mcp';
 
+const EMPTY_COMMIT_PLACEHOLDER: CommitNode = {
+  sha: '',
+  shortSha: '-------',
+  parents: [],
+  author: 'GitHub',
+  authorHandle: '@github',
+  timestamp: '',
+  relativeTime: 'pending',
+  subject: 'Loading repository snapshot…',
+  refs: [],
+  signed: false,
+  files: [],
+  totalAdditions: 0,
+  totalDeletions: 0,
+  diffStatus: 'loaded',
+  detailsLoaded: true
+};
+
 export function App() {
   const [customRepos, setCustomRepos] = useState<RepoSnapshot[]>([]);
   const allRepos = useMemo(() => [...customRepos, ...DEMO_REPOS], [customRepos]);
@@ -32,7 +54,7 @@ export function App() {
     [allRepos, repoId]
   );
 
-  const [selectedSha, setSelectedSha] = useState(repo.commits[0].sha);
+  const [selectedSha, setSelectedSha] = useState(() => repo.commits[0]?.sha ?? '');
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [view, setView] = useState<PrimaryView>('workbench');
   const [mobilePane, setMobilePane] = useState<'graph' | 'diff'>('graph');
@@ -46,6 +68,10 @@ export function App() {
   const [diffRetryNonce, setDiffRetryNonce] = useState(0);
   const repoLoadersRef = useRef<Map<string, RepoDiffLoader>>(new Map());
   const diffRequestIdRef = useRef(0);
+  const [hydratingRepoId, setHydratingRepoId] = useState<string | null>(null);
+  const [hydrationError, setHydrationError] = useState<{ key: string; message: string } | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const [ghToken, setGhToken] = useState<string | undefined>(undefined);
 
   const handleSelectRepo = useCallback(
     (nextId: string) => {
@@ -54,13 +80,17 @@ export function App() {
       setSelectedSha(found.commits[0]?.sha ?? '');
       setSelectedFile(null);
       setSecretRemediated(false);
+      setHydrationError(null);
     },
     [allRepos]
   );
 
   const handleRepoConnected = useCallback(
-    (connectedList: RepoSnapshot[], loaders?: Record<string, RepoDiffLoader>) => {
+    (connectedList: RepoSnapshot[], loaders?: Record<string, RepoDiffLoader>, token?: string) => {
       if (connectedList.length === 0) return;
+      if (connectedList[0].id.startsWith('gh:')) {
+        setGhToken(token);
+      }
       if (loaders) {
         for (const [id, loader] of Object.entries(loaders)) {
           repoLoadersRef.current.set(id, loader);
@@ -73,6 +103,8 @@ export function App() {
       setSelectedSha(primary.commits[0]?.sha ?? '');
       setSelectedFile(null);
       setSecretRemediated(false);
+      setHydratingRepoId(null);
+      setHydrationError(null);
       setTuiMode(false);
       setView('workbench');
     },
@@ -99,12 +131,12 @@ export function App() {
   );
 
   const selectedCommit = useMemo(
-    () => repo.commits.find((c) => c.sha === selectedSha) ?? repo.commits[0],
+    () => repo.commits.find((c) => c.sha === selectedSha) ?? repo.commits[0] ?? EMPTY_COMMIT_PLACEHOLDER,
     [repo.commits, selectedSha]
   );
 
   const headCommit = useMemo(() => {
-    const raw = repo.commits[0];
+    const raw = repo.commits[0] ?? EMPTY_COMMIT_PLACEHOLDER;
     if (!secretRemediated) return raw;
     return {
       ...raw,
@@ -119,14 +151,68 @@ export function App() {
   }, [repo.commits, secretRemediated]);
 
   const effectiveSelectedCommit =
-    selectedCommit.sha === repo.commits[0].sha ? headCommit : selectedCommit;
+    selectedCommit.sha === headCommit.sha ? headCommit : selectedCommit;
+
+  const repoErrorKey = `repo:${repo.id}`;
+
+  // Hydrate an unloaded GitHub organization repository on first selection
+  useEffect(() => {
+    if (!repo.id.startsWith('gh:') || repo.hydrated !== false) return;
+    if (hydrationError?.key === repoErrorKey) return;
+
+    let cancelled = false;
+    setHydratingRepoId(repo.id);
+
+    void connectGitHubRepo(repo.fullName, ghToken)
+      .then((hydrated) => {
+        repoLoadersRef.current.set(hydrated.id, (sha, signal) =>
+          fetchGitHubCommitDiff(hydrated.fullName, sha, ghToken, signal)
+        );
+        setCustomRepos((prev) =>
+          prev.map((item) =>
+            item.id === repo.id || item.fullName.toLowerCase() === hydrated.fullName.toLowerCase()
+              ? hydrated
+              : item
+          )
+        );
+        if (!cancelled) {
+          setSelectedSha(hydrated.commits[0]?.sha ?? '');
+          setHydratingRepoId((curr) => (curr === repo.id ? null : curr));
+          setHydrationError((curr) => (curr?.key === repoErrorKey ? null : curr));
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setHydratingRepoId((curr) => (curr === repo.id ? null : curr));
+          setHydrationError({
+            key: repoErrorKey,
+            message: (err as Error).message || `Failed to load ${repo.fullName}.`
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [ghToken, hydrationError?.key, repo.fullName, repo.hydrated, repo.id, repoErrorKey, retryNonce]);
+
+  const handleRetryHydration = useCallback(() => {
+    setHydrationError(null);
+    setRetryNonce((n) => n + 1);
+  }, []);
+
+  const isRepoHydrating =
+    repo.id.startsWith('gh:') &&
+    repo.hydrated === false &&
+    (hydratingRepoId === repo.id || hydrationError?.key !== repoErrorKey);
+  const activeRepoError = hydrationError?.key === repoErrorKey ? hydrationError.message : null;
 
   const selectedCommitRef = useRef(effectiveSelectedCommit);
   selectedCommitRef.current = effectiveSelectedCommit;
 
   useEffect(() => {
     const commit = selectedCommitRef.current;
-    if (commit.diffStatus !== 'unloaded') return;
+    if (repo.hydrated === false || !commit.sha || commit.diffStatus !== 'unloaded') return;
 
     const targetRepoId = repo.id;
     const targetSha = commit.sha;
@@ -160,6 +246,7 @@ export function App() {
           totalAdditions,
           totalDeletions,
           diffStatus: 'loaded',
+          detailsLoaded: true,
           diffError: undefined
         }));
       })
@@ -182,7 +269,7 @@ export function App() {
         c.diffStatus === 'loading' ? { ...c, diffStatus: 'unloaded' } : c
       );
     };
-  }, [repo.id, effectiveSelectedCommit.sha, diffRetryNonce, updateCommitInRepo]);
+  }, [repo.id, repo.hydrated, effectiveSelectedCommit.sha, diffRetryNonce, updateCommitInRepo]);
 
   const handleRetryCommitDiff = useCallback(() => {
     updateCommitInRepo(repo.id, effectiveSelectedCommit.sha, (c) => ({
@@ -225,6 +312,7 @@ export function App() {
       const nextIdx = Math.max(0, Math.min(repo.commits.length - 1, idx + delta));
       setSelectedSha(repo.commits[nextIdx].sha);
       setSelectedFile(null);
+      setHydrationError(null);
     },
     [repo.commits, selectedSha]
   );
@@ -366,7 +454,7 @@ export function App() {
         id: `repo-${other.id}`,
         category: 'Repo',
         label: `Switch Repository → ${other.fullName}`,
-        hint: `HEAD: ${other.headBranch}`,
+        hint: other.hydrated === false ? `Load on select · ${other.defaultBranch}` : `HEAD: ${other.headBranch}`,
         run: () => handleSelectRepo(other.id)
       })),
       ...repo.commits.map((c) => ({
@@ -425,7 +513,7 @@ export function App() {
             >
               {allRepos.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.fullName}
+                  {r.hydrated === false ? `${r.fullName} (ready to load)` : r.fullName}
                 </option>
               ))}
             </select>
@@ -715,9 +803,13 @@ export function App() {
                 onSelectCommit={(sha) => {
                   setSelectedSha(sha);
                   setSelectedFile(null);
+                  setHydrationError(null);
                   setMobilePane('diff');
                 }}
                 onRunCliGraph={() => openActionInMcp('branch_graph')}
+                loading={isRepoHydrating}
+                error={activeRepoError}
+                onRetry={handleRetryHydration}
               />
             </div>
 
@@ -731,14 +823,21 @@ export function App() {
                 onInspectSecrets={() => setView('secrets')}
                 onRunCliDiff={() => openActionInMcp('visual_diff')}
                 onOpenPrGate={() => setView('pr')}
-                onRetryDiff={handleRetryCommitDiff}
+                loading={isRepoHydrating}
+                loadingMessage={
+                  isRepoHydrating
+                    ? `Loading ${repo.fullName} from GitHub…`
+                    : undefined
+                }
+                error={activeRepoError}
+                onRetryDiff={activeRepoError ? handleRetryHydration : handleRetryCommitDiff}
               />
             </div>
           </div>
         ) : view === 'pr' ? (
           <PrReviewView
             repo={repo}
-            headCommit={repo.commits[0]}
+            headCommit={headCommit}
             secretRemediated={secretRemediated}
             onToggleSecretRemediation={() => setSecretRemediated((v) => !v)}
             onRunCliPrReview={() => openActionInMcp('pr_review')}

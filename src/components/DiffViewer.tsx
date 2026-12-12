@@ -13,6 +13,10 @@ interface DiffViewerProps {
   onRunCliDiff: () => void;
   onOpenPrGate?: () => void;
   onRetryDiff?: () => void;
+  loading?: boolean;
+  loadingMessage?: string;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 interface SplitPair {
@@ -62,13 +66,24 @@ export function DiffViewer({
   onInspectSecrets,
   onRunCliDiff,
   onOpenPrGate,
-  onRetryDiff
+  onRetryDiff,
+  loading = false,
+  loadingMessage,
+  error = null,
+  onRetry
 }: DiffViewerProps) {
   const [filterQuery, setFilterQuery] = useState('');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
 
-  const isDiffLoading = commit.diffStatus === 'loading' || commit.diffStatus === 'unloaded';
-  const isDiffError = commit.diffStatus === 'error';
+  const isDiffLoading =
+    loading || commit.diffStatus === 'loading' || commit.diffStatus === 'unloaded';
+  const effectiveError =
+    error ??
+    (commit.diffStatus === 'error'
+      ? commit.diffError || 'Failed to load commit diff.'
+      : null);
+  const isDiffError = !isDiffLoading && Boolean(effectiveError);
+  const handleRetry = onRetryDiff ?? onRetry;
   const hasActiveFilter = Boolean(filterQuery.trim() || selectedFile);
 
   const visibleFiles = useMemo(() => {
@@ -250,7 +265,7 @@ export function DiffViewer({
             }}
           >
             <span className="mono" style={{ color: 'var(--hg-cyan)', fontSize: 12 }}>
-              Loading commit diff for {commit.shortSha}…
+              {loadingMessage ?? `Loading commit diff for ${commit.shortSha}…`}
             </span>
             <span style={{ fontSize: 11.5, color: 'var(--hg-text-muted)' }}>
               Fetching changed files and hunks on demand
@@ -277,14 +292,14 @@ export function DiffViewer({
               Unable to load diff for <span className="mono">{commit.shortSha}</span>
             </div>
             <div style={{ fontSize: 12, maxWidth: 520, lineHeight: 1.5 }}>
-              {commit.diffError || 'Failed to load commit diff.'}
+              {effectiveError}
             </div>
-            {onRetryDiff && (
+            {handleRetry && (
               <button
                 type="button"
                 className="hg-pill-btn active"
                 style={{ height: 28, padding: '0 12px', fontSize: 11.5 }}
-                onClick={onRetryDiff}
+                onClick={handleRetry}
               >
                 Retry
               </button>
