@@ -29,8 +29,7 @@ export const GRAPH_COLORS = [
  * Computes deterministic topological DAG lanes and parent/merge edges.
  */
 export function computeGraphLanes(commits: CommitNode[]): GraphRow[] {
-  const indexBySha = new Map<string, number>();
-  commits.forEach((c, idx) => indexBySha.set(c.sha, idx));
+  const commitShas = new Set<string>(commits.map((c) => c.sha));
 
   const activeTips: (string | null)[] = [];
   const rows: GraphRow[] = [];
@@ -72,8 +71,7 @@ export function computeGraphLanes(commits: CommitNode[]): GraphRow[] {
 
     const edges: GraphEdge[] = commit.parents
       .map((parentSha, parentIdx) => {
-        const toRow = indexBySha.get(parentSha);
-        if (toRow === undefined) return null;
+        if (!commitShas.has(parentSha)) return null;
         const toLane = activeTips.indexOf(parentSha);
         const resolvedToLane = toLane !== -1 ? toLane : lane;
         return {
@@ -81,7 +79,6 @@ export function computeGraphLanes(commits: CommitNode[]): GraphRow[] {
           toSha: parentSha,
           fromLane: lane,
           toLane: resolvedToLane,
-          toRow,
           colorIndex: (parentIdx === 0 ? lane : resolvedToLane) % GRAPH_COLORS.length,
           isMerge: parentIdx > 0
         } satisfies GraphEdge;
@@ -360,9 +357,12 @@ export function analyzeSecretRisk(
 export function evaluatePrReview(
   repo: RepoSnapshot,
   commit: CommitNode,
-  secretReport: SecretScanReport
+  secretReport: SecretScanReport,
+  options?: { files?: DiffFile[]; baseRef?: string; headRef?: string; secretDurationMs?: number }
 ): PrReviewReport {
-  const files = commit.files;
+  const files = options?.files ?? commit.files;
+  const baseRef = options?.baseRef ?? repo.pr.baseRef;
+  const headRef = options?.headRef ?? repo.pr.headRef;
   const additions = files.reduce((sum, f) => sum + f.additions, 0);
   const deletions = files.reduce((sum, f) => sum + f.deletions, 0);
 
@@ -378,8 +378,14 @@ export function evaluatePrReview(
     delta: v.delta
   }));
 
-  const hasTests = files.some((f) => f.path.includes('test') || f.path.endsWith('.rs'));
-  const hasLicenseDocs = repo.license.includes('AGPL');
+  const normalizedLicense = repo.license.trim();
+  const hasDetectedLicense =
+    normalizedLicense.length > 0 &&
+    normalizedLicense.toUpperCase() !== 'UNKNOWN' &&
+    normalizedLicense.toUpperCase() !== 'UNLICENSED';
+
+  const tsCheck = repo.checkResults?.['gate-ts'];
+  const rustCheck = repo.checkResults?.['gate-rust'];
 
   const gates: PrGateCheck[] = [
     {
@@ -389,36 +395,44 @@ export function evaluatePrReview(
       detail: secretReport.passed
         ? `0 high/critical secrets across ${secretReport.scannedLines} lines`
         : `${secretReport.criticalCount} critical, ${secretReport.highCount} high-severity secret leak(s) detected`,
-      durationMs: 4
+      durationMs: options?.secretDurationMs ?? 0
     },
     {
       id: 'gate-ts',
       label: 'TypeScript Strict & CLI Parity',
-      status: 'pass',
-      detail: 'Strict mode zero errors; Web + CLI + MCP schemas aligned',
-      durationMs: 118
+      status: tsCheck ? tsCheck.status : 'skip',
+      detail: tsCheck
+        ? tsCheck.detail
+        : 'Unverified — TypeScript typecheck was not executed in this run',
+      durationMs: tsCheck ? tsCheck.durationMs : 0
     },
     {
       id: 'gate-rust',
       label: 'Rust Phase 2 Core Ready Check',
-      status: hasTests ? 'pass' : 'warn',
-      detail: hasTests
-        ? 'hypergit_core DAG & diff modules verified'
-        : 'No Rust core test changes touched in this revision',
-      durationMs: 64
+      status: rustCheck ? rustCheck.status : 'skip',
+      detail: rustCheck
+        ? rustCheck.detail
+        : 'Unverified — cargo test was not executed in this run',
+      durationMs: rustCheck ? rustCheck.durationMs : 0
     },
     {
       id: 'gate-oss',
-      label: 'Hyper Open-Source Compliance (AGPLv3 / CC-BY-SA)',
-      status: hasLicenseDocs ? 'pass' : 'warn',
-      detail: 'AGPL-3.0-or-later code + CC-BY-SA-4.0 /design verified',
-      durationMs: 9
+      label: 'Repository License Check',
+      status: hasDetectedLicense ? 'pass' : 'warn',
+      detail: hasDetectedLicense
+        ? repo.licenseFile
+          ? `Detected ${normalizedLicense} from ${repo.licenseFile}`
+          : `Detected ${normalizedLicense} from repository metadata`
+        : 'No LICENSE file or SPDX license metadata detected in repository',
+      durationMs: 0
     }
   ];
 
+  const hasFailedGate = gates.some((g) => g.status === 'fail');
+  const mergeable = secretReport.passed && !hasFailedGate;
   const baseRisk = Math.min(85, Math.round((additions + deletions) * 0.28 + files.length * 4));
-  const riskScore = secretReport.passed ? baseRisk : Math.max(92, baseRisk + 35);
-  const riskLevel: PrReviewReport['riskLevel'] = !secretReport.passed
+  const riskScore = mergeable ? baseRisk : Math.max(92, baseRisk + 35);
+  const riskLevel: PrReviewReport['riskLevel'] = !mergeable
     ? 'BLOCKED'
     : riskScore >= 70
       ? 'ELEVATED'
@@ -429,9 +443,9 @@ export function evaluatePrReview(
   return {
     number: repo.pr.number,
     title: repo.pr.title,
-    baseRef: repo.pr.baseRef,
-    headRef: repo.pr.headRef,
-    mergeable: secretReport.passed,
+    baseRef,
+    headRef,
+    mergeable,
     riskScore,
     riskLevel,
     filesChanged: files.length,
@@ -615,8 +629,10 @@ export function executeHyperAction(
       break;
     }
     case 'secret_check': {
-      const report = analyzeSecretRisk(targetCommit.files, {
-        commitSha: targetCommit.shortSha,
+      const filesToScan =
+        params.stagedOnly && repo.stagedFiles !== undefined ? repo.stagedFiles : targetCommit.files;
+      const report = analyzeSecretRisk(filesToScan, {
+        commitSha: params.stagedOnly ? undefined : targetCommit.shortSha,
         rawSnippet: params.snippet
       });
       cliCommand = `hypergit secret-check${params.stagedOnly ? ' --staged' : ''} --json`;
@@ -625,9 +641,24 @@ export function executeHyperAction(
       break;
     }
     case 'pr_review': {
-      const secretReport = analyzeSecretRisk(targetCommit.files, { commitSha: targetCommit.shortSha });
-      const prReport = evaluatePrReview(repo, targetCommit, secretReport);
-      cliCommand = `hypergit pr-review --base ${repo.pr.baseRef} --head ${repo.pr.headRef} --json`;
+      const baseRef = params.base ?? repo.pr.baseRef;
+      const headRef = params.head ?? repo.pr.headRef;
+      const filesToReview = repo.prRangeFiles !== undefined ? repo.prRangeFiles : targetCommit.files;
+      const secretStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const secretReport = analyzeSecretRisk(filesToReview, {
+        commitSha: repo.prRangeFiles !== undefined ? undefined : targetCommit.shortSha
+      });
+      const secretDurationMs = Math.max(
+        0,
+        Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - secretStart)
+      );
+      const prReport = evaluatePrReview(repo, targetCommit, secretReport, {
+        files: filesToReview,
+        baseRef,
+        headRef,
+        secretDurationMs
+      });
+      cliCommand = `hypergit pr-review --base ${baseRef} --head ${headRef} --json`;
       mcpTool = 'hypergit_pr_review';
       data = prReport;
       break;

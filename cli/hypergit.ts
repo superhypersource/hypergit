@@ -46,6 +46,8 @@ Options:
   --demo                  Force clean-room superhypersource/hypergit demo repository
   --file <path>           Filter diff to matching file path
   --limit <n>             Limit graph rows
+  --base <ref>            Base Git ref for pr-review diff range
+  --head <ref>            Head Git ref for pr-review diff range
   --staged                Check staged delta only
   --json                  Emit structured JSON output
   --tui                   Emit TUI terminal view (default)
@@ -265,14 +267,19 @@ export function createBridgeServer(options: Omit<BridgeServerOptions, 'port'>): 
               return;
             }
 
+            const actionParams: ActionParams =
+              (payload.params as ActionParams | undefined) ?? {};
             const snapshot = await snapshotLoader.load({
               repoPath: options.repoPath,
-              demo: options.demo
+              demo: options.demo,
+              stagedOnly: actionParams.stagedOnly,
+              base: actionParams.base,
+              head: actionParams.head
             });
             const result = executeHyperAction(
               snapshot,
               action,
-              (payload.params as ActionParams | undefined) ?? {}
+              actionParams
             );
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify(result));
@@ -356,13 +363,35 @@ async function main(): Promise<void> {
     stagedOnly: argv.includes('--staged')
   };
 
-  const snapshot = await loadRepoSnapshot({ repoPath, demo });
+  const snapshot = await loadRepoSnapshot({
+    repoPath,
+    demo,
+    stagedOnly: params.stagedOnly,
+    base: params.base,
+    head: params.head
+  });
   const result = executeHyperAction(snapshot, action, params);
 
   if (argv.includes('--json')) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } else {
     process.stdout.write(`${result.tuiText}\n`);
+  }
+
+  if (action === 'secret_check') {
+    const report = result.data as { passed?: boolean };
+    if (report.passed === false) {
+      process.exitCode = 1;
+    }
+  } else if (action === 'pr_review') {
+    const report = result.data as {
+      mergeable?: boolean;
+      gates?: Array<{ status: string }>;
+    };
+    const hasFailedGate = report.gates?.some((g) => g.status === 'fail') ?? false;
+    if (report.mergeable === false || hasFailedGate) {
+      process.exitCode = 1;
+    }
   }
 }
 
@@ -376,5 +405,9 @@ function isDirectExecution(): boolean {
 }
 
 if (isDirectExecution()) {
-  void main();
+  void main().catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`hypergit error: ${message}\n`);
+    process.exitCode = 1;
+  });
 }

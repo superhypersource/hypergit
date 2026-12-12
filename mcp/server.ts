@@ -164,7 +164,10 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
       void snapshotLoader
         .load({
           repoPath: typeof toolArgs.repoPath === 'string' ? toolArgs.repoPath : defaults.repoPath,
-          demo: typeof toolArgs.demo === 'boolean' ? toolArgs.demo : defaults.demo
+          demo: typeof toolArgs.demo === 'boolean' ? toolArgs.demo : defaults.demo,
+          stagedOnly: params.stagedOnly,
+          base: params.base,
+          head: params.head
         })
         .then((snapshot) => {
           const result = executeHyperAction(snapshot, action, params);
