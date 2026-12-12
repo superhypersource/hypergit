@@ -26,6 +26,7 @@
     "prepack": "npm run build:cli",
     "prepublishOnly": "npm run build:cli",
     "typecheck": "tsc -b --noEmit && tsc -p tsconfig.cli.json --noEmit",
+    "lint": "npm run typecheck && node -e \"import('node:fs').then(fs => { JSON.parse(fs.readFileSync('package.json', 'utf8')); JSON.parse(fs.readFileSync('tsconfig.json', 'utf8')); JSON.parse(fs.readFileSync('tsconfig.cli.json', 'utf8')); console.log('Lint passed.'); })\"",
     "test": "npm run build:cli && node --test dist-cli/src/core/*.test.js dist-cli/cli/*.test.js dist-cli/mcp/*.test.js tests/*.test.mjs",
     "mcp": "node dist-cli/mcp/server.js --demo"
   },
