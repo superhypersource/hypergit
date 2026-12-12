@@ -30,7 +30,7 @@ export function PrReviewView({
   const [comments, setComments] = useState<PrReviewComment[]>(repo.pr.comments);
   const [draftBody, setDraftBody] = useState('');
   const [draftFile, setDraftFile] = useState(headCommit.files[0]?.path ?? 'src/core/engine.ts');
-  const [decision, setDecision] = useState<'pending' | 'approved' | 'changes'>('pending');
+  const [decision, setDecision] = useState<'pending' | 'approved'>('pending');
 
   const submitComment = () => {
     const body = draftBody.trim();
