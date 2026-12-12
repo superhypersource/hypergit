@@ -14,54 +14,21 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  node-checks:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+  verify:
+    uses: superhypersource/.github/.github/workflows/reusable-node-ci-v1.yml@main
+    with:
+      node-version: '22'
+      install-command: 'npm ci'
+      cache-npm: true
+      typecheck-command: 'npm run typecheck'
+      test-command: 'npm test'
+      build-command: 'npm run build:all'
+      extra-verify-command: 'npm pack --dry-run 2>&1 | grep -q "dist-cli/cli/hypergit.js"'
+      run-rust-tests: true
+      rust-working-directory: 'rust'
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: '.nvmrc'
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Test CLI and core
-        run: npm test
-
-      - name: Build web app
-        run: npm run build
-
-  rust-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo dependencies and build outputs
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            rust/target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-
-      - name: Test Rust core
-        working-directory: rust
-        run: cargo test --locked
+  security-hygiene:
+    uses: superhypersource/.github/.github/workflows/reusable-security-hygiene-v1.yml@main
+    with:
+      run-npm-audit: true
+      npm-audit-level: 'critical'
