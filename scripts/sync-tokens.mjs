@@ -34,7 +34,7 @@ function buildCss(tokens) {
     '',
     `  --hg-border-subtle: ${border.subtle};`,
     `  --hg-border-default: ${border.default};`,
-    `  --hg-border-strong: ${border.strong};`,
+    `  --hg-border-hover: ${border.hover};`,
     `  --hg-border-focus: ${border.focus};`,
     '',
     `  --hg-glow-cyan: ${glow.cyan};`,

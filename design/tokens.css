@@ -9,9 +9,9 @@
   --hg-bg-overlay: rgba(5, 6, 8, 0.86);
   --hg-bg-glass: rgba(9, 11, 15, 0.92);
 
-  --hg-border-subtle: #1a212d;
-  --hg-border-default: #232c3b;
-  --hg-border-strong: #36455e;
+  --hg-border-subtle: #5c6a80;
+  --hg-border-default: #6c7c94;
+  --hg-border-hover: #8896ab;
   --hg-border-focus: #22d3ee;
 
   --hg-glow-cyan: 0 0 14px rgba(34, 211, 238, 0.25);
@@ -19,9 +19,9 @@
   --hg-glow-emerald: 0 0 10px rgba(52, 211, 153, 0.22);
 
   --hg-text-primary: #e6edf3;
-  --hg-text-secondary: #9aa6b8;
-  --hg-text-muted: #667387;
-  --hg-text-dim: #434e61;
+  --hg-text-secondary: #b4c0d2;
+  --hg-text-muted: #8896ab;
+  --hg-text-dim: #7c8aa0;
   --hg-text-code: #cbd5e1;
   --hg-text-danger: #fecdd3;
   --hg-text-violet-light: #ede9fe;
