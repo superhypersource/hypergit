@@ -254,7 +254,7 @@ button {
 }
 
 .hg-pill-btn:hover {
-  border-color: #36455e;
+  border-color: var(--hg-border-hover);
   color: var(--hg-text-primary);
 }
 
