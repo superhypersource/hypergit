@@ -13,6 +13,10 @@ interface DiffViewerProps {
   onInspectSecrets: () => void;
   onRunCliDiff: () => void;
   onOpenPrGate?: () => void;
+  loading?: boolean;
+  loadingMessage?: string;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 interface SplitPair {
@@ -61,7 +65,11 @@ export function DiffViewer({
   onSelectFile,
   onInspectSecrets,
   onRunCliDiff,
-  onOpenPrGate
+  onOpenPrGate,
+  loading = false,
+  loadingMessage,
+  error = null,
+  onRetry
 }: DiffViewerProps) {
   const [filterQuery, setFilterQuery] = useState('');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
@@ -202,7 +210,47 @@ export function DiffViewer({
       </div>
 
       <div className="hg-pane-body">
-        {visibleFiles.length === 0 ? (
+        {loading ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mono"
+            style={{
+              padding: 28,
+              color: 'var(--hg-cyan)',
+              textAlign: 'center',
+              fontSize: 12.5
+            }}
+          >
+            {loadingMessage ?? `Loading diff for ${commit.shortSha} from GitHub…`}
+          </div>
+        ) : error ? (
+          <Panel
+            variant="alert"
+            role="alert"
+            style={{
+              margin: 16,
+              padding: '12px 14px',
+              fontSize: 12.5,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12
+            }}
+          >
+            <span>{error}</span>
+            {onRetry && (
+              <Button
+                size="sm"
+                variant="danger"
+                style={{ fontSize: 11.5, flexShrink: 0 }}
+                onClick={onRetry}
+              >
+                Retry
+              </Button>
+            )}
+          </Panel>
+        ) : visibleFiles.length === 0 ? (
           <div style={{ padding: 24, color: 'var(--hg-text-muted)', textAlign: 'center' }}>
             No changed files match the active filter.
           </div>

@@ -10,6 +10,9 @@ interface BranchGraphProps {
   selectedSha: string;
   onSelectCommit: (sha: string) => void;
   onRunCliGraph: () => void;
+  loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 const LANE_WIDTH = 16;
@@ -21,7 +24,10 @@ export function BranchGraph({
   headSha,
   selectedSha,
   onSelectCommit,
-  onRunCliGraph
+  onRunCliGraph,
+  loading = false,
+  error = null,
+  onRetry
 }: BranchGraphProps) {
   const rows = computeGraphLanes(commits);
   const maxLaneCount = Math.max(2, ...rows.map((r) => r.maxLanes));
@@ -79,6 +85,46 @@ export function BranchGraph({
       </div>
 
       <div className="hg-pane-body">
+        {rows.length === 0 && loading ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mono"
+            style={{
+              padding: 24,
+              color: 'var(--hg-cyan)',
+              textAlign: 'center',
+              fontSize: 12
+            }}
+          >
+            Loading repository commits from GitHub…
+          </div>
+        ) : rows.length === 0 && error ? (
+          <Panel
+            variant="alert"
+            role="alert"
+            style={{
+              margin: 12,
+              fontSize: 12,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10
+            }}
+          >
+            <span>{error}</span>
+            {onRetry && (
+              <Button
+                size="sm"
+                variant="danger"
+                style={{ fontSize: 11, flexShrink: 0 }}
+                onClick={onRetry}
+              >
+                Retry
+              </Button>
+            )}
+          </Panel>
+        ) : null}
         {rows.map((row) => {
           const isSelected = row.commit.sha === selectedSha;
           const isHead = row.commit.sha === headSha;
