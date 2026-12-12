@@ -254,9 +254,14 @@ export function App() {
     [effectiveSelectedCommit]
   );
 
+  const headSecretReport = useMemo(
+    () => analyzeSecretRisk(headCommit.files, { commitSha: headCommit.shortSha }),
+    [headCommit]
+  );
+
   const prReviewReport = useMemo(
-    () => evaluatePrReview(repo, headCommit, analyzeSecretRisk(headCommit.files, { commitSha: headCommit.shortSha })),
-    [repo, headCommit]
+    () => evaluatePrReview(repo, headCommit, headSecretReport),
+    [repo, headCommit, headSecretReport]
   );
 
   const prReadinessScore = Math.max(0, Math.min(100, 100 - prReviewReport.riskScore));
@@ -807,6 +812,8 @@ export function App() {
           <PrReviewView
             repo={repo}
             headCommit={headCommit}
+            secretReport={headSecretReport}
+            report={prReviewReport}
             secretRemediated={secretRemediated}
             onToggleSecretRemediation={() => setSecretRemediated((v) => !v)}
             onRunCliPrReview={() => openActionInMcp('pr_review')}
