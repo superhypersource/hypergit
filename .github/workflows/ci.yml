@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -20,12 +21,16 @@ jobs:
       node-version: '22'
       install-command: 'npm ci'
       cache-npm: true
+      read-github-packages: true
       typecheck-command: 'npm run typecheck'
       test-command: 'npm test'
       build-command: 'npm run build:all'
       extra-verify-command: 'npm pack --dry-run 2>&1 | grep -q "dist-cli/cli/hypergit.js"'
       run-rust-tests: true
       rust-working-directory: 'rust'
+
+  token-compliance:
+    uses: superhypersource/.github/.github/workflows/reusable-tokens-v1.yml@main
 
   security-hygiene:
     uses: superhypersource/.github/.github/workflows/reusable-security-hygiene-v1.yml@main
