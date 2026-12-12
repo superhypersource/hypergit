@@ -11,7 +11,6 @@ export interface BranchRef {
   name: string;
   sha: string;
   isHead?: boolean;
-  isRemote?: boolean;
   ahead?: number;
   behind?: number;
   laneColorIndex?: number;
@@ -66,7 +65,6 @@ export interface GraphEdge {
   toSha: string;
   fromLane: number;
   toLane: number;
-  toRow: number;
   colorIndex: number;
   isMerge: boolean;
 }
