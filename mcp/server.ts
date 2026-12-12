@@ -3,17 +3,32 @@ import type { Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { executeHyperAction } from '../src/core/engine.js';
-import type { ActionParams, HyperActionName } from '../src/core/types.js';
+import type {
+  ActionParams,
+  BranchOperation,
+  HyperActionName,
+  HyperWriteActionName,
+  PrReviewReport,
+  SecretScanReport
+} from '../src/core/types.js';
 import { createSnapshotLoader, type SnapshotLoader } from '../cli/gitLoader.js';
+import { executeGitWriteAction } from '../cli/gitWriter.js';
 import { createMcpLifecycle } from '../cli/lifecycle.js';
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 
-interface JsonRpcRequest {
+export interface JsonRpcRequest {
   jsonrpc: '2.0';
   id?: string | number | null;
   method: string;
   params?: Record<string, unknown>;
+}
+
+export interface JsonRpcResponse {
+  jsonrpc: '2.0';
+  id: string | number | null;
+  result?: unknown;
+  error?: { code: number; message: string };
 }
 
 export interface StartMcpServerOptions {
@@ -27,6 +42,10 @@ export interface StartMcpServerOptions {
   registerSignals?: boolean;
 }
 
+const COMMON_REPO_PROPERTIES = {
+  repoPath: { type: 'string', description: 'Optional local path to a Git repository.' },
+  demo: { type: 'boolean', description: 'Use built-in superhypersource/hypergit demo dataset.' }
+};
 export const MCP_TOOL_DEFINITIONS = [
   {
     name: 'hypergit_inspect_repo',
@@ -34,8 +53,7 @@ export const MCP_TOOL_DEFINITIONS = [
     inputSchema: {
       type: 'object',
       properties: {
-        repoPath: { type: 'string', description: 'Optional local path to a Git repository.' },
-        demo: { type: 'boolean', description: 'Use built-in superhypersource/hypergit demo dataset.' }
+        ...COMMON_REPO_PROPERTIES
       }
     }
   },
@@ -45,6 +63,7 @@ export const MCP_TOOL_DEFINITIONS = [
     inputSchema: {
       type: 'object',
       properties: {
+        ...COMMON_REPO_PROPERTIES,
         rev: { type: 'string', description: 'Commit SHA prefix or branch ref.' },
         file: { type: 'string', description: 'Optional file path filter.' }
       }
@@ -56,6 +75,7 @@ export const MCP_TOOL_DEFINITIONS = [
     inputSchema: {
       type: 'object',
       properties: {
+        ...COMMON_REPO_PROPERTIES,
         limit: { type: 'number', description: 'Maximum commit nodes to return.' }
       }
     }
@@ -66,6 +86,7 @@ export const MCP_TOOL_DEFINITIONS = [
     inputSchema: {
       type: 'object',
       properties: {
+        ...COMMON_REPO_PROPERTIES,
         base: { type: 'string', description: 'Base branch ref.' },
         head: { type: 'string', description: 'Head branch ref.' }
       }
@@ -77,9 +98,85 @@ export const MCP_TOOL_DEFINITIONS = [
     inputSchema: {
       type: 'object',
       properties: {
+        ...COMMON_REPO_PROPERTIES,
         rev: { type: 'string', description: 'Optional commit SHA prefix to scan.' },
         snippet: { type: 'string', description: 'Optional inline text snippet to scan.' },
         stagedOnly: { type: 'boolean', description: 'Restrict check to staged changes.' }
+      }
+    }
+  },
+  {
+    name: 'hypergit_stage',
+    description: 'Stage local file changes into the Git index (disallowed in demo mode).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...COMMON_REPO_PROPERTIES,
+        paths: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Repository-relative file paths to stage.'
+        },
+        all: {
+          type: 'boolean',
+          description: 'Stage all modified, deleted, and untracked files (git add -A).'
+        }
+      }
+    }
+  },
+  {
+    name: 'hypergit_unstage',
+    description: 'Unstage file changes from the Git index (disallowed in demo mode).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...COMMON_REPO_PROPERTIES,
+        paths: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Repository-relative file paths to unstage.'
+        },
+        all: {
+          type: 'boolean',
+          description: 'Unstage all currently staged paths.'
+        }
+      }
+    }
+  },
+  {
+    name: 'hypergit_commit',
+    description:
+      'Run mandatory pre-commit secret scan on staged changes and create a local Git commit if clean.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...COMMON_REPO_PROPERTIES,
+        message: { type: 'string', description: 'Commit message (required, non-empty).' }
+      },
+      required: ['message']
+    }
+  },
+  {
+    name: 'hypergit_branch',
+    description: 'List, create, checkout, or safely delete (-d) local Git branches.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...COMMON_REPO_PROPERTIES,
+        operation: {
+          type: 'string',
+          enum: ['list', 'create', 'checkout', 'delete'],
+          description: 'Branch operation to perform (defaults to create when name is set, else list).'
+        },
+        name: { type: 'string', description: 'Local branch name for create, checkout, or delete.' },
+        checkout: {
+          type: 'boolean',
+          description: 'When creating a branch, also switch HEAD to the new branch.'
+        },
+        startPoint: {
+          type: 'string',
+          description: 'Optional commit/ref start point when creating a branch.'
+        }
       }
     }
   }
@@ -90,89 +187,137 @@ const TOOL_TO_ACTION: Record<string, HyperActionName> = {
   hypergit_visual_diff: 'visual_diff',
   hypergit_branch_graph: 'branch_graph',
   hypergit_pr_review: 'pr_review',
-  hypergit_secret_check: 'secret_check'
+  hypergit_secret_check: 'secret_check',
+  hypergit_stage: 'stage',
+  hypergit_unstage: 'unstage',
+  hypergit_commit: 'commit',
+  hypergit_branch: 'branch'
 };
 
-function createSendMessage(output: Writable) {
-  return (msg: unknown): void => {
-    output.write(`${JSON.stringify(msg)}\n`);
-  };
+const WRITE_ACTIONS = new Set<HyperActionName>(['stage', 'unstage', 'commit', 'branch']);
+const VALID_BRANCH_OPS = new Set<BranchOperation>(['list', 'create', 'checkout', 'delete']);
+
+function isWriteAction(action: HyperActionName): action is HyperWriteActionName {
+  return WRITE_ACTIONS.has(action);
 }
 
 function requestKey(id: string | number | null): string {
   return JSON.stringify(id);
 }
 
-export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<void> {
-  const snapshotLoader = defaults.snapshotLoader ?? createSnapshotLoader();
-  const input = defaults.input ?? process.stdin;
-  const output = defaults.output ?? process.stdout;
-  const stderr = defaults.stderr ?? process.stderr;
-  const sendMessage = createSendMessage(output);
-  const rl = createInterface({ input, crlfDelay: Infinity });
-  const activeRequests = new Map<string, AbortController>();
-  const pendingTasks = new Set<Promise<void>>();
-
-  const lifecycle = createMcpLifecycle({
-    serviceName: 'hypergit-mcp',
-    rl,
-    stderr,
-    shutdownTimeoutMs: defaults.shutdownTimeoutMs,
-    waitForDrain: async () => {
-      if (pendingTasks.size > 0) {
-        await Promise.allSettled([...pendingTasks]);
-      }
-    },
-    onForceShutdown: () => {
-      for (const controller of activeRequests.values()) {
-        controller.abort('Shutdown deadline reached');
-      }
-      activeRequests.clear();
+function makeToolError(id: string | number | null, message: string, structuredContent?: unknown): JsonRpcResponse {
+  return {
+    jsonrpc: '2.0',
+    id,
+    result: {
+      isError: true,
+      content: [{ type: 'text', text: message }],
+      ...(structuredContent !== undefined ? { structuredContent } : {})
     }
-  });
+  };
+}
 
-  if (defaults.registerSignals !== false) {
-    lifecycle.attachSignals();
+function validateWriteToolArgs(
+  action: HyperWriteActionName,
+  toolArgs: Record<string, unknown>
+): { ok: true; params: ActionParams } | { ok: false; error: string } {
+  if (action === 'stage' || action === 'unstage') {
+    const all = typeof toolArgs.all === 'boolean' ? toolArgs.all : false;
+    if (toolArgs.paths !== undefined && !Array.isArray(toolArgs.paths)) {
+      return { ok: false, error: `Invalid "paths" argument for ${action}: expected an array of strings.` };
+    }
+    const rawPaths = Array.isArray(toolArgs.paths) ? toolArgs.paths : [];
+    if (!all && rawPaths.length === 0) {
+      return {
+        ok: false,
+        error: `Missing required parameter for ${action}: provide non-empty "paths" array or "all": true.`
+      };
+    }
+    for (const p of rawPaths) {
+      if (typeof p !== 'string' || !p.trim()) {
+        return { ok: false, error: `Invalid entry in "paths" for ${action}: every path must be a non-empty string.` };
+      }
+    }
+    return { ok: true, params: { paths: rawPaths as string[], all } };
   }
 
-  rl.on('line', (line) => {
-    if (lifecycle.isShuttingDown()) return;
-
-    const trimmed = line.trim();
-    if (!trimmed) return;
-
-    let req: JsonRpcRequest;
-    try {
-      req = JSON.parse(trimmed) as JsonRpcRequest;
-    } catch {
-      sendMessage({
-        jsonrpc: '2.0',
-        id: null,
-        error: { code: -32700, message: 'Parse error: invalid JSON-RPC payload' }
-      });
-      return;
+  if (action === 'commit') {
+    if (typeof toolArgs.message !== 'string' || !toolArgs.message.trim()) {
+      return { ok: false, error: 'Missing required parameter "message" for hypergit_commit.' };
     }
+    return { ok: true, params: { message: toolArgs.message } };
+  }
 
+  // branch
+  let branchOperation: BranchOperation;
+  if (toolArgs.operation !== undefined) {
+    if (typeof toolArgs.operation !== 'string' || !VALID_BRANCH_OPS.has(toolArgs.operation as BranchOperation)) {
+      return {
+        ok: false,
+        error: `Invalid "operation" for hypergit_branch: expected one of list, create, checkout, delete.`
+      };
+    }
+    branchOperation = toolArgs.operation as BranchOperation;
+  } else {
+    branchOperation = typeof toolArgs.name === 'string' && toolArgs.name.trim() ? 'create' : 'list';
+  }
+
+  const branchName = typeof toolArgs.name === 'string' ? toolArgs.name.trim() : undefined;
+  if (branchOperation !== 'list' && !branchName) {
+    return {
+      ok: false,
+      error: `Missing required parameter "name" for hypergit_branch operation "${branchOperation}".`
+    };
+  }
+
+  return {
+    ok: true,
+    params: {
+      branchOperation,
+      branchName,
+      checkout: typeof toolArgs.checkout === 'boolean' ? toolArgs.checkout : undefined,
+      startPoint: typeof toolArgs.startPoint === 'string' ? toolArgs.startPoint : undefined
+    }
+  };
+}
+
+export interface McpServerDefaults {
+  repoPath?: string;
+  demo?: boolean;
+  snapshotLoader?: SnapshotLoader;
+  sendNotification?: (msg: unknown) => void;
+}
+
+export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
+  const snapshotLoader = defaults.snapshotLoader ?? createSnapshotLoader();
+  const activeRequests = new Map<string, AbortController>();
+
+  function abortAll(reason = 'Transport closed'): void {
+    for (const controller of activeRequests.values()) {
+      controller.abort(reason);
+    }
+    activeRequests.clear();
+  }
+
+  async function handleRequest(req: JsonRpcRequest): Promise<JsonRpcResponse | null> {
     if (typeof req !== 'object' || req === null || Array.isArray(req)) {
-      sendMessage({
+      return {
         jsonrpc: '2.0',
         id: null,
         error: { code: -32600, message: 'Invalid Request' }
-      });
-      return;
+      };
     }
 
     if (req.jsonrpc !== '2.0' || typeof req.method !== 'string') {
-      sendMessage({
+      return {
         jsonrpc: '2.0',
         id: req.id ?? null,
         error: { code: -32600, message: 'Invalid JSON-RPC 2.0 request' }
-      });
-      return;
+      };
     }
 
     if (req.method === 'notifications/initialized') {
-      return;
+      return null;
     }
 
     if (req.method === 'notifications/cancelled') {
@@ -186,13 +331,15 @@ export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<vo
           activeRequests.delete(key);
         }
       }
-      return;
+      return null;
     }
 
+    const requestId = req.id ?? null;
+
     if (req.method === 'initialize') {
-      sendMessage({
+      return {
         jsonrpc: '2.0',
-        id: req.id ?? null,
+        id: requestId,
         result: {
           protocolVersion: MCP_PROTOCOL_VERSION,
           capabilities: { tools: {}, logging: {} },
@@ -203,52 +350,40 @@ export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<vo
             license: 'AGPL-3.0-or-later'
           }
         }
-      });
-      return;
+      };
     }
 
     if (req.method === 'ping' || req.method === 'logging/setLevel') {
-      sendMessage({
+      return {
         jsonrpc: '2.0',
-        id: req.id ?? null,
+        id: requestId,
         result: {}
-      });
-      return;
+      };
     }
 
     if (req.method === 'tools/list') {
-      sendMessage({
+      return {
         jsonrpc: '2.0',
-        id: req.id ?? null,
+        id: requestId,
         result: { tools: MCP_TOOL_DEFINITIONS }
-      });
-      return;
+      };
     }
 
     if (req.method === 'tools/call') {
       const toolName = String(req.params?.name ?? '');
       const toolArgs = (req.params?.arguments ?? {}) as Record<string, unknown>;
       const action = TOOL_TO_ACTION[toolName];
-      const requestId = req.id ?? null;
 
       if (!action) {
-        sendMessage({
+        return {
           jsonrpc: '2.0',
           id: requestId,
           error: { code: -32602, message: `Unknown MCP tool: ${toolName}` }
-        });
-        return;
+        };
       }
 
-      const params: ActionParams = {
-        rev: typeof toolArgs.rev === 'string' ? toolArgs.rev : undefined,
-        file: typeof toolArgs.file === 'string' ? toolArgs.file : undefined,
-        limit: typeof toolArgs.limit === 'number' ? toolArgs.limit : undefined,
-        base: typeof toolArgs.base === 'string' ? toolArgs.base : undefined,
-        head: typeof toolArgs.head === 'string' ? toolArgs.head : undefined,
-        stagedOnly: typeof toolArgs.stagedOnly === 'boolean' ? toolArgs.stagedOnly : undefined,
-        snippet: typeof toolArgs.snippet === 'string' ? toolArgs.snippet : undefined
-      };
+      const repoPath = typeof toolArgs.repoPath === 'string' ? toolArgs.repoPath : defaults.repoPath;
+      const demo = typeof toolArgs.demo === 'boolean' ? toolArgs.demo : Boolean(defaults.demo);
 
       const meta =
         typeof req.params?._meta === 'object' &&
@@ -267,8 +402,8 @@ export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<vo
       activeRequests.set(key, controller);
 
       const emitProgress = (progress: number, total: number, message: string): void => {
-        if (progressToken === undefined || controller.signal.aborted) return;
-        sendMessage({
+        if (progressToken === undefined || controller.signal.aborted || !defaults.sendNotification) return;
+        defaults.sendNotification({
           jsonrpc: '2.0',
           method: 'notifications/progress',
           params: {
@@ -280,74 +415,200 @@ export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<vo
         });
       };
 
-      emitProgress(0, 2, `Loading repository snapshot for ${toolName}`);
+      if (isWriteAction(action)) {
+        activeRequests.delete(key);
+        if (demo) {
+          return makeToolError(
+            requestId,
+            `Write tool "${toolName}" is not permitted while demo mode is active.`
+          );
+        }
 
-      const task = snapshotLoader
-        .load({
-          repoPath: typeof toolArgs.repoPath === 'string' ? toolArgs.repoPath : defaults.repoPath,
-          demo: typeof toolArgs.demo === 'boolean' ? toolArgs.demo : defaults.demo,
-          stagedOnly: params.stagedOnly,
-          base: params.base,
-          head: params.head,
-          signal: controller.signal
-        })
-        .then((snapshot) => {
-          if (controller.signal.aborted) {
-            return;
-          }
-          emitProgress(1, 2, `Executing ${toolName}`);
-          const result = executeHyperAction(snapshot, action, params);
-          if (controller.signal.aborted) {
-            return;
-          }
+        const validated = validateWriteToolArgs(action, toolArgs);
+        if (!validated.ok) {
+          return makeToolError(requestId, validated.error);
+        }
+
+        try {
+          emitProgress(0, 2, `Executing ${toolName}`);
+          const outcome = await executeGitWriteAction(action, validated.params, {
+            repoPath,
+            demo: false,
+            snapshotLoader
+          });
           emitProgress(2, 2, `Completed ${toolName}`);
-          sendMessage({
+          return {
             jsonrpc: '2.0',
             id: requestId,
             result: {
-              content: [{ type: 'text', text: result.tuiText }],
-              structuredContent: result
+              ...(outcome.ok ? {} : { isError: true }),
+              content: [{ type: 'text', text: outcome.actionResult.tuiText }],
+              structuredContent: outcome.actionResult
             }
-          });
-        })
-        .catch((err: unknown) => {
-          if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
-            return;
-          }
-          sendMessage({
+          };
+        } catch (err) {
+          return {
             jsonrpc: '2.0',
             id: requestId,
             error: { code: -32603, message: err instanceof Error ? err.message : String(err) }
-          });
-        })
-        .finally(() => {
-          activeRequests.delete(key);
-        });
+          };
+        }
+      }
 
-      pendingTasks.add(task);
-      void task.finally(() => {
-        pendingTasks.delete(task);
+      const params: ActionParams = {
+        rev: typeof toolArgs.rev === 'string' ? toolArgs.rev : undefined,
+        file: typeof toolArgs.file === 'string' ? toolArgs.file : undefined,
+        limit: typeof toolArgs.limit === 'number' ? toolArgs.limit : undefined,
+        base: typeof toolArgs.base === 'string' ? toolArgs.base : undefined,
+        head: typeof toolArgs.head === 'string' ? toolArgs.head : undefined,
+        stagedOnly: typeof toolArgs.stagedOnly === 'boolean' ? toolArgs.stagedOnly : undefined,
+        snippet: typeof toolArgs.snippet === 'string' ? toolArgs.snippet : undefined
+      };
+
+      emitProgress(0, 2, `Loading repository snapshot for ${toolName}`);
+
+      try {
+        const snapshot = await snapshotLoader.load({
+          repoPath,
+          demo,
+          stagedOnly: params.stagedOnly,
+          base: params.base,
+          head: params.head,
+          rev: params.rev,
+          limit: params.limit,
+          runChecks: action === 'pr_review',
+          signal: controller.signal
+        });
+        if (controller.signal.aborted) {
+          return null;
+        }
+        emitProgress(1, 2, `Executing ${toolName}`);
+        const result = executeHyperAction(snapshot, action, params);
+        if (controller.signal.aborted) {
+          return null;
+        }
+
+        let isError = false;
+        if (action === 'secret_check') {
+          const report = result.data as SecretScanReport;
+          if (report.passed === false) {
+            isError = true;
+          }
+        } else if (action === 'pr_review') {
+          const report = result.data as PrReviewReport;
+          const hasFailedGate = report.gates?.some((g) => g.status === 'fail') ?? false;
+          if (report.mergeable === false || hasFailedGate) {
+            isError = true;
+          }
+        }
+
+        emitProgress(2, 2, `Completed ${toolName}`);
+        return {
+          jsonrpc: '2.0',
+          id: requestId,
+          result: {
+            ...(isError ? { isError: true } : {}),
+            content: [{ type: 'text', text: result.tuiText }],
+            structuredContent: result
+          }
+        };
+      } catch (err: unknown) {
+        if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          return null;
+        }
+        return {
+          jsonrpc: '2.0',
+          id: requestId,
+          error: { code: -32603, message: err instanceof Error ? err.message : String(err) }
+        };
+      } finally {
+        activeRequests.delete(key);
+      }
+    }
+
+    if (req.id !== undefined) {
+      return {
+        jsonrpc: '2.0',
+        id: req.id,
+        error: { code: -32601, message: `Method not found: ${req.method}` }
+      };
+    }
+
+    return null;
+  }
+
+  return { handleRequest, snapshotLoader, abortAll };
+}
+
+function sendMessage(output: Writable, msg: unknown): void {
+  output.write(`${JSON.stringify(msg)}\n`);
+}
+
+export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<void> {
+  const input = defaults.input ?? process.stdin;
+  const output = defaults.output ?? process.stdout;
+  const stderr = defaults.stderr ?? process.stderr;
+  const { handleRequest, abortAll } = createMcpRequestHandler({
+    ...defaults,
+    sendNotification: (msg) => sendMessage(output, msg)
+  });
+  const rl = createInterface({ input, crlfDelay: Infinity });
+  const pendingTasks = new Set<Promise<void>>();
+
+  const lifecycle = createMcpLifecycle({
+    serviceName: 'hypergit-mcp',
+    rl,
+    stderr,
+    shutdownTimeoutMs: defaults.shutdownTimeoutMs,
+    waitForDrain: async () => {
+      if (pendingTasks.size > 0) {
+        await Promise.allSettled([...pendingTasks]);
+      }
+    },
+    onForceShutdown: () => {
+      abortAll('Shutdown deadline reached');
+    }
+  });
+
+  if (defaults.registerSignals !== false) {
+    lifecycle.attachSignals();
+  }
+
+  rl.on('line', (line) => {
+    if (lifecycle.isShuttingDown()) return;
+
+    const trimmed = line.trim();
+    if (!trimmed) return;
+
+    let req: JsonRpcRequest;
+    try {
+      req = JSON.parse(trimmed) as JsonRpcRequest;
+    } catch {
+      sendMessage(output, {
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32700, message: 'Parse error: invalid JSON-RPC payload' }
       });
       return;
     }
 
-    if (req.id !== undefined) {
-      sendMessage({
-        jsonrpc: '2.0',
-        id: req.id,
-        error: { code: -32601, message: `Method not found: ${req.method}` }
-      });
-    }
+    const task = handleRequest(req).then((response) => {
+      if (response !== null) {
+        sendMessage(output, response);
+      }
+    });
+
+    pendingTasks.add(task);
+    void task.finally(() => {
+      pendingTasks.delete(task);
+    });
   });
 
   return new Promise<void>((resolveDone) => {
     rl.once('close', () => {
       lifecycle.detachSignals();
       void Promise.allSettled([...pendingTasks]).then(() => {
-        for (const controller of activeRequests.values()) {
-          controller.abort('Transport closed');
-        }
-        activeRequests.clear();
+        abortAll('Transport closed');
         resolveDone();
       });
     });
