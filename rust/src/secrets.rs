@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use crate::diff::{DiffFile, DiffLineType};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
     Critical,
@@ -7,14 +9,89 @@ pub enum Severity {
     Warn,
 }
 
+impl Severity {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Severity::Critical => "CRITICAL",
+            Severity::High => "HIGH",
+            Severity::Warn => "WARN",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SecretFinding {
+    pub id: String,
     pub rule_id: &'static str,
-    pub line: usize,
+    pub title: &'static str,
     pub severity: Severity,
+    pub file: String,
+    pub line: usize,
     pub entropy: f64,
-    pub redacted: String,
+    pub redacted_preview: String,
+    pub remediation: &'static str,
+    pub commit_sha: Option<String>,
 }
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SecretScanReport {
+    pub scanned_files: usize,
+    pub scanned_lines: usize,
+    pub passed: bool,
+    pub critical_count: usize,
+    pub high_count: usize,
+    pub warn_count: usize,
+    pub findings: Vec<SecretFinding>,
+}
+
+struct RuleMeta {
+    rule_id: &'static str,
+    title: &'static str,
+    severity: Severity,
+    remediation: &'static str,
+}
+
+const RULE_GITHUB: RuleMeta = RuleMeta {
+    rule_id: "HYP-SEC-001",
+    title: "GitHub Personal Access Token",
+    severity: Severity::Critical,
+    remediation: "Revoke token in GitHub Settings and load via process.env.GITHUB_TOKEN.",
+};
+
+const RULE_AWS: RuleMeta = RuleMeta {
+    rule_id: "HYP-SEC-002",
+    title: "AWS Access Key Identifier",
+    severity: Severity::Critical,
+    remediation: "Rotate IAM credentials immediately and use short-lived OIDC/STS roles.",
+};
+
+const RULE_STRIPE: RuleMeta = RuleMeta {
+    rule_id: "HYP-SEC-003",
+    title: "Live API Secret Key",
+    severity: Severity::Critical,
+    remediation: "Remove hardcoded live key from diff and store in local encrypted vault.",
+};
+
+const RULE_GOOGLE: RuleMeta = RuleMeta {
+    rule_id: "HYP-SEC-004",
+    title: "Google / Gemini API Key Pattern",
+    severity: Severity::High,
+    remediation: "Move API key to runtime environment variable and restrict key scope.",
+};
+
+const RULE_PEM: RuleMeta = RuleMeta {
+    rule_id: "HYP-SEC-005",
+    title: "PEM Private Key Material",
+    severity: Severity::Critical,
+    remediation: "Never commit private key material; use ssh-agent or external KMS.",
+};
+
+const RULE_ENTROPY: RuleMeta = RuleMeta {
+    rule_id: "HYP-SEC-006",
+    title: "High-Entropy Credential Assignment",
+    severity: Severity::Warn,
+    remediation: "Replace literal credential with env placeholder (e.g. ${HYPERGIT_TOKEN}).",
+};
 
 pub fn shannon_entropy(input: &str) -> f64 {
     if input.is_empty() {
@@ -27,10 +104,16 @@ pub fn shannon_entropy(input: &str) -> f64 {
         total += 1;
     }
     let len = total as f64;
-    counts.values().fold(0.0, |acc, &count| {
+    let raw = counts.values().fold(0.0, |acc, &count| {
         let p = (count as f64) / len;
         acc - p * p.log2()
-    })
+    });
+    let rounded = (raw * 100.0).round() / 100.0;
+    if rounded == 0.0 {
+        0.0
+    } else {
+        rounded
+    }
 }
 
 fn redact_token(token: &str) -> String {
@@ -59,7 +142,37 @@ fn has_right_word_boundary(bytes: &[u8], end: usize) -> bool {
     end >= bytes.len() || !is_word_byte(bytes[end])
 }
 
-fn scan_github_tokens(line: &str, line_no: usize, findings: &mut Vec<SecretFinding>) {
+fn push_finding(
+    hits: &mut Vec<SecretFinding>,
+    meta: &RuleMeta,
+    file: &str,
+    line_no: usize,
+    candidate: &str,
+    entropy: f64,
+    commit_sha: Option<&str>,
+) {
+    let idx = hits.len();
+    hits.push(SecretFinding {
+        id: format!("{}-{}-{}-{}", meta.rule_id, file, line_no, idx),
+        rule_id: meta.rule_id,
+        title: meta.title,
+        severity: meta.severity,
+        file: file.to_string(),
+        line: line_no,
+        entropy,
+        redacted_preview: redact_token(candidate),
+        remediation: meta.remediation,
+        commit_sha: commit_sha.map(|s| s.to_string()),
+    });
+}
+
+fn scan_github_tokens(
+    line: &str,
+    file: &str,
+    line_no: usize,
+    commit_sha: Option<&str>,
+    hits: &mut Vec<SecretFinding>,
+) {
     let bytes = line.as_bytes();
     let mut i = 0;
     while i + 4 < bytes.len() {
@@ -76,13 +189,15 @@ fn scan_github_tokens(line: &str, line_no: usize, findings: &mut Vec<SecretFindi
             if end - (i + 4) >= 16 && has_right_word_boundary(bytes, end) {
                 let token = &line[i..end];
                 if !is_ignored_candidate(token) {
-                    findings.push(SecretFinding {
-                        rule_id: "HYP-SEC-001",
-                        line: line_no,
-                        severity: Severity::Critical,
-                        entropy: shannon_entropy(token),
-                        redacted: redact_token(token),
-                    });
+                    push_finding(
+                        hits,
+                        &RULE_GITHUB,
+                        file,
+                        line_no,
+                        token,
+                        shannon_entropy(token),
+                        commit_sha,
+                    );
                 }
                 i = end;
                 continue;
@@ -92,7 +207,13 @@ fn scan_github_tokens(line: &str, line_no: usize, findings: &mut Vec<SecretFindi
     }
 }
 
-fn scan_aws_keys(line: &str, line_no: usize, findings: &mut Vec<SecretFinding>) {
+fn scan_aws_keys(
+    line: &str,
+    file: &str,
+    line_no: usize,
+    commit_sha: Option<&str>,
+    hits: &mut Vec<SecretFinding>,
+) {
     let bytes = line.as_bytes();
     let mut i = 0;
     while i + 20 <= bytes.len() {
@@ -104,13 +225,15 @@ fn scan_aws_keys(line: &str, line_no: usize, findings: &mut Vec<SecretFinding>) 
             if valid_suffix && has_right_word_boundary(bytes, end) {
                 let token = &line[i..end];
                 if !is_ignored_candidate(token) {
-                    findings.push(SecretFinding {
-                        rule_id: "HYP-SEC-002",
-                        line: line_no,
-                        severity: Severity::Critical,
-                        entropy: shannon_entropy(token),
-                        redacted: redact_token(token),
-                    });
+                    push_finding(
+                        hits,
+                        &RULE_AWS,
+                        file,
+                        line_no,
+                        token,
+                        shannon_entropy(token),
+                        commit_sha,
+                    );
                 }
                 i = end;
                 continue;
@@ -120,7 +243,13 @@ fn scan_aws_keys(line: &str, line_no: usize, findings: &mut Vec<SecretFinding>) 
     }
 }
 
-fn scan_stripe_live_keys(line: &str, line_no: usize, findings: &mut Vec<SecretFinding>) {
+fn scan_stripe_live_keys(
+    line: &str,
+    file: &str,
+    line_no: usize,
+    commit_sha: Option<&str>,
+    hits: &mut Vec<SecretFinding>,
+) {
     let bytes = line.as_bytes();
     let prefix = b"sk_live_";
     let mut i = 0;
@@ -133,13 +262,15 @@ fn scan_stripe_live_keys(line: &str, line_no: usize, findings: &mut Vec<SecretFi
             if end - (i + prefix.len()) >= 16 && has_right_word_boundary(bytes, end) {
                 let token = &line[i..end];
                 if !is_ignored_candidate(token) {
-                    findings.push(SecretFinding {
-                        rule_id: "HYP-SEC-003",
-                        line: line_no,
-                        severity: Severity::Critical,
-                        entropy: shannon_entropy(token),
-                        redacted: redact_token(token),
-                    });
+                    push_finding(
+                        hits,
+                        &RULE_STRIPE,
+                        file,
+                        line_no,
+                        token,
+                        shannon_entropy(token),
+                        commit_sha,
+                    );
                 }
                 i = end;
                 continue;
@@ -149,7 +280,13 @@ fn scan_stripe_live_keys(line: &str, line_no: usize, findings: &mut Vec<SecretFi
     }
 }
 
-fn scan_google_api_keys(line: &str, line_no: usize, findings: &mut Vec<SecretFinding>) {
+fn scan_google_api_keys(
+    line: &str,
+    file: &str,
+    line_no: usize,
+    commit_sha: Option<&str>,
+    hits: &mut Vec<SecretFinding>,
+) {
     let bytes = line.as_bytes();
     let prefix = b"AIza";
     let mut i = 0;
@@ -168,13 +305,15 @@ fn scan_google_api_keys(line: &str, line_no: usize, findings: &mut Vec<SecretFin
             if end - (i + prefix.len()) >= 20 && has_right_word_boundary(bytes, end) {
                 let token = &line[i..end];
                 if !is_ignored_candidate(token) {
-                    findings.push(SecretFinding {
-                        rule_id: "HYP-SEC-004",
-                        line: line_no,
-                        severity: Severity::High,
-                        entropy: shannon_entropy(token),
-                        redacted: redact_token(token),
-                    });
+                    push_finding(
+                        hits,
+                        &RULE_GOOGLE,
+                        file,
+                        line_no,
+                        token,
+                        shannon_entropy(token),
+                        commit_sha,
+                    );
                 }
                 i = end;
                 continue;
@@ -184,7 +323,13 @@ fn scan_google_api_keys(line: &str, line_no: usize, findings: &mut Vec<SecretFin
     }
 }
 
-fn scan_pem_private_keys(line: &str, line_no: usize, findings: &mut Vec<SecretFinding>) {
+fn scan_pem_private_keys(
+    line: &str,
+    file: &str,
+    line_no: usize,
+    commit_sha: Option<&str>,
+    hits: &mut Vec<SecretFinding>,
+) {
     const HEADERS: [&str; 4] = [
         concat!("-----BEGIN ", "PRIVATE KEY-----"),
         concat!("-----BEGIN ", "RSA PRIVATE KEY-----"),
@@ -207,19 +352,27 @@ fn scan_pem_private_keys(line: &str, line_no: usize, findings: &mut Vec<SecretFi
             break;
         };
         if !is_ignored_candidate(header) {
-            findings.push(SecretFinding {
-                rule_id: "HYP-SEC-005",
-                line: line_no,
-                severity: Severity::Critical,
-                entropy: shannon_entropy(header),
-                redacted: "-----BEGIN **** KEY-----".into(),
-            });
+            push_finding(
+                hits,
+                &RULE_PEM,
+                file,
+                line_no,
+                header,
+                shannon_entropy(header),
+                commit_sha,
+            );
         }
         pos = match_start + header.len();
     }
 }
 
-fn scan_high_entropy_assignments(line: &str, line_no: usize, findings: &mut Vec<SecretFinding>) {
+fn scan_high_entropy_assignments(
+    line: &str,
+    file: &str,
+    line_no: usize,
+    commit_sha: Option<&str>,
+    hits: &mut Vec<SecretFinding>,
+) {
     const KEYWORDS: [&[u8]; 5] = [b"AUTH_TOKEN", b"API_KEY", b"SECRET", b"TOKEN", b"PASSWORD"];
     let bytes = line.as_bytes();
     let mut i = 0;
@@ -268,15 +421,16 @@ fn scan_high_entropy_assignments(line: &str, line_no: usize, findings: &mut Vec<
         {
             let candidate = &line[val_start..val_end];
             let entropy = shannon_entropy(candidate);
-            let rounded_entropy = (entropy * 100.0).round() / 100.0;
-            if rounded_entropy >= 3.4 && !is_ignored_candidate(candidate) {
-                findings.push(SecretFinding {
-                    rule_id: "HYP-SEC-006",
-                    line: line_no,
-                    severity: Severity::Warn,
+            if entropy >= 3.4 && !is_ignored_candidate(candidate) {
+                push_finding(
+                    hits,
+                    &RULE_ENTROPY,
+                    file,
+                    line_no,
+                    candidate,
                     entropy,
-                    redacted: redact_token(candidate),
-                });
+                    commit_sha,
+                );
             }
             i = val_end + 1;
             continue;
@@ -286,33 +440,103 @@ fn scan_high_entropy_assignments(line: &str, line_no: usize, findings: &mut Vec<
     }
 }
 
+pub fn scan_line_for_secrets(
+    line: &str,
+    file: &str,
+    line_no: usize,
+    commit_sha: Option<&str>,
+) -> Vec<SecretFinding> {
+    let mut hits = Vec::new();
+    scan_github_tokens(line, file, line_no, commit_sha, &mut hits);
+    scan_aws_keys(line, file, line_no, commit_sha, &mut hits);
+    scan_stripe_live_keys(line, file, line_no, commit_sha, &mut hits);
+    scan_google_api_keys(line, file, line_no, commit_sha, &mut hits);
+    scan_pem_private_keys(line, file, line_no, commit_sha, &mut hits);
+    scan_high_entropy_assignments(line, file, line_no, commit_sha, &mut hits);
+    hits
+}
+
 pub fn scan_text_for_secrets(text: &str) -> Vec<SecretFinding> {
     let mut findings = Vec::new();
+    for (idx, raw_line) in text.split('\n').enumerate() {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        findings.extend(scan_line_for_secrets(
+            line,
+            "<interactive-snippet>",
+            idx + 1,
+            None,
+        ));
+    }
+    findings
+}
 
-    for (idx, line) in text.lines().enumerate() {
-        let line_no = idx + 1;
-        scan_github_tokens(line, line_no, &mut findings);
-        scan_aws_keys(line, line_no, &mut findings);
-        scan_stripe_live_keys(line, line_no, &mut findings);
-        scan_google_api_keys(line, line_no, &mut findings);
-        scan_pem_private_keys(line, line_no, &mut findings);
-        scan_high_entropy_assignments(line, line_no, &mut findings);
+pub fn analyze_secret_risk(
+    files: &[DiffFile],
+    commit_sha: Option<&str>,
+    raw_snippet: Option<&str>,
+) -> SecretScanReport {
+    let mut findings = Vec::new();
+    let mut scanned_lines = 0usize;
+
+    let snippet = raw_snippet.filter(|s| !s.is_empty());
+    if let Some(raw) = snippet {
+        for (idx, raw_line) in raw.split('\n').enumerate() {
+            let content = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            scanned_lines += 1;
+            findings.extend(scan_line_for_secrets(
+                content,
+                "<interactive-snippet>",
+                idx + 1,
+                None,
+            ));
+        }
+    } else {
+        for file in files {
+            for hunk in &file.hunks {
+                for line in &hunk.lines {
+                    if line.line_type == DiffLineType::Del {
+                        continue;
+                    }
+                    scanned_lines += 1;
+                    let line_no = line.new_line.or(line.old_line).unwrap_or(1) as usize;
+                    findings.extend(scan_line_for_secrets(
+                        &line.content,
+                        &file.path,
+                        line_no,
+                        commit_sha,
+                    ));
+                }
+            }
+        }
     }
 
-    findings
+    let critical_count = findings
+        .iter()
+        .filter(|f| f.severity == Severity::Critical)
+        .count();
+    let high_count = findings
+        .iter()
+        .filter(|f| f.severity == Severity::High)
+        .count();
+    let warn_count = findings
+        .iter()
+        .filter(|f| f.severity == Severity::Warn)
+        .count();
+
+    SecretScanReport {
+        scanned_files: if snippet.is_some() { 1 } else { files.len() },
+        scanned_lines,
+        passed: critical_count == 0 && high_count == 0,
+        critical_count,
+        high_count,
+        warn_count,
+        findings,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn severity_label(s: Severity) -> &'static str {
-        match s {
-            Severity::Critical => "CRITICAL",
-            Severity::High => "HIGH",
-            Severity::Warn => "WARN",
-        }
-    }
 
     #[derive(Debug)]
     struct SharedVector {
@@ -474,12 +698,18 @@ mod tests {
     }
 
     #[test]
-    fn detects_prefixed_secret_tokens() {
+    fn detects_prefixed_secret_tokens_with_full_metadata() {
         let fake_token = ["ghp_", "9912AbCdEfGhIjKlMnOpQrSt"].concat();
         let line = format!("const token = \"{fake_token}\";");
-        let hits = scan_text_for_secrets(&line);
+        let hits = scan_line_for_secrets(&line, "src/auth.ts", 42, Some("abc1234"));
         assert!(hits.iter().any(|h| h.rule_id == "HYP-SEC-001"));
-        assert!(hits[0].redacted.contains("****"));
+        assert_eq!(hits[0].id, "HYP-SEC-001-src/auth.ts-42-0");
+        assert_eq!(hits[0].title, "GitHub Personal Access Token");
+        assert_eq!(hits[0].file, "src/auth.ts");
+        assert_eq!(hits[0].line, 42);
+        assert_eq!(hits[0].commit_sha.as_deref(), Some("abc1234"));
+        assert!(hits[0].redacted_preview.contains("****"));
+        assert!(!hits[0].remediation.is_empty());
     }
 
     #[test]
@@ -499,7 +729,7 @@ mod tests {
                 );
                 assert_eq!(hits[0].rule_id, "HYP-SEC-001");
                 assert_eq!(hits[0].severity, Severity::Critical);
-                assert!(hits[0].redacted.contains("****"));
+                assert!(hits[0].redacted_preview.contains("****"));
             }
         }
     }
@@ -516,7 +746,7 @@ mod tests {
             assert_eq!(hits.len(), 1, "expected 1 finding for header {header}");
             assert_eq!(hits[0].rule_id, "HYP-SEC-005");
             assert_eq!(hits[0].severity, Severity::Critical);
-            assert!(hits[0].redacted.contains("****"));
+            assert!(hits[0].redacted_preview.contains("****"));
         }
     }
 
@@ -526,28 +756,32 @@ mod tests {
         assert!(!vectors.is_empty(), "shared vectors should not be empty");
 
         for vector in vectors {
-            let hits = scan_text_for_secrets(&vector.input);
-            let actual: Vec<(String, String)> = hits
+            let report = analyze_secret_risk(&[], None, Some(&vector.input));
+            let actual: Vec<(String, String)> = report
+                .findings
                 .iter()
-                .map(|h| {
-                    (
-                        h.rule_id.to_string(),
-                        severity_label(h.severity).to_string(),
-                    )
-                })
+                .map(|h| (h.rule_id.to_string(), h.severity.as_str().to_string()))
                 .collect();
             assert_eq!(
                 actual, vector.expected,
                 "shared vector '{}' mismatch",
                 vector.id
             );
-            for hit in &hits {
+            for hit in &report.findings {
                 assert!(
-                    hit.redacted.contains("****"),
+                    hit.redacted_preview.contains("****"),
                     "finding in '{}' must be redacted",
                     vector.id
                 );
+                assert!(!hit.id.is_empty());
+                assert!(!hit.title.is_empty());
+                assert!(!hit.remediation.is_empty());
             }
+            let has_blocking = vector
+                .expected
+                .iter()
+                .any(|(_, sev)| sev == "CRITICAL" || sev == "HIGH");
+            assert_eq!(report.passed, !has_blocking);
         }
     }
 }
