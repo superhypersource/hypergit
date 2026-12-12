@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": false,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "license": "AGPL-3.0-or-later",
   "description": "Clean-room, Hyper Open-Source, futuristic Git workbench, TUI, CLI, and MCP server for superhypersource.",
   "bin": {
@@ -14,6 +17,7 @@
     "build:cli": "tsc -p tsconfig.cli.json",
     "build:all": "npm run build && npm run build:cli",
     "typecheck": "tsc -b --noEmit && tsc -p tsconfig.cli.json --noEmit",
+    "test": "npm run build:cli && node --test dist-cli/src/core/gitBrowserConnector.test.js dist-cli/src/core/secretScanner.test.js dist-cli/cli/hypergit.test.js tests/*.test.mjs",
     "mcp": "node dist-cli/mcp/server.js --demo"
   },
   "dependencies": {

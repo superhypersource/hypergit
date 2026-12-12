@@ -21,7 +21,7 @@ export function PrReviewView({
   const [comments, setComments] = useState<PrReviewComment[]>(repo.pr.comments);
   const [draftBody, setDraftBody] = useState('');
   const [draftFile, setDraftFile] = useState(headCommit.files[0]?.path ?? 'src/core/engine.ts');
-  const [decision, setDecision] = useState<'pending' | 'approved' | 'changes'>('pending');
+  const [decision, setDecision] = useState<'pending' | 'approved'>('pending');
 
   const effectiveCommit = useMemo(() => {
     if (!secretRemediated) return headCommit;
@@ -174,7 +174,9 @@ export function PrReviewView({
                     ? 'var(--hg-emerald)'
                     : gate.status === 'fail'
                       ? 'var(--hg-rose)'
-                      : 'var(--hg-amber)';
+                      : gate.status === 'skip'
+                        ? 'var(--hg-text-muted)'
+                        : 'var(--hg-amber)';
                 return (
                   <div
                     key={gate.id}
