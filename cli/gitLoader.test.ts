@@ -6,8 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { DEMO_REPOS } from '../src/core/demoRepo.js';
-import { GitLoadError, loadRepoSnapshot } from './gitLoader.js';
+import { DiffLoadError, GitLoadError, loadRepoSnapshot, runGit, runGitStreaming } from './gitLoader.js';
 import { createBridgeServer } from './hypergit.js';
+
+const TEST_BRIDGE_TOKEN = 'test-bridge-token';
 
 function git(cwd: string, args: string[]): void {
   execFileSync('git', args, {
@@ -25,22 +27,100 @@ function git(cwd: string, args: string[]): void {
 
 async function withBridgeServer(
   options: { repoPath?: string; demo?: boolean; cacheTtlMs?: number },
-  fn: (baseUrl: string) => Promise<void>
+  fn: (baseUrl: string, authHeaders: Record<string, string>) => Promise<void>
 ): Promise<void> {
-  const server = createBridgeServer(options);
+  const server = createBridgeServer({ ...options, bridgeToken: TEST_BRIDGE_TOKEN });
   await new Promise<void>((resolve) => {
     server.listen(0, '127.0.0.1', () => resolve());
   });
   const addr = server.address() as AddressInfo;
   const baseUrl = `http://127.0.0.1:${addr.port}`;
+  const authHeaders = { Authorization: `Bearer ${TEST_BRIDGE_TOKEN}` };
   try {
-    await fn(baseUrl);
+    await fn(baseUrl, authHeaders);
   } finally {
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
     });
   }
 }
+
+describe('hypergit gitLoader timeout and SIGKILL escalation', () => {
+  it('sets GIT_TERMINAL_PROMPT=0 in runGit and runGitStreaming', async () => {
+    const out1 = await runGit(
+      process.cwd(),
+      ['-e', "process.stdout.write(process.env.GIT_TERMINAL_PROMPT || '')"],
+      { gitBin: process.execPath, timeoutMs: 2000 }
+    );
+    assert.equal(out1, '0');
+
+    const out2 = await runGitStreaming(
+      process.cwd(),
+      ['-e', "process.stdout.write(process.env.GIT_TERMINAL_PROMPT || '')"],
+      1024,
+      { gitBin: process.execPath, timeoutMs: 2000 }
+    );
+    assert.equal(out2, '0');
+  });
+
+  it('terminates hung runGit child via SIGTERM -> SIGKILL within timeout + grace window', async () => {
+    const started = Date.now();
+    await assert.rejects(
+      () =>
+        runGit(
+          process.cwd(),
+          ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"],
+          { gitBin: process.execPath, timeoutMs: 100, killGraceMs: 100 }
+        ),
+      (err: NodeJS.ErrnoException & { killed?: boolean }) => {
+        assert.equal(err.code, 'ETIMEDOUT');
+        assert.equal(err.killed, true);
+        assert.match(err.message, /timed out/i);
+        return true;
+      }
+    );
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < 2000, `Expected hung runGit to terminate quickly, took ${elapsed}ms`);
+  });
+
+  it('terminates hung runGitStreaming child on timeout and on maxBytes overflow with SIGKILL fallback', async () => {
+    const started = Date.now();
+    await assert.rejects(
+      () =>
+        runGitStreaming(
+          process.cwd(),
+          ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"],
+          1024,
+          { gitBin: process.execPath, timeoutMs: 100, killGraceMs: 100 }
+        ),
+      (err: DiffLoadError & { code?: string; killed?: boolean }) => {
+        assert.ok(err instanceof DiffLoadError);
+        assert.equal(err.code, 'ETIMEDOUT');
+        assert.equal(err.killed, true);
+        return true;
+      }
+    );
+    assert.ok(Date.now() - started < 2000);
+
+    await assert.rejects(
+      () =>
+        runGitStreaming(
+          process.cwd(),
+          [
+            '-e',
+            "process.on('SIGTERM', () => {}); process.stdout.write('x'.repeat(2048)); setInterval(() => {}, 1000);"
+          ],
+          512,
+          { gitBin: process.execPath, timeoutMs: 5000, killGraceMs: 100 }
+        ),
+      (err: DiffLoadError) => {
+        assert.ok(err instanceof DiffLoadError);
+        assert.match(err.message, /exceeded limit/i);
+        return true;
+      }
+    );
+  });
+});
 
 describe('cli/gitLoader typed errors and bridge HTTP responses', () => {
   it('throws GitLoadError(INVALID_REPO_PATH) for non-existent paths instead of returning demo data', async () => {
@@ -134,8 +214,8 @@ describe('cli/gitLoader typed errors and bridge HTTP responses', () => {
 
   it('bridge GET /api/snapshot returns HTTP 400 JSON { error, code } for invalid, non-Git, and empty repos', async () => {
     const missingPath = join(tmpdir(), `hypergit-bridge-missing-${Date.now()}`);
-    await withBridgeServer({ repoPath: missingPath }, async (baseUrl) => {
-      const res = await fetch(`${baseUrl}/api/snapshot`);
+    await withBridgeServer({ repoPath: missingPath }, async (baseUrl, headers) => {
+      const res = await fetch(`${baseUrl}/api/snapshot`, { headers });
       assert.equal(res.status, 400);
       const body = (await res.json()) as { error: string; code: string };
       assert.equal(body.code, 'INVALID_REPO_PATH');
@@ -144,8 +224,8 @@ describe('cli/gitLoader typed errors and bridge HTTP responses', () => {
 
     const nonGitDir = mkdtempSync(join(tmpdir(), 'hypergit-bridge-nongit-'));
     try {
-      await withBridgeServer({ repoPath: nonGitDir }, async (baseUrl) => {
-        const res = await fetch(`${baseUrl}/api/snapshot`);
+      await withBridgeServer({ repoPath: nonGitDir }, async (baseUrl, headers) => {
+        const res = await fetch(`${baseUrl}/api/snapshot`, { headers });
         assert.equal(res.status, 400);
         const body = (await res.json()) as { error: string; code: string };
         assert.equal(body.code, 'NOT_A_GIT_REPO');
@@ -158,8 +238,8 @@ describe('cli/gitLoader typed errors and bridge HTTP responses', () => {
     const emptyRepo = mkdtempSync(join(tmpdir(), 'hypergit-bridge-empty-'));
     try {
       git(emptyRepo, ['init', '-b', 'main']);
-      await withBridgeServer({ repoPath: emptyRepo }, async (baseUrl) => {
-        const res = await fetch(`${baseUrl}/api/snapshot`);
+      await withBridgeServer({ repoPath: emptyRepo }, async (baseUrl, headers) => {
+        const res = await fetch(`${baseUrl}/api/snapshot`, { headers });
         assert.equal(res.status, 400);
         const body = (await res.json()) as { error: string; code: string };
         assert.equal(body.code, 'UNBORN_HEAD');
@@ -171,8 +251,8 @@ describe('cli/gitLoader typed errors and bridge HTTP responses', () => {
   });
 
   it('bridge GET /api/snapshot returns demo data in demo mode and bypasses cache with refresh=1', async () => {
-    await withBridgeServer({ demo: true }, async (baseUrl) => {
-      const res = await fetch(`${baseUrl}/api/snapshot`);
+    await withBridgeServer({ demo: true }, async (baseUrl, headers) => {
+      const res = await fetch(`${baseUrl}/api/snapshot`, { headers });
       assert.equal(res.status, 200);
       const body = (await res.json()) as { fullName: string };
       assert.equal(body.fullName, DEMO_REPOS[0].fullName);
@@ -185,8 +265,8 @@ describe('cli/gitLoader typed errors and bridge HTTP responses', () => {
       git(repoDir, ['add', 'a.txt']);
       git(repoDir, ['commit', '-m', 'first commit']);
 
-      await withBridgeServer({ repoPath: repoDir, cacheTtlMs: 60_000 }, async (baseUrl) => {
-        const initialRes = await fetch(`${baseUrl}/api/snapshot`);
+      await withBridgeServer({ repoPath: repoDir, cacheTtlMs: 60_000 }, async (baseUrl, headers) => {
+        const initialRes = await fetch(`${baseUrl}/api/snapshot`, { headers });
         assert.equal(initialRes.status, 200);
         const initialSnap = (await initialRes.json()) as { dirtyCount: number; commits: Array<{ subject: string }> };
         assert.equal(initialSnap.dirtyCount, 0);
@@ -195,11 +275,11 @@ describe('cli/gitLoader typed errors and bridge HTTP responses', () => {
         // Create an untracked file (does not change HEAD or index mtime, so cache would normally return stale dirtyCount=0)
         writeFileSync(join(repoDir, 'untracked.txt'), 'new file\n');
 
-        const cachedRes = await fetch(`${baseUrl}/api/snapshot`);
+        const cachedRes = await fetch(`${baseUrl}/api/snapshot`, { headers });
         const cachedSnap = (await cachedRes.json()) as { dirtyCount: number };
         assert.equal(cachedSnap.dirtyCount, 0);
 
-        const refreshedRes = await fetch(`${baseUrl}/api/snapshot?refresh=1`);
+        const refreshedRes = await fetch(`${baseUrl}/api/snapshot?refresh=1`, { headers });
         assert.equal(refreshedRes.status, 200);
         const refreshedSnap = (await refreshedRes.json()) as { dirtyCount: number };
         assert.equal(refreshedSnap.dirtyCount, 1);
