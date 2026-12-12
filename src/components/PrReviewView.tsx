@@ -1,6 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import {
+  DEFAULT_AGENT_MAX_ITERATIONS,
+  redactSensitiveText,
+  runBoundedAgentReview
+} from '../core/engine';
 import type {
+  AgentReviewDirectiveResponse,
   CommitNode,
+  ExecutionTrace,
   PrReviewComment,
   PrReviewReport,
   RepoSnapshot,
@@ -16,39 +23,143 @@ interface PrReviewViewProps {
   secretRemediated: boolean;
   onToggleSecretRemediation: () => void;
   onRunCliPrReview: () => void;
+  bridgeUrl?: string | null;
+  bridgeToken?: string;
+  onBridgeStatusChange?: (status: 'live' | 'error') => void;
+  onUpdateCheckResults?: (checkResults: RepoSnapshot['checkResults']) => void;
 }
 
 export function PrReviewView({
   repo,
   headCommit,
   secretReport,
-  report,
+  report: propReport,
   secretRemediated,
   onToggleSecretRemediation,
-  onRunCliPrReview
+  onRunCliPrReview,
+  bridgeUrl,
+  bridgeToken,
+  onBridgeStatusChange,
+  onUpdateCheckResults
 }: PrReviewViewProps) {
   const [comments, setComments] = useState<PrReviewComment[]>(repo.pr.comments);
   const [draftBody, setDraftBody] = useState('');
   const [draftFile, setDraftFile] = useState(headCommit.files[0]?.path ?? 'src/core/engine.ts');
   const [decision, setDecision] = useState<'pending' | 'approved'>('pending');
+  const [agentRunning, setAgentRunning] = useState(false);
+  const [latestTrace, setLatestTrace] = useState<ExecutionTrace | null>(null);
+  const [redactionNotice, setRedactionNotice] = useState<string | null>(null);
+  const [refreshedReport, setRefreshedReport] = useState<PrReviewReport | null>(null);
 
-  const submitComment = () => {
-    const body = draftBody.trim();
-    if (!body) return;
-    setComments((prev) => [
-      {
-        id: `c-user-${Date.now()}`,
-        author: 'reviewer',
-        role: 'human',
-        file: draftFile,
-        line: 1,
-        severity: 'note',
-        body,
-        timestamp: 'just now'
-      },
-      ...prev
-    ]);
+  useEffect(() => {
+    setComments(repo.pr.comments);
+    setLatestTrace(null);
+    setRedactionNotice(null);
+    setRefreshedReport(null);
+    setDecision('pending');
+  }, [repo.id, repo.pr.comments]);
+
+  useEffect(() => {
+    if (headCommit.files.length > 0 && !headCommit.files.some((f) => f.path === draftFile)) {
+      setDraftFile(headCommit.files[0].path);
+    }
+  }, [draftFile, headCommit.files]);
+
+  const report = refreshedReport ?? propReport;
+
+  const submitComment = async () => {
+    const rawBody = draftBody.trim();
+    if (!rawBody || agentRunning) return;
+
+    // Pre-egress secret redaction before any local or bridge agent directive call
+    const directiveRedaction = redactSensitiveText(rawBody);
+    const sanitizedDirective = directiveRedaction.sanitizedText;
+
+    const humanComment: PrReviewComment = {
+      id: `c-user-${Date.now()}`,
+      author: 'reviewer',
+      role: 'human',
+      file: draftFile,
+      line: 1,
+      severity: 'note',
+      body: sanitizedDirective,
+      timestamp: 'just now'
+    };
+
+    setComments((prev) => [humanComment, ...prev]);
     setDraftBody('');
+    setAgentRunning(true);
+
+    try {
+      let agentResponse: AgentReviewDirectiveResponse;
+
+      if (bridgeUrl) {
+        try {
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (bridgeToken) {
+            headers.Authorization = `Bearer ${bridgeToken}`;
+          }
+          const res = await fetch(`${bridgeUrl}/api/agent/review`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              directive: sanitizedDirective,
+              file: draftFile,
+              rev: headCommit.shortSha,
+              maxIterations: DEFAULT_AGENT_MAX_ITERATIONS,
+              verify: true
+            })
+          });
+          if (!res.ok) {
+            throw new Error(`Bridge returned HTTP ${res.status}`);
+          }
+          agentResponse = (await res.json()) as AgentReviewDirectiveResponse;
+          onBridgeStatusChange?.('live');
+        } catch {
+          onBridgeStatusChange?.('error');
+          const effectiveRepo: RepoSnapshot = {
+            ...repo,
+            commits: [headCommit, ...repo.commits.slice(1)]
+          };
+          agentResponse = runBoundedAgentReview(effectiveRepo, {
+            directive: sanitizedDirective,
+            file: draftFile,
+            rev: headCommit.shortSha,
+            maxIterations: DEFAULT_AGENT_MAX_ITERATIONS
+          });
+        }
+      } else {
+        const effectiveRepo: RepoSnapshot = {
+          ...repo,
+          commits: [headCommit, ...repo.commits.slice(1)]
+        };
+        agentResponse = runBoundedAgentReview(effectiveRepo, {
+          directive: sanitizedDirective,
+          file: draftFile,
+          rev: headCommit.shortSha,
+          maxIterations: DEFAULT_AGENT_MAX_ITERATIONS
+        });
+      }
+
+      const totalRedacted = directiveRedaction.redactedCount + agentResponse.redactedCount;
+      setRedactionNotice(
+        totalRedacted > 0
+          ? `Pre-egress secret gate redacted ${totalRedacted} HIGH/CRITICAL secret match(es) before agent dispatch.`
+          : null
+      );
+      setLatestTrace(agentResponse.trace);
+      if (agentResponse.checkResults) {
+        onUpdateCheckResults?.(agentResponse.checkResults);
+      }
+      if (agentResponse.prReport) {
+        setRefreshedReport(agentResponse.prReport);
+      }
+      if (agentResponse.comments.length > 0) {
+        setComments((prev) => [...[...agentResponse.comments].reverse(), ...prev]);
+      }
+    } finally {
+      setAgentRunning(false);
+    }
   };
 
   const riskColor =
@@ -91,7 +202,10 @@ export function PrReviewView({
               <button
                 type="button"
                 className={`hg-pill-btn ${secretRemediated ? 'success' : 'danger'}`}
-                onClick={onToggleSecretRemediation}
+                onClick={() => {
+                  setRefreshedReport(null);
+                  onToggleSecretRemediation();
+                }}
               >
                 <ShieldIcon size={13} />
                 {secretRemediated ? 'Secret Remediated (Undo)' : 'Simulate Env Secret Fix'}
@@ -162,6 +276,10 @@ export function PrReviewView({
                       : gate.status === 'skip'
                         ? 'var(--hg-text-muted)'
                         : 'var(--hg-amber)';
+                const statusLabel =
+                  gate.status === 'skip' && gate.skipReason
+                    ? `SKIP (${gate.skipReason.toUpperCase()})`
+                    : gate.status.toUpperCase();
                 return (
                   <div
                     key={gate.id}
@@ -183,7 +301,7 @@ export function PrReviewView({
                     </div>
                     <div className="mono" style={{ textAlign: 'right', flexShrink: 0 }}>
                       <div style={{ color: badgeColor, fontWeight: 700, fontSize: 11 }}>
-                        {gate.status.toUpperCase()}
+                        {statusLabel}
                       </div>
                       <div style={{ color: 'var(--hg-text-dim)', fontSize: 10.5 }}>
                         {gate.durationMs}ms
@@ -196,9 +314,21 @@ export function PrReviewView({
           </div>
 
           <div className="hg-card">
-            <div className="hg-pane-title" style={{ marginBottom: 10 }}>
-              Agent &amp; Reviewer Thread ({comments.length})
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 10,
+                gap: 8
+              }}
+            >
+              <div className="hg-pane-title">Agent &amp; Reviewer Thread ({comments.length})</div>
+              <span className="mono" style={{ fontSize: 10.5, color: 'var(--hg-text-muted)' }}>
+                {bridgeUrl ? 'Bridge:live · max 3 turns' : 'Local:sim · max 3 turns'}
+              </span>
             </div>
+
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
               <select
                 value={draftFile}
@@ -214,7 +344,7 @@ export function PrReviewView({
               </select>
               <textarea
                 rows={2}
-                placeholder="Add inline PR review note or agent directive…"
+                placeholder="Add inline PR review note or bounded agent directive (secrets auto-redacted)…"
                 value={draftBody}
                 onChange={(e) => setDraftBody(e.target.value)}
                 style={{
@@ -231,11 +361,78 @@ export function PrReviewView({
                 type="button"
                 className="hg-pill-btn active"
                 style={{ alignSelf: 'flex-end' }}
-                onClick={submitComment}
+                disabled={agentRunning || !draftBody.trim()}
+                onClick={() => void submitComment()}
               >
-                Post Review Note
+                {agentRunning ? 'Running Agent Loop…' : 'Run Agent Directive'}
               </button>
             </div>
+
+            {redactionNotice && (
+              <div
+                style={{
+                  padding: '7px 10px',
+                  borderRadius: 6,
+                  background: 'var(--hg-rose-soft)',
+                  border: '1px solid rgba(251, 113, 133, 0.35)',
+                  color: '#fecdd3',
+                  fontSize: 11.5,
+                  marginBottom: 10
+                }}
+              >
+                {redactionNotice}
+              </div>
+            )}
+
+            {latestTrace && (
+              <div
+                className="mono"
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 6,
+                  background: 'var(--hg-bg-void)',
+                  border: '1px solid var(--hg-border-subtle)',
+                  marginBottom: 10,
+                  fontSize: 11
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    color: 'var(--hg-text-muted)',
+                    marginBottom: 4
+                  }}
+                >
+                  <span>
+                    Trace <strong style={{ color: 'var(--hg-cyan)' }}>{latestTrace.traceId}</strong>
+                  </span>
+                  <span>
+                    Turns: {latestTrace.iteration}/{latestTrace.maxIterations}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {latestTrace.spans.map((s, idx) => (
+                    <span
+                      key={`${s.name}-${idx}`}
+                      style={{
+                        padding: '2px 6px',
+                        borderRadius: 4,
+                        background: 'rgba(255, 255, 255, 0.04)',
+                        color:
+                          s.status === 'ok'
+                            ? 'var(--hg-emerald)'
+                            : s.status === 'error'
+                              ? 'var(--hg-rose)'
+                              : 'var(--hg-text-muted)'
+                      }}
+                    >
+                      {s.name} ({s.durationMs}ms)
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {comments.map((c) => (
@@ -260,7 +457,10 @@ export function PrReviewView({
                     <span style={{ color: c.role === 'agent' ? 'var(--hg-cyan)' : 'var(--hg-violet)' }}>
                       {c.author} ({c.role})
                     </span>
-                    <span>{c.timestamp}</span>
+                    <span>
+                      {c.traceId ? `${c.traceId} · ` : ''}
+                      {c.timestamp}
+                    </span>
                   </div>
                   <div className="mono" style={{ fontSize: 10.5, color: 'var(--hg-text-dim)', marginTop: 2 }}>
                     {c.file}:{c.line}

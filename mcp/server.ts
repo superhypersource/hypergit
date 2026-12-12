@@ -16,6 +16,8 @@ import { executeGitWriteAction } from '../cli/gitWriter.js';
 import { createMcpLifecycle } from '../cli/lifecycle.js';
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
+export const DEFAULT_MCP_MAX_CONCURRENT_CALLS = 4;
+export const DEFAULT_MCP_CALL_TIMEOUT_MS = 15_000;
 
 export interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -34,6 +36,8 @@ export interface JsonRpcResponse {
 export interface StartMcpServerOptions {
   repoPath?: string;
   demo?: boolean;
+  maxConcurrentCalls?: number;
+  callTimeoutMs?: number;
   snapshotLoader?: SnapshotLoader;
   input?: Readable;
   output?: Writable;
@@ -41,6 +45,8 @@ export interface StartMcpServerOptions {
   shutdownTimeoutMs?: number | string;
   registerSignals?: boolean;
 }
+
+export type McpServerOptions = StartMcpServerOptions;
 
 const COMMON_REPO_PROPERTIES = {
   repoPath: { type: 'string', description: 'Optional local path to a Git repository.' },
@@ -88,7 +94,8 @@ export const MCP_TOOL_DEFINITIONS = [
       properties: {
         ...COMMON_REPO_PROPERTIES,
         base: { type: 'string', description: 'Base branch ref.' },
-        head: { type: 'string', description: 'Head branch ref.' }
+        head: { type: 'string', description: 'Head branch ref.' },
+        verify: { type: 'boolean', description: 'Run bounded TypeScript and Rust verification gates.' }
       }
     }
   },
@@ -284,13 +291,24 @@ function validateWriteToolArgs(
 export interface McpServerDefaults {
   repoPath?: string;
   demo?: boolean;
+  maxConcurrentCalls?: number;
+  callTimeoutMs?: number;
   snapshotLoader?: SnapshotLoader;
   sendNotification?: (msg: unknown) => void;
 }
 
 export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
   const snapshotLoader = defaults.snapshotLoader ?? createSnapshotLoader();
+  const maxConcurrentCalls = Math.max(
+    1,
+    Math.floor(defaults.maxConcurrentCalls ?? DEFAULT_MCP_MAX_CONCURRENT_CALLS)
+  );
+  const callTimeoutMs = Math.max(
+    1,
+    Math.floor(defaults.callTimeoutMs ?? DEFAULT_MCP_CALL_TIMEOUT_MS)
+  );
   const activeRequests = new Map<string, AbortController>();
+  let inFlightCalls = 0;
 
   function abortAll(reason = 'Transport closed'): void {
     for (const controller of activeRequests.values()) {
@@ -385,6 +403,17 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
       const repoPath = typeof toolArgs.repoPath === 'string' ? toolArgs.repoPath : defaults.repoPath;
       const demo = typeof toolArgs.demo === 'boolean' ? toolArgs.demo : Boolean(defaults.demo);
 
+      if (inFlightCalls >= maxConcurrentCalls) {
+        return {
+          jsonrpc: '2.0',
+          id: requestId,
+          error: {
+            code: -32001,
+            message: `Server busy: concurrency limit (${maxConcurrentCalls}) reached`
+          }
+        };
+      }
+
       const meta =
         typeof req.params?._meta === 'object' &&
         req.params._meta !== null &&
@@ -400,9 +429,12 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
       const key = requestKey(requestId);
       const controller = new AbortController();
       activeRequests.set(key, controller);
+      inFlightCalls += 1;
+      let timedOut = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
 
       const emitProgress = (progress: number, total: number, message: string): void => {
-        if (progressToken === undefined || controller.signal.aborted || !defaults.sendNotification) return;
+        if (progressToken === undefined || timedOut || controller.signal.aborted || !defaults.sendNotification) return;
         defaults.sendNotification({
           jsonrpc: '2.0',
           method: 'notifications/progress',
@@ -415,113 +447,155 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
         });
       };
 
-      if (isWriteAction(action)) {
-        activeRequests.delete(key);
-        if (demo) {
-          return makeToolError(
-            requestId,
-            `Write tool "${toolName}" is not permitted while demo mode is active.`
-          );
+      const executeTool = async (): Promise<JsonRpcResponse | null> => {
+        if (isWriteAction(action)) {
+          if (demo) {
+            return makeToolError(
+              requestId,
+              `Write tool "${toolName}" is not permitted while demo mode is active.`
+            );
+          }
+
+          const validated = validateWriteToolArgs(action, toolArgs);
+          if (!validated.ok) {
+            return makeToolError(requestId, validated.error);
+          }
+
+          try {
+            emitProgress(0, 2, `Executing ${toolName}`);
+            const outcome = await executeGitWriteAction(action, validated.params, {
+              repoPath,
+              demo: false,
+              snapshotLoader
+            });
+            if (timedOut || controller.signal.aborted) {
+              return null;
+            }
+            emitProgress(2, 2, `Completed ${toolName}`);
+            return {
+              jsonrpc: '2.0',
+              id: requestId,
+              result: {
+                ...(outcome.ok ? {} : { isError: true }),
+                content: [{ type: 'text', text: outcome.actionResult.tuiText }],
+                structuredContent: outcome.actionResult
+              }
+            };
+          } catch (err) {
+            if (timedOut || controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+              return null;
+            }
+            return {
+              jsonrpc: '2.0',
+              id: requestId,
+              error: { code: -32603, message: err instanceof Error ? err.message : String(err) }
+            };
+          }
         }
 
-        const validated = validateWriteToolArgs(action, toolArgs);
-        if (!validated.ok) {
-          return makeToolError(requestId, validated.error);
-        }
+        const params: ActionParams = {
+          rev: typeof toolArgs.rev === 'string' ? toolArgs.rev : undefined,
+          file: typeof toolArgs.file === 'string' ? toolArgs.file : undefined,
+          limit: typeof toolArgs.limit === 'number' ? toolArgs.limit : undefined,
+          base: typeof toolArgs.base === 'string' ? toolArgs.base : undefined,
+          head: typeof toolArgs.head === 'string' ? toolArgs.head : undefined,
+          stagedOnly: typeof toolArgs.stagedOnly === 'boolean' ? toolArgs.stagedOnly : undefined,
+          snippet: typeof toolArgs.snippet === 'string' ? toolArgs.snippet : undefined,
+          verify: typeof toolArgs.verify === 'boolean' ? toolArgs.verify : undefined
+        };
+
+        emitProgress(0, 2, `Loading repository snapshot for ${toolName}`);
 
         try {
-          emitProgress(0, 2, `Executing ${toolName}`);
-          const outcome = await executeGitWriteAction(action, validated.params, {
+          const snapshot = await snapshotLoader.load({
             repoPath,
-            demo: false,
-            snapshotLoader
+            demo,
+            stagedOnly: params.stagedOnly,
+            base: params.base,
+            head: params.head,
+            rev: params.rev,
+            limit: params.limit,
+            verify: params.verify,
+            runChecks: action === 'pr_review',
+            signal: controller.signal
           });
+          if (timedOut || controller.signal.aborted) {
+            return null;
+          }
+          emitProgress(1, 2, `Executing ${toolName}`);
+          const result = executeHyperAction(snapshot, action, params);
+          if (timedOut || controller.signal.aborted) {
+            return null;
+          }
+
+          let isError = false;
+          if (action === 'secret_check') {
+            const report = result.data as SecretScanReport;
+            if (report.passed === false) {
+              isError = true;
+            }
+          } else if (action === 'pr_review') {
+            const report = result.data as PrReviewReport;
+            const hasFailedGate = report.gates?.some((g) => g.status === 'fail') ?? false;
+            if (report.mergeable === false || hasFailedGate) {
+              isError = true;
+            }
+          }
+
           emitProgress(2, 2, `Completed ${toolName}`);
           return {
             jsonrpc: '2.0',
             id: requestId,
             result: {
-              ...(outcome.ok ? {} : { isError: true }),
-              content: [{ type: 'text', text: outcome.actionResult.tuiText }],
-              structuredContent: outcome.actionResult
+              ...(isError ? { isError: true } : {}),
+              content: [{ type: 'text', text: result.tuiText }],
+              structuredContent: result
             }
           };
-        } catch (err) {
+        } catch (err: unknown) {
+          if (timedOut || controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+            return null;
+          }
           return {
             jsonrpc: '2.0',
             id: requestId,
             error: { code: -32603, message: err instanceof Error ? err.message : String(err) }
           };
         }
-      }
-
-      const params: ActionParams = {
-        rev: typeof toolArgs.rev === 'string' ? toolArgs.rev : undefined,
-        file: typeof toolArgs.file === 'string' ? toolArgs.file : undefined,
-        limit: typeof toolArgs.limit === 'number' ? toolArgs.limit : undefined,
-        base: typeof toolArgs.base === 'string' ? toolArgs.base : undefined,
-        head: typeof toolArgs.head === 'string' ? toolArgs.head : undefined,
-        stagedOnly: typeof toolArgs.stagedOnly === 'boolean' ? toolArgs.stagedOnly : undefined,
-        snippet: typeof toolArgs.snippet === 'string' ? toolArgs.snippet : undefined
       };
 
-      emitProgress(0, 2, `Loading repository snapshot for ${toolName}`);
+      const timeoutOrCancelPromise = new Promise<JsonRpcResponse | null>((resolveEarly) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort('Tool call timed out');
+          resolveEarly({
+            jsonrpc: '2.0',
+            id: requestId,
+            error: {
+              code: -32002,
+              message: `Tool call "${toolName}" timed out after ${callTimeoutMs}ms`
+            }
+          });
+        }, callTimeoutMs);
+
+        controller.signal.addEventListener(
+          'abort',
+          () => {
+            if (!timedOut) {
+              resolveEarly(null);
+            }
+          },
+          { once: true }
+        );
+      });
 
       try {
-        const snapshot = await snapshotLoader.load({
-          repoPath,
-          demo,
-          stagedOnly: params.stagedOnly,
-          base: params.base,
-          head: params.head,
-          rev: params.rev,
-          limit: params.limit,
-          runChecks: action === 'pr_review',
-          signal: controller.signal
-        });
-        if (controller.signal.aborted) {
-          return null;
-        }
-        emitProgress(1, 2, `Executing ${toolName}`);
-        const result = executeHyperAction(snapshot, action, params);
-        if (controller.signal.aborted) {
-          return null;
-        }
-
-        let isError = false;
-        if (action === 'secret_check') {
-          const report = result.data as SecretScanReport;
-          if (report.passed === false) {
-            isError = true;
-          }
-        } else if (action === 'pr_review') {
-          const report = result.data as PrReviewReport;
-          const hasFailedGate = report.gates?.some((g) => g.status === 'fail') ?? false;
-          if (report.mergeable === false || hasFailedGate) {
-            isError = true;
-          }
-        }
-
-        emitProgress(2, 2, `Completed ${toolName}`);
-        return {
-          jsonrpc: '2.0',
-          id: requestId,
-          result: {
-            ...(isError ? { isError: true } : {}),
-            content: [{ type: 'text', text: result.tuiText }],
-            structuredContent: result
-          }
-        };
-      } catch (err: unknown) {
-        if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
-          return null;
-        }
-        return {
-          jsonrpc: '2.0',
-          id: requestId,
-          error: { code: -32603, message: err instanceof Error ? err.message : String(err) }
-        };
+        return await Promise.race([executeTool(), timeoutOrCancelPromise]);
       } finally {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+        }
+        inFlightCalls = Math.max(0, inFlightCalls - 1);
         activeRequests.delete(key);
       }
     }

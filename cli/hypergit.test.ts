@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { analyzeSecretRisk, evaluatePrReview, executeHyperAction } from '../src/core/engine.js';
+import { loadRepoSnapshot } from './gitLoader.js';
+import { createBridgeServer } from './hypergit.js';
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const cliEntry = resolve(currentDir, 'hypergit.js');
@@ -200,6 +204,92 @@ describe('hypergit CLI safety gates and diff loading', () => {
     }
   });
 
+  it('loadRepoSnapshot populates checkResults when verify=true and evaluatePrReview reports real pass/fail and durations', async () => {
+    const repoDir = createTempRepo();
+    try {
+      writeFileSync(
+        join(repoDir, 'LICENSE'),
+        'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy.\n'
+      );
+      writeFileSync(
+        join(repoDir, 'package.json'),
+        JSON.stringify({
+          name: 'verify-pass-fixture',
+          scripts: { typecheck: 'node -e "process.exit(0)"' }
+        })
+      );
+      writeFileSync(join(repoDir, 'app.ts'), 'export const ok = true;\n');
+      git(repoDir, ['add', '.']);
+      git(repoDir, ['commit', '-m', 'passing typecheck fixture']);
+
+      const passSnap = await loadRepoSnapshot({ repoPath: repoDir, verify: true });
+      assert.ok(passSnap.checkResults, 'expected checkResults to be populated');
+      assert.equal(passSnap.checkResults['gate-ts']?.status, 'pass');
+      assert.ok((passSnap.checkResults['gate-ts']?.durationMs ?? 0) > 0);
+      assert.equal(passSnap.checkResults['gate-rust']?.status, 'skip');
+      assert.equal(passSnap.checkResults['gate-rust']?.skipReason, 'unavailable');
+
+      const passReport = evaluatePrReview(
+        passSnap,
+        passSnap.commits[0],
+        analyzeSecretRisk(passSnap.commits[0].files)
+      );
+      assert.equal(passReport.mergeable, true);
+      const tsPassGate = passReport.gates.find((g) => g.id === 'gate-ts');
+      const rustSkipGate = passReport.gates.find((g) => g.id === 'gate-rust');
+      assert.equal(tsPassGate?.status, 'pass');
+      assert.equal(tsPassGate?.verified, true);
+      assert.ok((tsPassGate?.durationMs ?? 0) > 0);
+      assert.equal(rustSkipGate?.status, 'skip');
+      assert.equal(rustSkipGate?.skipReason, 'unavailable');
+
+      const actionResult = executeHyperAction(passSnap, 'pr_review');
+      assert.ok(actionResult.trace, 'expected ExecutionTrace on HyperActionResult');
+      assert.ok(actionResult.trace.spans.some((s) => s.name === 'snapshot.resolve'));
+      assert.ok(actionResult.trace.spans.some((s) => s.name === 'secret.scan'));
+      assert.ok(actionResult.trace.spans.some((s) => s.name === 'pr.gates'));
+
+      // Now make typecheck fail -> evaluatePrReview must report fail and mergeable=false.
+      writeFileSync(
+        join(repoDir, 'package.json'),
+        JSON.stringify({
+          name: 'verify-fail-fixture',
+          scripts: { typecheck: 'node -e "console.error(\'TS2322: type mismatch\'); process.exit(1)"' }
+        })
+      );
+      const failSnap = await loadRepoSnapshot({ repoPath: repoDir, verify: true });
+      assert.equal(failSnap.checkResults?.['gate-ts']?.status, 'fail');
+      assert.ok((failSnap.checkResults?.['gate-ts']?.durationMs ?? 0) > 0);
+      assert.match(failSnap.checkResults?.['gate-ts']?.detail ?? '', /TS2322/);
+
+      const failReport = evaluatePrReview(
+        failSnap,
+        failSnap.commits[0],
+        analyzeSecretRisk(failSnap.commits[0].files)
+      );
+      assert.equal(failReport.mergeable, false);
+      assert.equal(failReport.gates.find((g) => g.id === 'gate-ts')?.status, 'fail');
+
+      // Now make typecheck stall -> verifyTimeoutMs must abort cleanly with fail status.
+      writeFileSync(
+        join(repoDir, 'package.json'),
+        JSON.stringify({
+          name: 'verify-timeout-fixture',
+          scripts: { typecheck: 'node -e "setTimeout(() => {}, 5000)"' }
+        })
+      );
+      const timeoutSnap = await loadRepoSnapshot({
+        repoPath: repoDir,
+        verify: true,
+        verifyTimeoutMs: 120
+      });
+      assert.equal(timeoutSnap.checkResults?.['gate-ts']?.status, 'fail');
+      assert.match(timeoutSnap.checkResults?.['gate-ts']?.detail ?? '', /timed out/i);
+    } finally {
+      rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+
   it('supports stage, unstage, secret-gated commit, branch, dirty line stats, and real gate-ts/gate-rust in CLI', () => {
     const repoDir = createTempRepo();
     try {
@@ -285,6 +375,66 @@ describe('hypergit CLI safety gates and diff loading', () => {
       assert.ok((tsGate?.durationMs ?? 0) > 0);
     } finally {
       rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+
+  it('bridge server binds to 127.0.0.1 and serves /api/health, /api/action, and redacted /api/agent/review', async () => {
+    const testToken = 'test-bridge-session-token-0123456789abcdef';
+    const authHeaders = { Authorization: `Bearer ${testToken}` };
+    const server = createBridgeServer({ demo: true, bridgeToken: testToken });
+    try {
+      await new Promise<void>((resolveReady) => {
+        server.listen(0, '127.0.0.1', () => resolveReady());
+      });
+      const address = server.address() as AddressInfo;
+      assert.equal(address.address, '127.0.0.1');
+      const baseUrl = `http://127.0.0.1:${address.port}`;
+
+      const healthRes = await fetch(`${baseUrl}/api/health`, { headers: authHeaders });
+      assert.equal(healthRes.status, 200);
+      const health = (await healthRes.json()) as { ok: boolean; host: string };
+      assert.equal(health.ok, true);
+      assert.equal(health.host, '127.0.0.1');
+
+      const actionRes = await fetch(`${baseUrl}/api/action`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'pr_review', params: {} })
+      });
+      assert.equal(actionRes.status, 200);
+      const actionData = (await actionRes.json()) as {
+        action: string;
+        trace?: { traceId: string; spans: Array<{ name: string }> };
+      };
+      assert.equal(actionData.action, 'pr_review');
+      assert.ok(actionData.trace?.traceId);
+      assert.ok(actionData.trace?.spans.some((s) => s.name === 'pr.gates'));
+
+      const rawSecret = ['ghp_', 'BridgeTestSecretToken12345678'].join('');
+      const reviewRes = await fetch(`${baseUrl}/api/agent/review`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          directive: `Audit token leak ${rawSecret} in mcp/server.ts`,
+          file: 'mcp/server.ts',
+          maxIterations: 5
+        })
+      });
+      assert.equal(reviewRes.status, 200);
+      const reviewText = await reviewRes.text();
+      assert.ok(!reviewText.includes(rawSecret), 'raw secret must never be returned by bridge');
+
+      const reviewData = JSON.parse(reviewText) as {
+        comments: Array<{ role: string; traceId?: string }>;
+        redactedCount: number;
+        trace: { iteration: number; maxIterations: number };
+      };
+      assert.ok(reviewData.redactedCount >= 1);
+      assert.equal(reviewData.trace.maxIterations, 3, 'maxIterations must be capped at 3');
+      assert.ok(reviewData.comments.length >= 1 && reviewData.comments.length <= 3);
+      assert.ok(reviewData.comments.every((c) => c.role === 'agent' && Boolean(c.traceId)));
+    } finally {
+      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     }
   });
 });

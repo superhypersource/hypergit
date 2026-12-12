@@ -116,6 +116,8 @@ export interface PrGateCheck {
   status: 'pass' | 'fail' | 'warn' | 'skip';
   detail: string;
   durationMs: number;
+  verified?: boolean;
+  skipReason?: 'unverified' | 'unavailable';
 }
 
 export interface PrReviewComment {
@@ -127,6 +129,8 @@ export interface PrReviewComment {
   severity: 'blocker' | 'suggestion' | 'note';
   body: string;
   timestamp: string;
+  traceId?: string;
+  iteration?: number;
 }
 
 export interface PullRequestContext {
@@ -182,6 +186,7 @@ export interface RepoSnapshot {
   prRangeFiles?: DiffFile[];
   requestedRev?: { rev: string; sha: string };
   checkResults?: Partial<Record<'gate-ts' | 'gate-rust', Omit<PrGateCheck, 'id' | 'label'>>>;
+  truncationNotice?: string;
 }
 
 export interface StageActionResult {
@@ -228,6 +233,7 @@ export interface ActionParams {
   head?: string;
   stagedOnly?: boolean;
   snippet?: string;
+  verify?: boolean;
   paths?: string[];
   all?: boolean;
   message?: string;
@@ -238,6 +244,21 @@ export interface ActionParams {
   writeResult?: WriteActionResult;
 }
 
+export interface ExecutionSpan {
+  name: string;
+  status: 'ok' | 'error' | 'skipped' | 'truncated';
+  durationMs: number;
+  detail?: string;
+}
+
+export interface ExecutionTrace {
+  traceId: string;
+  iteration: number;
+  maxIterations: number;
+  truncated: boolean;
+  spans: ExecutionSpan[];
+}
+
 export interface HyperActionResult {
   action: HyperActionName;
   repo: string;
@@ -246,4 +267,39 @@ export interface HyperActionResult {
   executionMs: number;
   tuiText: string;
   data: unknown;
+  trace?: ExecutionTrace;
+}
+
+export interface RedactionResult {
+  sanitizedText: string;
+  redactedCount: number;
+  blocked: boolean;
+  findings: SecretFinding[];
+}
+
+export interface AgentReviewDirectiveRequest {
+  directive: string;
+  file?: string;
+  rev?: string;
+  maxIterations?: number;
+  base?: string;
+  head?: string;
+  verify?: boolean;
+}
+
+export interface AgentReviewTurn {
+  iteration: number;
+  comment: PrReviewComment;
+  findingsCount: number;
+  span: ExecutionSpan;
+}
+
+export interface AgentReviewDirectiveResponse {
+  comments: PrReviewComment[];
+  turns: AgentReviewTurn[];
+  redactedCount: number;
+  redactedDirective: string;
+  trace: ExecutionTrace;
+  prReport: PrReviewReport;
+  checkResults?: RepoSnapshot['checkResults'];
 }

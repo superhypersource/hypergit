@@ -747,13 +747,30 @@ function computeLineDiff(oldText: string, newText: string): {
   return { additions, deletions, hunks: [hunk] };
 }
 
+export const DEFAULT_MAX_TREE_DEPTH = 32;
+export const DEFAULT_MAX_TREE_ENTRIES = 5000;
+export const DEFAULT_MAX_GIT_WALK_DEPTH = 16;
+export const DEFAULT_MAX_GIT_FILES = 10000;
+
+export interface LocalGitTraversalLimits {
+  maxTreeDepth?: number;
+  maxTreeEntries?: number;
+  maxGitWalkDepth?: number;
+  maxGitFiles?: number;
+  onTruncated?: (notice: string) => void;
+}
+
 /**
  * Connects directly to a local `.git` repository folder selected in the browser.
  */
 export async function connectLocalGitFiles(
   entries: LocalFileEntry[],
-  folderName: string
+  folderName: string,
+  limits?: LocalGitTraversalLimits
 ): Promise<RepoSnapshot> {
+  const maxTreeDepth = Math.max(1, Math.floor(limits?.maxTreeDepth ?? DEFAULT_MAX_TREE_DEPTH));
+  const maxTreeEntries = Math.max(1, Math.floor(limits?.maxTreeEntries ?? DEFAULT_MAX_TREE_ENTRIES));
+  const truncationReasons = new Set<string>();
   const byPath = new Map<string, LocalFileEntry>();
   for (const entry of entries) {
     const norm = entry.path.replace(/\\/g, '/');
@@ -885,55 +902,118 @@ export async function connectLocalGitFiles(
     oldTreeSha: string | undefined,
     prefix: string,
     out: ChangedTreeFile[],
-    limit = 8
+    limit = 8,
+    depth = 0,
+    newAncestors = new Set<string>(),
+    oldAncestors = new Set<string>(),
+    visitedEntries = { count: 0 }
   ): Promise<void> => {
     if (out.length >= limit || newTreeSha === oldTreeSha) return;
+    if (depth > maxTreeDepth) {
+      truncationReasons.add(`tree depth limit (${maxTreeDepth}) reached`);
+      return;
+    }
+    if (newTreeSha && newAncestors.has(newTreeSha)) {
+      truncationReasons.add(`cyclic Git tree SHA detected (${newTreeSha.slice(0, 7)})`);
+      return;
+    }
+    if (oldTreeSha && oldAncestors.has(oldTreeSha)) {
+      truncationReasons.add(`cyclic Git tree SHA detected (${oldTreeSha.slice(0, 7)})`);
+      return;
+    }
+    if (visitedEntries.count >= maxTreeEntries) {
+      truncationReasons.add(`tree entry limit (${maxTreeEntries}) reached`);
+      return;
+    }
 
-    const [newItems, oldItems] = await Promise.all([
-      loadTreeEntries(newTreeSha),
-      loadTreeEntries(oldTreeSha)
-    ]);
+    if (newTreeSha) newAncestors.add(newTreeSha);
+    if (oldTreeSha) oldAncestors.add(oldTreeSha);
+    try {
+      const [newItems, oldItems] = await Promise.all([
+        loadTreeEntries(newTreeSha),
+        loadTreeEntries(oldTreeSha)
+      ]);
 
-    const newByName = new Map<string, GitTreeItem>();
-    for (const item of newItems) newByName.set(item.name, item);
+      const newByName = new Map<string, GitTreeItem>();
+      for (const item of newItems) newByName.set(item.name, item);
 
-    const oldByName = new Map<string, GitTreeItem>();
-    for (const item of oldItems) oldByName.set(item.name, item);
+      const oldByName = new Map<string, GitTreeItem>();
+      for (const item of oldItems) oldByName.set(item.name, item);
 
-    const names = new Set<string>([...newByName.keys(), ...oldByName.keys()]);
-    for (const name of names) {
-      if (out.length >= limit) return;
-      const newItem = newByName.get(name);
-      const oldItem = oldByName.get(name);
-      const newIsTree = newItem ? isTreeMode(newItem.mode) : false;
-      const oldIsTree = oldItem ? isTreeMode(oldItem.mode) : false;
-
-      if (newItem && oldItem && newItem.sha === oldItem.sha && newIsTree === oldIsTree) {
-        continue;
-      }
-
-      const fullPath = prefix ? `${prefix}/${name}` : name;
-      if (newIsTree && oldIsTree) {
-        await diffTrees(newItem!.sha, oldItem!.sha, fullPath, out, limit);
-      } else if (newIsTree && !oldIsTree) {
-        if (oldItem) {
-          out.push({ path: fullPath, oldBlob: oldItem.sha });
-          if (out.length >= limit) return;
+      const names = new Set<string>([...newByName.keys(), ...oldByName.keys()]);
+      for (const name of names) {
+        if (out.length >= limit) return;
+        if (visitedEntries.count >= maxTreeEntries) {
+          truncationReasons.add(`tree entry limit (${maxTreeEntries}) reached`);
+          return;
         }
-        await diffTrees(newItem!.sha, undefined, fullPath, out, limit);
-      } else if (!newIsTree && oldIsTree) {
-        if (newItem) {
-          out.push({ path: fullPath, newBlob: newItem.sha });
-          if (out.length >= limit) return;
+        visitedEntries.count += 1;
+
+        const newItem = newByName.get(name);
+        const oldItem = oldByName.get(name);
+        const newIsTree = newItem ? isTreeMode(newItem.mode) : false;
+        const oldIsTree = oldItem ? isTreeMode(oldItem.mode) : false;
+
+        if (newItem && oldItem && newItem.sha === oldItem.sha && newIsTree === oldIsTree) {
+          continue;
         }
-        await diffTrees(undefined, oldItem!.sha, fullPath, out, limit);
-      } else {
-        out.push({
-          path: fullPath,
-          newBlob: newItem?.sha,
-          oldBlob: oldItem?.sha
-        });
+
+        const fullPath = prefix ? `${prefix}/${name}` : name;
+        if (newIsTree && oldIsTree) {
+          await diffTrees(
+            newItem!.sha,
+            oldItem!.sha,
+            fullPath,
+            out,
+            limit,
+            depth + 1,
+            newAncestors,
+            oldAncestors,
+            visitedEntries
+          );
+        } else if (newIsTree && !oldIsTree) {
+          if (oldItem) {
+            out.push({ path: fullPath, oldBlob: oldItem.sha });
+            if (out.length >= limit) return;
+          }
+          await diffTrees(
+            newItem!.sha,
+            undefined,
+            fullPath,
+            out,
+            limit,
+            depth + 1,
+            newAncestors,
+            oldAncestors,
+            visitedEntries
+          );
+        } else if (!newIsTree && oldIsTree) {
+          if (newItem) {
+            out.push({ path: fullPath, newBlob: newItem.sha });
+            if (out.length >= limit) return;
+          }
+          await diffTrees(
+            undefined,
+            oldItem!.sha,
+            fullPath,
+            out,
+            limit,
+            depth + 1,
+            newAncestors,
+            oldAncestors,
+            visitedEntries
+          );
+        } else {
+          out.push({
+            path: fullPath,
+            newBlob: newItem?.sha,
+            oldBlob: oldItem?.sha
+          });
+        }
       }
+    } finally {
+      if (newTreeSha) newAncestors.delete(newTreeSha);
+      if (oldTreeSha) oldAncestors.delete(oldTreeSha);
     }
   };
 
@@ -1046,6 +1126,14 @@ export async function connectLocalGitFiles(
     });
   }
 
+  const truncationNotice =
+    truncationReasons.size > 0
+      ? `Traversal truncated cleanly: ${Array.from(truncationReasons).join('; ')}.`
+      : undefined;
+  if (truncationNotice) {
+    limits?.onTruncated?.(truncationNotice);
+  }
+
   return {
     id: `local:${folderName}`,
     org: 'local',
@@ -1067,26 +1155,53 @@ export async function connectLocalGitFiles(
       baseRef: 'main',
       headRef: headBranch,
       author: commits[0]?.author ?? 'local',
-      summary: `Connected directly to local .git folder "${folderName}" in-browser.`,
+      summary: truncationNotice
+        ? `Connected directly to local .git folder "${folderName}" in-browser. ${truncationNotice}`
+        : `Connected directly to local .git folder "${folderName}" in-browser.`,
       comments: []
-    }
+    },
+    truncationNotice
   };
 }
 
 export async function readDirectoryPickerGitEntries(
-  dirHandle: FileSystemDirectoryHandle
+  dirHandle: FileSystemDirectoryHandle,
+  limits?: LocalGitTraversalLimits
 ): Promise<LocalFileEntry[]> {
+  const maxGitWalkDepth = Math.max(
+    1,
+    Math.floor(limits?.maxGitWalkDepth ?? DEFAULT_MAX_GIT_WALK_DEPTH)
+  );
+  const maxGitFiles = Math.max(1, Math.floor(limits?.maxGitFiles ?? DEFAULT_MAX_GIT_FILES));
+  const truncationReasons = new Set<string>();
   const out: LocalFileEntry[] = [];
   const gitHandle = await dirHandle.getDirectoryHandle('.git').catch(() => null);
   if (!gitHandle) {
     throw new Error('Selected folder does not contain a .git directory.');
   }
 
-  async function walk(handle: FileSystemDirectoryHandle, prefix: string): Promise<void> {
+  async function walk(
+    handle: FileSystemDirectoryHandle,
+    prefix: string,
+    depth: number
+  ): Promise<void> {
+    if (depth > maxGitWalkDepth) {
+      truncationReasons.add(`.git walk depth limit (${maxGitWalkDepth}) reached`);
+      return;
+    }
+    if (out.length >= maxGitFiles) {
+      truncationReasons.add(`.git file count limit (${maxGitFiles}) reached`);
+      return;
+    }
+
     const iter = (handle as unknown as {
       entries(): AsyncIterableIterator<[string, FileSystemHandle]>;
     }).entries();
     for await (const [name, child] of iter) {
+      if (out.length >= maxGitFiles) {
+        truncationReasons.add(`.git file count limit (${maxGitFiles}) reached`);
+        break;
+      }
       const nextPath = `${prefix}/${name}`;
       if (child.kind === 'file') {
         const fileHandle = child as FileSystemFileHandle;
@@ -1099,12 +1214,21 @@ export async function readDirectoryPickerGitEntries(
         });
       } else if (child.kind === 'directory') {
         if (name === 'pack' && prefix.endsWith('objects')) continue;
-        await walk(child as FileSystemDirectoryHandle, nextPath);
+        if (depth + 1 > maxGitWalkDepth) {
+          truncationReasons.add(`.git walk depth limit (${maxGitWalkDepth}) reached`);
+          continue;
+        }
+        await walk(child as FileSystemDirectoryHandle, nextPath, depth + 1);
       }
     }
   }
 
-  await walk(gitHandle, '.git');
+  await walk(gitHandle, '.git', 0);
+  if (truncationReasons.size > 0) {
+    limits?.onTruncated?.(
+      `Local .git directory walk truncated cleanly: ${Array.from(truncationReasons).join('; ')}.`
+    );
+  }
   return out;
 }
 

@@ -21,6 +21,8 @@ const DEFAULT_KILL_GRACE_MS = 1_500;
 const COMMIT_PATCH_MARKER = '\x1eHYPERGIT_COMMIT_PATCH\x1f';
 const DEFAULT_CACHE_TTL_MS = 1500;
 const DEFAULT_CACHE_MAX_ENTRIES = 16;
+export const DEFAULT_VERIFY_TIMEOUT_MS = 30_000;
+export const DEFAULT_VERIFY_MAX_OUTPUT_BYTES = 256 * 1024;
 
 export interface RunGitOptions {
   timeoutMs?: number;
@@ -48,6 +50,9 @@ export interface LoadRepoSnapshotOptions {
   runChecks?: boolean;
   checkTimeoutMs?: number;
   maxDiffBytes?: number;
+  verify?: boolean;
+  verifyTimeoutMs?: number;
+  verifyMaxOutputBytes?: number;
   signal?: AbortSignal;
 }
 
@@ -400,6 +405,222 @@ export async function runGitStreaming(
       finishResolve(Buffer.concat(stdoutChunks).toString('utf8').trimEnd());
     });
   });
+}
+
+interface VerificationGateCommandResult {
+  status: 'pass' | 'fail' | 'skip';
+  detail: string;
+  durationMs: number;
+  skipReason?: 'unavailable';
+}
+
+function resolveVerifyTimeoutMs(explicit?: number): number {
+  if (explicit !== undefined && Number.isFinite(explicit) && explicit > 0) {
+    return Math.floor(explicit);
+  }
+  const envVal = process.env.HYPERGIT_VERIFY_TIMEOUT_MS;
+  if (envVal) {
+    const parsed = Number(envVal);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.floor(parsed);
+    }
+  }
+  return DEFAULT_VERIFY_TIMEOUT_MS;
+}
+
+function resolveVerifyMaxOutputBytes(explicit?: number): number {
+  if (explicit !== undefined && Number.isFinite(explicit) && explicit > 0) {
+    return Math.floor(explicit);
+  }
+  return DEFAULT_VERIFY_MAX_OUTPUT_BYTES;
+}
+
+async function runBoundedVerificationCommand(
+  cwd: string,
+  command: string,
+  args: string[],
+  label: string,
+  timeoutMs: number,
+  maxOutputBytes: number
+): Promise<VerificationGateCommandResult> {
+  const start = performance.now();
+
+  return new Promise<VerificationGateCommandResult>((resolvePromise) => {
+    const child = spawn(command, args, {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+
+    const chunks: Buffer[] = [];
+    let outputBytes = 0;
+    let outputTruncated = false;
+    let settled = false;
+
+    const finish = (result: VerificationGateCommandResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolvePromise(result);
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      child.kill('SIGTERM');
+      const durationMs = Math.max(1, Math.round(performance.now() - start));
+      finish({
+        status: 'fail',
+        detail: `${label} timed out after ${timeoutMs}ms`,
+        durationMs
+      });
+    }, timeoutMs);
+
+    const onChunk = (chunk: Buffer) => {
+      if (settled) return;
+      if (outputBytes >= maxOutputBytes) {
+        outputTruncated = true;
+        return;
+      }
+      const remaining = maxOutputBytes - outputBytes;
+      if (chunk.length > remaining) {
+        chunks.push(chunk.subarray(0, remaining));
+        outputBytes = maxOutputBytes;
+        outputTruncated = true;
+      } else {
+        chunks.push(chunk);
+        outputBytes += chunk.length;
+      }
+    };
+
+    child.stdout.on('data', onChunk);
+    child.stderr.on('data', onChunk);
+
+    child.on('error', (err: NodeJS.ErrnoException) => {
+      const durationMs = Math.max(1, Math.round(performance.now() - start));
+      if (err.code === 'ENOENT') {
+        finish({
+          status: 'skip',
+          detail: `Unavailable — ${command} executable not found in environment`,
+          durationMs,
+          skipReason: 'unavailable'
+        });
+        return;
+      }
+      finish({
+        status: 'fail',
+        detail: `${label} failed to start: ${err.message}`,
+        durationMs
+      });
+    });
+
+    child.on('close', (code) => {
+      const durationMs = Math.max(1, Math.round(performance.now() - start));
+      if (code === 0) {
+        finish({
+          status: 'pass',
+          detail: `${label} passed${outputTruncated ? ' (output truncated)' : ''}`,
+          durationMs
+        });
+        return;
+      }
+      const rawOutput = Buffer.concat(chunks).toString('utf8').trim();
+      const lines = rawOutput
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const firstLine =
+        lines.find((l) => !l.startsWith('>') && !l.startsWith('npm ')) ?? lines[0] ?? '';
+      const summary = firstLine ? `: ${firstLine.slice(0, 180)}` : '';
+      finish({
+        status: 'fail',
+        detail: `${label} failed (exit ${code ?? 'signal'})${summary}${outputTruncated ? ' [output truncated]' : ''}`,
+        durationMs
+      });
+    });
+  });
+}
+
+async function hasPackageTypecheckScript(root: string): Promise<boolean> {
+  try {
+    const raw = await readFile(join(root, 'package.json'), 'utf8');
+    const pkg = JSON.parse(raw) as { scripts?: Record<string, unknown> };
+    return typeof pkg.scripts?.typecheck === 'string' && pkg.scripts.typecheck.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function findRustCrateDir(root: string): Promise<string | null> {
+  for (const candidate of [join(root, 'rust'), root]) {
+    const cargoStat = await stat(join(candidate, 'Cargo.toml')).catch(() => null);
+    if (cargoStat?.isFile()) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+export async function runVerificationGates(
+  root: string,
+  options?: { timeoutMs?: number; maxOutputBytes?: number }
+): Promise<NonNullable<RepoSnapshot['checkResults']>> {
+  const timeoutMs = resolveVerifyTimeoutMs(options?.timeoutMs);
+  const maxOutputBytes = resolveVerifyMaxOutputBytes(options?.maxOutputBytes);
+  const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+
+  const [hasTsScript, rustDir] = await Promise.all([
+    hasPackageTypecheckScript(root),
+    findRustCrateDir(root)
+  ]);
+
+  const [tsResult, rustResult] = await Promise.all([
+    hasTsScript
+      ? runBoundedVerificationCommand(
+          root,
+          npmBin,
+          ['run', 'typecheck'],
+          'npm run typecheck',
+          timeoutMs,
+          maxOutputBytes
+        )
+      : Promise.resolve<VerificationGateCommandResult>({
+          status: 'skip',
+          detail: 'Unavailable — no package.json typecheck script in repository',
+          durationMs: 0,
+          skipReason: 'unavailable'
+        }),
+    rustDir
+      ? runBoundedVerificationCommand(
+          rustDir,
+          'cargo',
+          ['test'],
+          'cargo test',
+          timeoutMs,
+          maxOutputBytes
+        )
+      : Promise.resolve<VerificationGateCommandResult>({
+          status: 'skip',
+          detail: 'Unavailable — no Cargo.toml found in repository',
+          durationMs: 0,
+          skipReason: 'unavailable'
+        })
+  ]);
+
+  return {
+    'gate-ts': {
+      status: tsResult.status,
+      detail: tsResult.detail,
+      durationMs: tsResult.durationMs,
+      verified: true,
+      skipReason: tsResult.skipReason
+    },
+    'gate-rust': {
+      status: rustResult.status,
+      detail: rustResult.detail,
+      durationMs: rustResult.durationMs,
+      verified: true,
+      skipReason: rustResult.skipReason
+    }
+  };
 }
 
 function classifyLicenseText(content: string): string | null {
@@ -1178,7 +1399,14 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
     options.base || options.head
       ? loadBranchRangeDiff(root, options.base ?? defaultBranch, options.head ?? 'HEAD', maxDiffBytes, signal)
       : Promise.resolve(undefined),
-    options.runChecks ? runPrGateChecks(root, checkTimeoutMs) : Promise.resolve(undefined)
+    options.verify
+      ? runVerificationGates(root, {
+          timeoutMs: options.verifyTimeoutMs,
+          maxOutputBytes: options.verifyMaxOutputBytes
+        })
+      : options.runChecks
+        ? runPrGateChecks(root, checkTimeoutMs)
+        : Promise.resolve(undefined)
   ]);
   throwIfAborted(signal);
 
@@ -1305,7 +1533,7 @@ export function createSnapshotLoader(config: SnapshotLoaderOptions = {}): Snapsh
         return loader(options);
       }
 
-      const scopeSuffix = `\0${options.stagedOnly ? 'staged' : ''}\0${options.base ?? ''}\0${options.head ?? ''}\0${options.rev ?? ''}\0${options.limit ?? ''}\0${options.runChecks ? 'checks' : ''}`;
+      const scopeSuffix = `\0${options.stagedOnly ? 'staged' : ''}\0${options.base ?? ''}\0${options.head ?? ''}\0${options.rev ?? ''}\0${options.limit ?? ''}\0${options.verify ? 'verify' : ''}\0${options.runChecks ? 'checks' : ''}`;
       const key = `${keyInfo.key}${scopeSuffix}`;
       const { repoRoot } = keyInfo;
       const now = Date.now();
