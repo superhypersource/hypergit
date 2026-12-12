@@ -23,6 +23,10 @@
     "build:cli": "tsc -p tsconfig.cli.json",
     "build:native": "node scripts/build-native.mjs",
     "build:all": "npm run build && npm run build:cli",
+    "verify:bundle": "node scripts/verify-bundle-budget.mjs",
+    "verify:latency": "node scripts/verify-latency-budget.mjs",
+    "test:e2e": "playwright test e2e/smoke.spec.ts",
+    "test:a11y": "playwright test e2e/a11y.spec.ts",
     "prepack": "npm run build:cli",
     "prepublishOnly": "npm run build:cli",
     "typecheck": "tsc -b --noEmit && tsc -p tsconfig.cli.json --noEmit",
@@ -34,6 +38,8 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.0",
     "@types/node": "^22.13.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
