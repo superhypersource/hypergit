@@ -8,7 +8,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { analyzeSecretRisk, evaluatePrReview, executeHyperAction } from '../src/core/engine.js';
 import { loadRepoSnapshot } from './gitLoader.js';
-import { startBridgeServer } from './hypergit.js';
+import { createBridgeServer } from './hypergit.js';
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const cliEntry = resolve(currentDir, 'hypergit.js');
@@ -293,11 +293,10 @@ describe('hypergit CLI safety gates and diff loading', () => {
   it('bridge server binds to 127.0.0.1 and serves /api/health, /api/action, and redacted /api/agent/review', async () => {
     const testToken = 'test-bridge-session-token-0123456789abcdef';
     const authHeaders = { Authorization: `Bearer ${testToken}` };
-    const server = startBridgeServer({ demo: true, port: 0, token: testToken, silent: true });
+    const server = createBridgeServer({ demo: true, bridgeToken: testToken });
     try {
       await new Promise<void>((resolveReady) => {
-        if (server.listening) resolveReady();
-        else server.once('listening', () => resolveReady());
+        server.listen(0, '127.0.0.1', () => resolveReady());
       });
       const address = server.address() as AddressInfo;
       assert.equal(address.address, '127.0.0.1');

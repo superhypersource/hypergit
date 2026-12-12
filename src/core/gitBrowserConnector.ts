@@ -1,4 +1,5 @@
 import { detectLanguage, parseUnifiedDiff } from './engine.js';
+import { fetchWithResilience } from './httpResilience.js';
 import type {
   BranchRef,
   CommitNode,
@@ -222,7 +223,7 @@ async function fetchJson<T>(url: string, token?: string): Promise<T> {
     headers['If-None-Match'] = cached.etag;
   }
 
-  const res = await fetch(url, { headers });
+  const res = await fetchWithResilience(url, { headers });
   if (res.status === 304 && cached) {
     return cached.data as T;
   }
@@ -1241,7 +1242,7 @@ export async function connectLocalBridge(
   if (trimmedToken) {
     headers.Authorization = `Bearer ${trimmedToken}`;
   }
-  const res = await fetch(`${cleanUrl}/api/snapshot`, { headers });
+  const res = await fetchWithResilience(`${cleanUrl}/api/snapshot`, { headers });
   if (!res.ok) {
     if (res.status === 401) {
       throw new Error('Unauthorized (HTTP 401): paste the bridge bearer token printed by hypergit bridge.');

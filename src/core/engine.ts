@@ -35,6 +35,106 @@ function nextTraceId(prefix = 'tr'): string {
   return `${prefix}-${Date.now().toString(36)}-${traceSequence.toString(36)}`;
 }
 
+export type EngineBackendId = 'phase1-ts' | 'phase2-rust';
+
+interface NativeGraphRow {
+  sha: string;
+  row: number;
+  lane: number;
+  maxLanes: number;
+  activeLanes: (string | null)[];
+  edges: GraphEdge[];
+  colorIndex: number;
+}
+
+interface NativeHypergitAddon {
+  backendId?: () => string;
+  parseUnifiedDiff: (rawDiff: string) => DiffFile[];
+  assignLanes: (commits: Array<{ sha: string; parents: string[] }>) => NativeGraphRow[];
+  analyzeSecretRisk: (
+    files: DiffFile[],
+    commitSha?: string | null,
+    rawSnippet?: string | null
+  ) => SecretScanReport;
+  shannonEntropy?: (input: string) => number;
+}
+
+interface NodeProcessLike {
+  versions?: { node?: string };
+  env?: Record<string, string | undefined>;
+  getBuiltinModule?: (id: string) => unknown;
+}
+
+let nativeAddonCache: NativeHypergitAddon | null | undefined = undefined;
+
+function getNodeProcess(): NodeProcessLike | undefined {
+  return (globalThis as { process?: NodeProcessLike }).process;
+}
+
+export function resetNativeEngineCache(): void {
+  nativeAddonCache = undefined;
+}
+
+function loadNativeAddon(): NativeHypergitAddon | null {
+  if (nativeAddonCache !== undefined) {
+    return nativeAddonCache;
+  }
+
+  const nodeProcess = getNodeProcess();
+  if (!nodeProcess?.versions?.node || typeof nodeProcess.getBuiltinModule !== 'function') {
+    nativeAddonCache = null;
+    return null;
+  }
+
+  if (nodeProcess.env?.HYPERGIT_BACKEND === 'phase1-ts') {
+    nativeAddonCache = null;
+    return null;
+  }
+
+  try {
+    const nodeModule = nodeProcess.getBuiltinModule('node:module') as
+      | { createRequire?: (url: string) => (id: string) => unknown }
+      | undefined;
+    const req = nodeModule?.createRequire?.(import.meta.url);
+    if (!req) {
+      nativeAddonCache = null;
+      return null;
+    }
+
+    const candidates: string[] = [];
+    if (nodeProcess.env?.HYPERGIT_NATIVE_PATH) {
+      candidates.push(nodeProcess.env.HYPERGIT_NATIVE_PATH);
+    }
+    candidates.push('../../rust/hypergit_core.node', '../../../rust/hypergit_core.node');
+
+    for (const candidate of candidates) {
+      try {
+        const mod = req(candidate) as Partial<NativeHypergitAddon> | null;
+        if (
+          mod &&
+          typeof mod.parseUnifiedDiff === 'function' &&
+          typeof mod.assignLanes === 'function' &&
+          typeof mod.analyzeSecretRisk === 'function'
+        ) {
+          nativeAddonCache = mod as NativeHypergitAddon;
+          return nativeAddonCache;
+        }
+      } catch {
+        // Try next candidate path.
+      }
+    }
+  } catch {
+    // Fall back silently to phase1-ts.
+  }
+
+  nativeAddonCache = null;
+  return null;
+}
+
+export function getEngineBackendId(): EngineBackendId {
+  return loadNativeAddon() ? 'phase2-rust' : 'phase1-ts';
+}
+
 export const GRAPH_COLORS = [
   '#22d3ee', // cyan (main)
   '#a78bfa', // violet (feature)
@@ -45,9 +145,9 @@ export const GRAPH_COLORS = [
 ];
 
 /**
- * Computes deterministic topological DAG lanes and parent/merge edges.
+ * Pure TypeScript implementation of deterministic topological DAG lane allocation.
  */
-export function computeGraphLanes(commits: CommitNode[]): GraphRow[] {
+export function computeGraphLanesTs(commits: CommitNode[]): GraphRow[] {
   const commitShas = new Set<string>(commits.map((c) => c.sha));
 
   const activeTips: (string | null)[] = [];
@@ -118,6 +218,27 @@ export function computeGraphLanes(commits: CommitNode[]): GraphRow[] {
   return rows;
 }
 
+/**
+ * Computes deterministic topological DAG lanes and parent/merge edges.
+ * Uses the native `phase2-rust` napi-rs addon when available, falling back to `phase1-ts`.
+ */
+export function computeGraphLanes(commits: CommitNode[]): GraphRow[] {
+  const native = loadNativeAddon();
+  if (native) {
+    const rows = native.assignLanes(commits.map((c) => ({ sha: c.sha, parents: c.parents })));
+    return rows.map((r) => ({
+      commit: commits[r.row],
+      row: r.row,
+      lane: r.lane,
+      maxLanes: r.maxLanes,
+      activeLanes: r.activeLanes,
+      edges: r.edges,
+      colorIndex: r.colorIndex
+    }));
+  }
+  return computeGraphLanesTs(commits);
+}
+
 export function detectLanguage(filePath: string): string {
   const lower = filePath.toLowerCase();
   if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return 'typescript';
@@ -131,9 +252,9 @@ export function detectLanguage(filePath: string): string {
 }
 
 /**
- * Clean-room unified diff parser used by CLI (`git diff`) and browser preview.
+ * Pure TypeScript unified diff parser used as the zero-toolchain fallback.
  */
-export function parseUnifiedDiff(rawDiff: string): DiffFile[] {
+export function parseUnifiedDiffTs(rawDiff: string): DiffFile[] {
   const lines = rawDiff.split(/\r?\n/);
   const files: DiffFile[] = [];
   let currentFile: DiffFile | null = null;
@@ -223,6 +344,26 @@ export function parseUnifiedDiff(rawDiff: string): DiffFile[] {
 
   if (currentFile) files.push(currentFile);
   return files;
+}
+
+/**
+ * Clean-room unified diff parser used by CLI (`git diff`) and browser preview.
+ * Uses the native `phase2-rust` napi-rs addon when available, falling back to `phase1-ts`.
+ */
+export function parseUnifiedDiff(rawDiff: string): DiffFile[] {
+  const native = loadNativeAddon();
+  if (native) {
+    return native.parseUnifiedDiff(rawDiff).map((f) => ({
+      path: f.path,
+      oldPath: f.oldPath,
+      status: f.status,
+      language: f.language,
+      additions: f.additions,
+      deletions: f.deletions,
+      hunks: f.hunks
+    }));
+  }
+  return parseUnifiedDiffTs(rawDiff);
 }
 
 export function shannonEntropy(input: string): number {
@@ -332,7 +473,7 @@ function scanLineForSecrets(
   return hits;
 }
 
-export function analyzeSecretRisk(
+export function analyzeSecretRiskTs(
   files: DiffFile[],
   options?: { commitSha?: string; rawSnippet?: string }
 ): SecretScanReport {
@@ -371,6 +512,41 @@ export function analyzeSecretRisk(
     warnCount,
     findings
   };
+}
+
+export function analyzeSecretRisk(
+  files: DiffFile[],
+  options?: { commitSha?: string; rawSnippet?: string }
+): SecretScanReport {
+  const native = loadNativeAddon();
+  if (native) {
+    const report = native.analyzeSecretRisk(
+      files,
+      options?.commitSha ?? null,
+      options?.rawSnippet ?? null
+    );
+    return {
+      scannedFiles: report.scannedFiles,
+      scannedLines: report.scannedLines,
+      passed: report.passed,
+      criticalCount: report.criticalCount,
+      highCount: report.highCount,
+      warnCount: report.warnCount,
+      findings: report.findings.map((f) => ({
+        id: f.id,
+        ruleId: f.ruleId,
+        title: f.title,
+        severity: f.severity,
+        file: f.file,
+        line: f.line,
+        entropy: f.entropy,
+        redactedPreview: f.redactedPreview,
+        remediation: f.remediation,
+        commitSha: f.commitSha
+      }))
+    };
+  }
+  return analyzeSecretRiskTs(files, options);
 }
 
 /**

@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { executeHyperAction } from '../src/core/engine.js';
 import type { ActionParams, HyperActionName } from '../src/core/types.js';
 import { createSnapshotLoader, type SnapshotLoader } from '../cli/gitLoader.js';
+import { createMcpLifecycle } from '../cli/lifecycle.js';
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 export const DEFAULT_MCP_MAX_CONCURRENT_CALLS = 4;
@@ -25,6 +26,9 @@ export interface StartMcpServerOptions {
   snapshotLoader?: SnapshotLoader;
   input?: Readable;
   output?: Writable;
+  stderr?: Pick<NodeJS.WriteStream, 'write'>;
+  shutdownTimeoutMs?: number | string;
+  registerSignals?: boolean;
 }
 
 export type McpServerOptions = StartMcpServerOptions;
@@ -118,13 +122,38 @@ export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<vo
   );
   const input = defaults.input ?? process.stdin;
   const output = defaults.output ?? process.stdout;
+  const stderr = defaults.stderr ?? process.stderr;
   const sendMessage = createSendMessage(output);
   const rl = createInterface({ input, crlfDelay: Infinity });
   const activeRequests = new Map<string, AbortController>();
   const pendingTasks = new Set<Promise<void>>();
   let inFlightCalls = 0;
 
+  const lifecycle = createMcpLifecycle({
+    serviceName: 'hypergit-mcp',
+    rl,
+    stderr,
+    shutdownTimeoutMs: defaults.shutdownTimeoutMs,
+    waitForDrain: async () => {
+      if (pendingTasks.size > 0) {
+        await Promise.allSettled([...pendingTasks]);
+      }
+    },
+    onForceShutdown: () => {
+      for (const controller of activeRequests.values()) {
+        controller.abort('Shutdown deadline reached');
+      }
+      activeRequests.clear();
+    }
+  });
+
+  if (defaults.registerSignals !== false) {
+    lifecycle.attachSignals();
+  }
+
   rl.on('line', (line) => {
+    if (lifecycle.isShuttingDown()) return;
+
     const trimmed = line.trim();
     if (!trimmed) return;
 
@@ -381,6 +410,7 @@ export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<vo
 
   return new Promise<void>((resolveDone) => {
     rl.once('close', () => {
+      lifecycle.detachSignals();
       void Promise.allSettled([...pendingTasks]).then(() => {
         for (const controller of activeRequests.values()) {
           controller.abort('Transport closed');
