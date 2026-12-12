@@ -3,15 +3,62 @@ import type { SVGProps } from 'react';
 export function HypergitLogo(props: SVGProps<SVGSVGElement>) {
   return (
     <svg viewBox="0 0 64 64" fill="none" width={20} height={20} {...props}>
-      <rect x="2" y="2" width="60" height="60" rx="12" fill="#090B0F" stroke="#1E293B" strokeWidth="2.5" />
-      <path d="M20 16V48" stroke="#22D3EE" strokeWidth="3.2" strokeLinecap="round" />
-      <path d="M20 26C20 26 28 26 34 22C39 18.667 44 18 44 18" stroke="#A78BFA" strokeWidth="3.2" strokeLinecap="round" />
-      <path d="M20 38C20 38 30 38 36 42C40 44.667 44 46 44 46" stroke="#34D399" strokeWidth="3.2" strokeLinecap="round" />
-      <circle cx="20" cy="16" r="4" fill="#090B0F" stroke="#22D3EE" strokeWidth="2.5" />
-      <circle cx="20" cy="32" r="4.5" fill="#22D3EE" />
-      <circle cx="20" cy="48" r="4" fill="#090B0F" stroke="#22D3EE" strokeWidth="2.5" />
-      <circle cx="44" cy="18" r="4" fill="#090B0F" stroke="#A78BFA" strokeWidth="2.5" />
-      <circle cx="44" cy="46" r="4" fill="#090B0F" stroke="#34D399" strokeWidth="2.5" />
+      <rect
+        x="2"
+        y="2"
+        width="60"
+        height="60"
+        rx="12"
+        fill="var(--hg-bg-base)"
+        stroke="var(--hg-border-logo)"
+        strokeWidth="2.5"
+      />
+      <path d="M20 16V48" stroke="var(--hg-cyan)" strokeWidth="3.2" strokeLinecap="round" />
+      <path
+        d="M20 26C20 26 28 26 34 22C39 18.667 44 18 44 18"
+        stroke="var(--hg-violet)"
+        strokeWidth="3.2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M20 38C20 38 30 38 36 42C40 44.667 44 46 44 46"
+        stroke="var(--hg-emerald)"
+        strokeWidth="3.2"
+        strokeLinecap="round"
+      />
+      <circle
+        cx="20"
+        cy="16"
+        r="4"
+        fill="var(--hg-bg-base)"
+        stroke="var(--hg-cyan)"
+        strokeWidth="2.5"
+      />
+      <circle cx="20" cy="32" r="4.5" fill="var(--hg-cyan)" />
+      <circle
+        cx="20"
+        cy="48"
+        r="4"
+        fill="var(--hg-bg-base)"
+        stroke="var(--hg-cyan)"
+        strokeWidth="2.5"
+      />
+      <circle
+        cx="44"
+        cy="18"
+        r="4"
+        fill="var(--hg-bg-base)"
+        stroke="var(--hg-violet)"
+        strokeWidth="2.5"
+      />
+      <circle
+        cx="44"
+        cy="46"
+        r="4"
+        fill="var(--hg-bg-base)"
+        stroke="var(--hg-emerald)"
+        strokeWidth="2.5"
+      />
     </svg>
   );
 }

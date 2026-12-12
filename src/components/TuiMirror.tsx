@@ -95,7 +95,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
         minHeight: 0,
         display: 'flex',
         flexDirection: 'column',
-        background: '#030406',
+        background: 'var(--hg-bg-tui-shell)',
         padding: 12,
         gap: 10
       }}
@@ -147,7 +147,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           overflow: 'auto',
           fontSize: 12.5,
           lineHeight: 1.55,
-          color: '#dbeafe'
+          color: 'var(--hg-text-tui)'
         }}
       >
         {result.tuiText}
