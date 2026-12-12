@@ -120,12 +120,12 @@ export function getEngineBackendId(): EngineBackendId {
 }
 
 export const GRAPH_COLORS = [
-  '#22d3ee', // cyan (main)
-  '#a78bfa', // violet (feature)
-  '#34d399', // emerald (fix/verify)
-  '#fbbf24', // amber (rust/core)
-  '#fb7185', // rose (alert/hotfix)
-  '#60a5fa'  // blue (release)
+  '#5fed83', // bright green (main)
+  '#a2daff', // sky link blue (feature)
+  '#d2a8ff', // violet (fix/verify)
+  '#f0b429', // amber (rust/core)
+  '#ff7b72', // coral/rose (alert/hotfix)
+  '#3fb950'  // green (release)
 ];
 
 /**

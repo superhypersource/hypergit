@@ -841,8 +841,7 @@ export function App() {
             href="https://github.com/superhypersource"
             target="_blank"
             rel="noreferrer"
-            className="hg-hide-mobile"
-            style={{ color: 'var(--hg-text-muted)', textDecoration: 'none' }}
+            className="hg-hide-mobile hg-link"
           >
             github.com/superhypersource
           </a>
@@ -891,7 +890,7 @@ export function App() {
                 marginBottom: 12
               }}
             >
-              <span className="mono" style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}>
+              <span className="mono" style={{ fontWeight: 500, color: 'var(--hg-accent-bright)' }}>
                 hypergit Keyboard Map
               </span>
               <button type="button" className="hg-kbd" onClick={() => setShortcutsOpen(false)}>
