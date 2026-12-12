@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -198,6 +198,324 @@ describe('hypergit CLI safety gates and diff loading', () => {
       assert.equal(failClosed.status, 1);
       assert.match(failClosed.stderr, /exceeded limit/i);
     } finally {
+      rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+
+  it('supports stage, unstage, secret-gated commit, branch, dirty line stats, and real gate-ts/gate-rust in CLI', () => {
+    const repoDir = createTempRepo();
+    try {
+      git(repoDir, ['config', 'user.name', 'Test Dev']);
+      git(repoDir, ['config', 'user.email', 'test@example.com']);
+
+      writeFileSync(join(repoDir, 'mod.ts'), 'export const a = 1;\nexport const b = 2;\n');
+      git(repoDir, ['add', 'mod.ts']);
+      git(repoDir, ['commit', '-m', 'init']);
+
+      // Modify file and check inspect reports non-zero additions and deletions
+      writeFileSync(join(repoDir, 'mod.ts'), 'export const a = 10;\nexport const b = 2;\nexport const c = 3;\n');
+      const inspectDirty = runCli(['inspect', '--repo', repoDir, '--json']);
+      assert.equal(inspectDirty.status, 0);
+      const dirtyParsed = JSON.parse(inspectDirty.stdout) as {
+        data: { workingTree: Array<{ path: string; status: string; additions: number; deletions: number }> };
+      };
+      assert.equal(dirtyParsed.data.workingTree[0].path, 'mod.ts');
+      assert.equal(dirtyParsed.data.workingTree[0].additions, 2);
+      assert.equal(dirtyParsed.data.workingTree[0].deletions, 1);
+
+      // Stage -> unstage -> stage -> commit via CLI
+      const stageRes = runCli(['stage', 'mod.ts', '--repo', repoDir, '--json']);
+      assert.equal(stageRes.status, 0, `stage failed: ${stageRes.stdout} ${stageRes.stderr}`);
+      const unstageRes = runCli(['unstage', 'mod.ts', '--repo', repoDir, '--json']);
+      assert.equal(unstageRes.status, 0, `unstage failed: ${unstageRes.stdout} ${unstageRes.stderr}`);
+      const restageRes = runCli(['stage', 'mod.ts', '--repo', repoDir, '--json']);
+      assert.equal(restageRes.status, 0);
+      const commitRes = runCli(['commit', '-m', 'cli clean commit', '--repo', repoDir, '--json']);
+      assert.equal(commitRes.status, 0, `commit failed: ${commitRes.stdout} ${commitRes.stderr}`);
+      const commitParsed = JSON.parse(commitRes.stdout) as {
+        data: { committed: boolean; sha: string };
+      };
+      assert.equal(commitParsed.data.committed, true);
+      assert.ok(commitParsed.data.sha.length >= 7);
+
+      // Stage secret and attempt CLI commit -> must exit 1 and not create commit
+      const fakeAws = ['AKIA', 'IOSFODNN7CLITEST'].join('');
+      writeFileSync(join(repoDir, 'creds.ts'), `export const k = "${fakeAws}";\n`);
+      assert.equal(runCli(['stage', 'creds.ts', '--repo', repoDir, '--json']).status, 0);
+      const blockedCommit = runCli(['commit', '-m', 'bad commit', '--repo', repoDir, '--json']);
+      assert.equal(blockedCommit.status, 1);
+      assert.ok(!blockedCommit.stdout.includes(fakeAws), 'raw secret must not appear in CLI output');
+      const blockedParsed = JSON.parse(blockedCommit.stdout) as {
+        data: { committed: boolean; secretReport: { passed: boolean } };
+      };
+      assert.equal(blockedParsed.data.committed, false);
+      assert.equal(blockedParsed.data.secretReport.passed, false);
+      assert.equal(runCli(['unstage', 'creds.ts', '--repo', repoDir, '--json']).status, 0);
+
+      // Branch create & checkout via CLI
+      const branchRes = runCli(['branch', '-b', 'feat/cli-branch', '--repo', repoDir, '--json']);
+      assert.equal(branchRes.status, 0, `branch failed: ${branchRes.stdout} ${branchRes.stderr}`);
+      const branchParsed = JSON.parse(branchRes.stdout) as {
+        data: { ok: boolean; headBranch: string };
+      };
+      assert.equal(branchParsed.data.headBranch, 'feat/cli-branch');
+
+      // Demo mode write must be rejected with exit code 1
+      const demoWrite = runCli(['stage', 'mod.ts', '--demo', '--json']);
+      assert.equal(demoWrite.status, 1);
+
+      // Real gate-ts check in pr-review
+      writeFileSync(
+        join(repoDir, 'package.json'),
+        JSON.stringify({
+          name: 'cli-gate-test',
+          license: 'MIT',
+          scripts: { typecheck: 'node -e "process.exit(0)"' }
+        })
+      );
+      git(repoDir, ['add', 'package.json']);
+      git(repoDir, ['commit', '-m', 'add package.json']);
+
+      const prRes = runCli(['pr-review', '--repo', repoDir, '--json']);
+      assert.equal(prRes.status, 0, `pr-review failed: ${prRes.stdout} ${prRes.stderr}`);
+      const prParsed = JSON.parse(prRes.stdout) as {
+        data: { mergeable: boolean; gates: Array<{ id: string; status: string; durationMs: number }> };
+      };
+      assert.equal(prParsed.data.mergeable, true);
+      const tsGate = prParsed.data.gates.find((g) => g.id === 'gate-ts');
+      assert.equal(tsGate?.status, 'pass');
+      assert.ok((tsGate?.durationMs ?? 0) > 0);
+    } finally {
+      rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+});
+
+interface RunningBridge {
+  child: ChildProcess;
+  port: number;
+  token: string;
+  stop: () => Promise<void>;
+}
+
+async function startBridgeProcess(args: string[]): Promise<RunningBridge> {
+  const child = spawn(process.execPath, [cliEntry, 'bridge', '--port', '0', ...args], {
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+
+  let stdout = '';
+  let stderr = '';
+
+  const started = await new Promise<{ port: number; token: string }>((resolveStart, rejectStart) => {
+    const timeout = setTimeout(() => {
+      rejectStart(new Error(`Timed out waiting for bridge startup. stdout=${stdout} stderr=${stderr}`));
+    }, 10_000);
+
+    const checkReady = () => {
+      const portMatch = /listening on http:\/\/127\.0\.0\.1:(\d+)/.exec(stdout);
+      const tokenMatch = /Bridge token: ([0-9a-f]{64})/.exec(stdout);
+      if (portMatch && tokenMatch) {
+        clearTimeout(timeout);
+        resolveStart({ port: Number(portMatch[1]), token: tokenMatch[1] });
+      }
+    };
+
+    child.stdout?.on('data', (chunk) => {
+      stdout += String(chunk);
+      checkReady();
+    });
+    child.stderr?.on('data', (chunk) => {
+      stderr += String(chunk);
+    });
+    child.once('exit', (code) => {
+      clearTimeout(timeout);
+      rejectStart(new Error(`Bridge exited early with code ${code}. stdout=${stdout} stderr=${stderr}`));
+    });
+  });
+
+  const stop = async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGTERM');
+      await new Promise<void>((resolveExit) => {
+        child.once('exit', () => resolveExit());
+        setTimeout(() => {
+          if (child.exitCode === null && child.signalCode === null) {
+            child.kill('SIGKILL');
+          }
+          resolveExit();
+        }, 3000);
+      });
+    }
+  };
+
+  return { child, port: started.port, token: started.token, stop };
+}
+
+describe('hypergit bridge CORS allowlist and bearer token authentication', () => {
+  it('blocks untrusted origins with 403, enforces bearer token with 401, and allows trusted origin + valid token', async () => {
+    const repoDir = createTempRepo();
+    let bridge: RunningBridge | undefined;
+    try {
+      const marker = 'BRIDGE_MARKER_DIFF_VALUE';
+      writeFileSync(join(repoDir, 'marker.ts'), `export const marker = "${marker}";\n`);
+      git(repoDir, ['add', 'marker.ts']);
+      git(repoDir, ['commit', '-m', 'add marker commit']);
+
+      bridge = await startBridgeProcess(['--repo', repoDir]);
+      const baseUrl = `http://127.0.0.1:${bridge.port}`;
+
+      // 1. Untrusted Origin on GET /api/snapshot -> 403, no ACAO, Vary: Origin, no marker leak
+      const untrustedGet = await fetch(`${baseUrl}/api/snapshot`, {
+        method: 'GET',
+        headers: { Origin: 'https://untrusted.example' }
+      });
+      assert.equal(untrustedGet.status, 403);
+      const untrustedAcao = untrustedGet.headers.get('access-control-allow-origin') ?? '';
+      assert.equal(untrustedAcao, '');
+      assert.equal(untrustedGet.headers.get('vary'), 'Origin');
+      const untrustedBody = await untrustedGet.text();
+      assert.ok(!untrustedBody.includes(marker));
+
+      // 2. Untrusted Origin even with valid bearer token -> still 403
+      const untrustedWithToken = await fetch(`${baseUrl}/api/snapshot`, {
+        method: 'GET',
+        headers: {
+          Origin: 'https://untrusted.example',
+          Authorization: `Bearer ${bridge.token}`
+        }
+      });
+      assert.equal(untrustedWithToken.status, 403);
+      assert.equal(untrustedWithToken.headers.get('access-control-allow-origin'), null);
+
+      // 3. Untrusted Origin on OPTIONS preflight -> 403, no ACAO
+      const untrustedOptions = await fetch(`${baseUrl}/api/snapshot`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://untrusted.example' }
+      });
+      assert.equal(untrustedOptions.status, 403);
+      assert.equal(untrustedOptions.headers.get('access-control-allow-origin'), null);
+
+      // 4. Allowed Origin on OPTIONS preflight -> 204, echoed origin, Authorization allowed
+      const allowedOptions = await fetch(`${baseUrl}/api/snapshot`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'http://localhost:5173' }
+      });
+      assert.equal(allowedOptions.status, 204);
+      assert.equal(allowedOptions.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+      assert.equal(allowedOptions.headers.get('vary'), 'Origin');
+      assert.match(allowedOptions.headers.get('access-control-allow-headers') ?? '', /Authorization/i);
+
+      // 5. Allowed Origin without bearer token -> 401 on GET /api/snapshot and POST /api/action
+      const missingTokenGet = await fetch(`${baseUrl}/api/snapshot`, {
+        method: 'GET',
+        headers: { Origin: 'http://localhost:5173' }
+      });
+      assert.equal(missingTokenGet.status, 401);
+      assert.equal(missingTokenGet.headers.get('www-authenticate'), 'Bearer');
+      assert.ok(!(await missingTokenGet.text()).includes(marker));
+
+      const missingTokenPost = await fetch(`${baseUrl}/api/action`, {
+        method: 'POST',
+        headers: {
+          Origin: 'http://localhost:5173',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ action: 'inspect_repo', params: {} })
+      });
+      assert.equal(missingTokenPost.status, 401);
+
+      // 6. Wrong bearer token -> 401
+      const wrongTokenGet = await fetch(`${baseUrl}/api/snapshot`, {
+        method: 'GET',
+        headers: {
+          Origin: 'http://localhost:5173',
+          Authorization: 'Bearer wrong-token-value'
+        }
+      });
+      assert.equal(wrongTokenGet.status, 401);
+
+      // 7. Non-browser client without Origin header still requires bearer token
+      const noOriginNoToken = await fetch(`${baseUrl}/api/snapshot`);
+      assert.equal(noOriginNoToken.status, 401);
+
+      const noOriginWithToken = await fetch(`${baseUrl}/api/snapshot`, {
+        headers: { Authorization: `Bearer ${bridge.token}` }
+      });
+      assert.equal(noOriginWithToken.status, 200);
+      assert.equal(noOriginWithToken.headers.get('access-control-allow-origin'), null);
+
+      // 8. Allowed Origin + valid bearer token -> 200 on GET /api/snapshot and POST /api/action
+      const validGet = await fetch(`${baseUrl}/api/snapshot`, {
+        method: 'GET',
+        headers: {
+          Origin: 'http://localhost:5173',
+          Authorization: `Bearer ${bridge.token}`
+        }
+      });
+      assert.equal(validGet.status, 200);
+      assert.equal(validGet.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+      assert.equal(validGet.headers.get('vary'), 'Origin');
+      const snapshotJson = (await validGet.json()) as { commits: Array<{ subject: string }> };
+      assert.equal(snapshotJson.commits[0].subject, 'add marker commit');
+
+      const validPost = await fetch(`${baseUrl}/api/action`, {
+        method: 'POST',
+        headers: {
+          Origin: 'http://localhost:5173',
+          Authorization: `Bearer ${bridge.token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ action: 'inspect_repo', params: {} })
+      });
+      assert.equal(validPost.status, 200);
+      assert.equal(validPost.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+    } finally {
+      await bridge?.stop();
+      rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+
+  it('supports --allow-origin for custom workbench origins and rejects wildcard --allow-origin *', async () => {
+    const repoDir = createTempRepo();
+    let bridge: RunningBridge | undefined;
+    try {
+      writeFileSync(join(repoDir, 'README.md'), '# hello\n');
+      git(repoDir, ['add', 'README.md']);
+      git(repoDir, ['commit', '-m', 'init']);
+
+      // Wildcard --allow-origin must be rejected immediately
+      const wildcardRes = runCli(['bridge', '--repo', repoDir, '--port', '0', '--allow-origin', '*']);
+      assert.equal(wildcardRes.status, 1);
+      assert.match(wildcardRes.stderr, /wildcard/i);
+
+      // Custom origin is explicitly allowed while untrusted origins remain blocked
+      bridge = await startBridgeProcess([
+        '--repo',
+        repoDir,
+        '--allow-origin',
+        'http://localhost:8080'
+      ]);
+      const baseUrl = `http://127.0.0.1:${bridge.port}`;
+
+      const customAllowed = await fetch(`${baseUrl}/api/snapshot`, {
+        headers: {
+          Origin: 'http://localhost:8080',
+          Authorization: `Bearer ${bridge.token}`
+        }
+      });
+      assert.equal(customAllowed.status, 200);
+      assert.equal(customAllowed.headers.get('access-control-allow-origin'), 'http://localhost:8080');
+
+      const stillBlocked = await fetch(`${baseUrl}/api/snapshot`, {
+        headers: {
+          Origin: 'https://untrusted.example',
+          Authorization: `Bearer ${bridge.token}`
+        }
+      });
+      assert.equal(stillBlocked.status, 403);
+      assert.equal(stillBlocked.headers.get('access-control-allow-origin'), null);
+    } finally {
+      await bridge?.stop();
       rmSync(repoDir, { recursive: true, force: true });
     }
   });
@@ -424,24 +742,30 @@ describe('hypergit working tree diffs, local bridge mutations, and CLI write com
 
       const stageRes = runCli(['stage', 'seed.ts', '--repo', repoDir, '--json']);
       assert.equal(stageRes.status, 0, stageRes.stderr);
-      const stagedParsed = JSON.parse(stageRes.stdout) as { ok: boolean; workingTree: Array<{ staged: boolean }> };
-      assert.equal(stagedParsed.ok, true);
-      assert.equal(stagedParsed.workingTree[0].staged, true);
+      const stagedParsed = JSON.parse(stageRes.stdout) as {
+        data: { ok: boolean; workingTree: Array<{ staged: boolean }> };
+      };
+      assert.equal(stagedParsed.data.ok, true);
+      assert.equal(stagedParsed.data.workingTree[0].staged, true);
 
       const unstageRes = runCli(['unstage', 'seed.ts', '--repo', repoDir, '--json']);
       assert.equal(unstageRes.status, 0, unstageRes.stderr);
-      const unstagedParsed = JSON.parse(unstageRes.stdout) as { ok: boolean; workingTree: Array<{ staged: boolean }> };
-      assert.equal(unstagedParsed.workingTree[0].staged, false);
+      const unstagedParsed = JSON.parse(unstageRes.stdout) as {
+        data: { workingTree: Array<{ staged: boolean }> };
+      };
+      assert.equal(unstagedParsed.data.workingTree[0].staged, false);
 
       const stageAllRes = runCli(['stage', '--all', '--repo', repoDir, '--json']);
       assert.equal(stageAllRes.status, 0, stageAllRes.stderr);
 
       const commitRes = runCli(['commit', '-m', 'feat: cli commit', '--repo', repoDir, '--json']);
       assert.equal(commitRes.status, 0, commitRes.stderr);
-      const commitParsed = JSON.parse(commitRes.stdout) as { ok: boolean; subject: string; dirtyCount: number };
-      assert.equal(commitParsed.ok, true);
-      assert.equal(commitParsed.subject, 'feat: cli commit');
-      assert.equal(commitParsed.dirtyCount, 0);
+      const commitParsed = JSON.parse(commitRes.stdout) as {
+        data: { ok: boolean; committed: boolean; commitMessage: string };
+      };
+      assert.equal(commitParsed.data.ok, true);
+      assert.equal(commitParsed.data.committed, true);
+      assert.equal(commitParsed.data.commitMessage, 'feat: cli commit');
     } finally {
       rmSync(repoDir, { recursive: true, force: true });
     }
