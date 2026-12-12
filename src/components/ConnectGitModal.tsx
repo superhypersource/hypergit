@@ -16,7 +16,7 @@ import { ModalDialog } from './ModalDialog';
 interface ConnectGitModalProps {
   open: boolean;
   onClose: () => void;
-  onConnected: (repos: RepoSnapshot[]) => void;
+  onConnected: (repos: RepoSnapshot[], token?: string) => void;
 }
 
 type ConnectTab = 'github' | 'local' | 'bridge';
@@ -75,10 +75,10 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
     try {
       if (parseGitHubSlug(target)) {
         const snapshot = await connectGitHubRepo(target, token);
-        onConnected([snapshot]);
+        onConnected([snapshot], token);
       } else if (parseGitHubOrg(target)) {
         const snapshots = await connectGitHubOrg(target, token);
-        onConnected(snapshots);
+        onConnected(snapshots, token);
       } else {
         throw new Error('Enter a GitHub org URL (e.g. https://github.com/superhypersource) or owner/repo.');
       }

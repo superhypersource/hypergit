@@ -5,8 +5,15 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  typescript-and-cli:
+  node-checks:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -15,7 +22,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: '.nvmrc'
           cache: npm
 
       - name: Install dependencies
@@ -24,13 +31,13 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test TypeScript, shared secret vectors, and CLI
+      - name: Test CLI and core
         run: npm test
 
-      - name: Build web and CLI
-        run: npm run build:all
+      - name: Build web app
+        run: npm run build
 
-  rust-core:
+  rust-tests:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -39,6 +46,19 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run Rust unit and shared secret vector tests
+      - name: Cache Cargo dependencies and build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            rust/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Test Rust core
         working-directory: rust
-        run: cargo test
+        run: cargo test --locked
