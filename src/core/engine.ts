@@ -3,6 +3,8 @@ import type {
   AgentReviewDirectiveRequest,
   AgentReviewDirectiveResponse,
   AgentReviewTurn,
+  BranchActionResult,
+  CommitActionResult,
   CommitNode,
   DiffFile,
   DiffHunk,
@@ -20,7 +22,8 @@ import type {
   RepoSnapshot,
   SecretFinding,
   SecretScanReport,
-  SecretSeverity
+  SecretSeverity,
+  StageActionResult
 } from './types.js';
 
 export const DEFAULT_AGENT_MAX_ITERATIONS = 3;
@@ -814,6 +817,67 @@ export function renderTuiOutput(
     return lines.join('\n');
   }
 
+  if (action === 'stage' || action === 'unstage') {
+    const res = payload as StageActionResult;
+    const label = action === 'stage' ? 'STAGE' : 'UNSTAGE';
+    const lines = [
+      `┌─ HYPERGIT ${label} :: ${res.ok ? 'OK' : 'REJECTED'} (${repo.fullName}) ─┐`,
+      res.message,
+      divider
+    ];
+    if (res.error) {
+      lines.push(`  ✗ ${res.error}`);
+    } else if (res.stagedFiles.length === 0) {
+      lines.push('  (no staged files)');
+    } else {
+      lines.push('STAGED FILES:');
+      for (const f of res.stagedFiles) {
+        lines.push(`  [STAGED   ] ${f.path.padEnd(34)} +${f.additions} -${f.deletions}`);
+      }
+    }
+    return lines.join('\n');
+  }
+
+  if (action === 'commit') {
+    const res = payload as CommitActionResult;
+    const statusLabel = res.committed ? `CREATED ${res.shortSha ?? ''}`.trim() : 'BLOCKED';
+    const lines = [
+      `┌─ HYPERGIT COMMIT :: ${statusLabel} (${repo.fullName}) ─┐`,
+      `Branch: ${res.branch} | Message: ${res.commitMessage || '(none)'}`,
+      `Secret Gate: ${res.secretReport.passed ? 'PASS' : 'BLOCKED'} (Scanned ${res.secretReport.scannedFiles} file(s), ${res.secretReport.scannedLines} line(s) | Critical: ${res.secretReport.criticalCount} | High: ${res.secretReport.highCount})`,
+      divider
+    ];
+    if (res.committed) {
+      lines.push(`  ✓ Committed ${res.shortSha ?? res.sha ?? ''} on ${res.branch}`);
+    } else {
+      lines.push(`  ✗ ${res.error ?? res.message}`);
+      for (const f of res.secretReport.findings) {
+        lines.push(`  [${f.severity}] ${f.ruleId} ${f.file}:${f.line} -> ${f.redactedPreview} (H=${f.entropy})`);
+        lines.push(`     Fix: ${f.remediation}`);
+      }
+    }
+    return lines.join('\n');
+  }
+
+  if (action === 'branch') {
+    const res = payload as BranchActionResult;
+    const lines = [
+      `┌─ HYPERGIT BRANCH (${res.operation.toUpperCase()}) :: ${res.ok ? 'OK' : 'REJECTED'} (${repo.fullName}) ─┐`,
+      `HEAD: ${res.headBranch} @ ${res.headSha.slice(0, 7)}`,
+      res.message,
+      divider
+    ];
+    if (res.error) {
+      lines.push(`  ✗ ${res.error}`);
+    } else {
+      lines.push('BRANCHES:');
+      for (const b of res.branches) {
+        lines.push(`  ${b.isHead ? '*' : ' '} ${b.name.padEnd(24)} ${b.sha.slice(0, 7)}`);
+      }
+    }
+    return lines.join('\n');
+  }
+
   // pr_review
   const pr = payload as PrReviewReport;
   const gateLines = pr.gates.map(
@@ -839,7 +903,12 @@ export function executeHyperAction(
   const spans: ExecutionSpan[] = [];
 
   const resolveStart = nowMs();
+  const requestedSha =
+    params.rev && repo.requestedRev && repo.requestedRev.rev === params.rev
+      ? repo.requestedRev.sha
+      : undefined;
   const targetCommit =
+    (requestedSha ? repo.commits.find((c) => c.sha === requestedSha) : undefined) ??
     repo.commits.find((c) => params.rev && (c.sha.startsWith(params.rev) || c.refs.includes(params.rev))) ??
     repo.commits[0];
   spans.push({
@@ -971,6 +1040,83 @@ export function executeHyperAction(
       cliCommand = `hypergit pr-review --base ${baseRef} --head ${headRef}${params.verify ? ' --verify' : ''} --json`;
       mcpTool = 'hypergit_pr_review';
       data = prReport;
+      break;
+    }
+    case 'stage':
+    case 'unstage': {
+      const paths = params.paths ?? [];
+      const targetDesc = params.all ? '--all' : paths.join(' ');
+      cliCommand = `hypergit ${action}${targetDesc ? ` ${targetDesc}` : ''} --json`;
+      mcpTool = action === 'stage' ? 'hypergit_stage' : 'hypergit_unstage';
+      if (params.writeResult) {
+        data = params.writeResult;
+      } else {
+        const stagedFiles = repo.workingTree.filter((w) => w.status === 'staged');
+        data = {
+          ok: false,
+          operation: action,
+          paths,
+          all: params.all,
+          stagedFiles,
+          workingTree: repo.workingTree,
+          message: `Local Git write execution is required to ${action} changes.`,
+          error: `Write action "${action}" requires a local Git repository runtime.`
+        } satisfies StageActionResult;
+      }
+      break;
+    }
+    case 'commit': {
+      const commitMessage = (params.message ?? '').trim();
+      cliCommand = `hypergit commit -m ${JSON.stringify(commitMessage)} --json`;
+      mcpTool = 'hypergit_commit';
+      if (params.writeResult) {
+        data = params.writeResult;
+      } else {
+        const stagedDiff = repo.stagedFiles ?? [];
+        const secretReport = analyzeSecretRisk(stagedDiff);
+        const error = !commitMessage
+          ? 'Commit message is required.'
+          : !secretReport.passed
+            ? `Commit blocked by secret gate: ${secretReport.criticalCount} critical, ${secretReport.highCount} high-severity finding(s).`
+            : 'Write action "commit" requires a local Git repository runtime.';
+        data = {
+          ok: false,
+          committed: false,
+          branch: repo.headBranch,
+          commitMessage,
+          secretReport,
+          message: error,
+          error
+        } satisfies CommitActionResult;
+      }
+      break;
+    }
+    case 'branch': {
+      const operation = params.branchOperation ?? (params.branchName ? 'create' : 'list');
+      cliCommand =
+        operation === 'list'
+          ? 'hypergit branch --json'
+          : `hypergit branch --${operation} ${params.branchName ?? ''} --json`.replace(/\s+/g, ' ');
+      mcpTool = 'hypergit_branch';
+      if (params.writeResult) {
+        data = params.writeResult;
+      } else {
+        const isList = operation === 'list';
+        data = {
+          ok: isList,
+          operation,
+          branch: params.branchName,
+          headBranch: repo.headBranch,
+          headSha: repo.headSha,
+          branches: repo.branches,
+          message: isList
+            ? `Found ${repo.branches.length} local branch(es).`
+            : `Write action "branch:${operation}" requires a local Git repository runtime.`,
+          error: isList
+            ? undefined
+            : `Write action "branch:${operation}" requires a local Git repository runtime.`
+        } satisfies BranchActionResult;
+      }
       break;
     }
   }

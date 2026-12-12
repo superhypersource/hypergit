@@ -12,11 +12,14 @@ import {
 import type {
   ActionParams,
   AgentReviewDirectiveRequest,
+  BranchOperation,
   HyperActionName,
+  HyperWriteActionName,
   RepoSnapshot
 } from '../src/core/types.js';
 import { startMcpServer } from '../mcp/server.js';
 import { createSnapshotLoader, loadRepoSnapshot } from './gitLoader.js';
+import { executeGitWriteAction } from './gitWriter.js';
 import {
   DEFAULT_MAX_BODY_BYTES,
   PayloadTooLargeError,
@@ -46,6 +49,10 @@ Commands:
   graph         Render DAG branch/commit graph
   pr-review     Run PR risk analysis and automated gates
   secret-check  Run secret & Shannon entropy check on changes
+  stage         Stage file paths into the local Git index
+  unstage       Unstage file paths from the local Git index
+  commit        Run pre-commit secret scan and create a local Git commit
+  branch        List, create, checkout, or safely delete (-d) local branches
   mcp           Start stdio JSON-RPC 2.0 MCP server
   bridge        Start local HTTP bridge for browser workbench live Git access
 
@@ -60,18 +67,74 @@ Options:
   --head <ref>           Head Git ref for pr-review diff range
   --staged               Check staged delta only
   --verify               Run bounded TypeScript and Rust verification gates
+  --all, -A              Stage or unstage all changes
+  --message, -m <m>      Commit message for hypergit commit
+  --checkout, -b         Switch to branch (or create & checkout with branch <name>)
+  --delete, -d <n>       Safely delete a merged local branch
+  --from <ref>           Start point ref when creating a branch
   --json                 Emit structured JSON output
   --tui                  Emit TUI terminal view (default)
   --help, -h             Show help
 `);
 }
 
-function getFlagValue(args: string[], flag: string): string | undefined {
-  const idx = args.indexOf(flag);
-  if (idx !== -1 && idx + 1 < args.length) {
-    return args[idx + 1];
+function getFlagValue(args: string[], ...flags: string[]): string | undefined {
+  for (const flag of flags) {
+    const idx = args.indexOf(flag);
+    if (idx !== -1 && idx + 1 < args.length) {
+      return args[idx + 1];
+    }
   }
   return undefined;
+}
+
+const VALUE_FLAGS = new Set([
+  '--repo',
+  '--port',
+  '--allow-origin',
+  '--file',
+  '--limit',
+  '--base',
+  '--head',
+  '--message',
+  '-m',
+  '--from',
+  '--start-point',
+  '--delete',
+  '-d',
+  '--checkout',
+  '-b',
+  '--create'
+]);
+
+const BOOLEAN_FLAGS = new Set(['--demo', '--staged', '--json', '--tui', '--all', '-A', '--help', '-h']);
+
+function extractPositionalArgs(args: string[], valueFlags: Set<string> = VALUE_FLAGS): string[] {
+  const positionals: string[] = [];
+  let afterDoubleDash = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (afterDoubleDash) {
+      positionals.push(arg);
+      continue;
+    }
+    if (arg === '--') {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (valueFlags.has(arg)) {
+      i++;
+      continue;
+    }
+    if (BOOLEAN_FLAGS.has(arg)) {
+      continue;
+    }
+    if (arg.startsWith('--')) {
+      continue;
+    }
+    positionals.push(arg);
+  }
+  return positionals;
 }
 
 function getFlagValues(args: string[], flag: string): string[] {
@@ -241,19 +304,39 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
             action?: HyperActionName;
             params?: ActionParams;
           };
+          const action = parsed.action ?? 'inspect_repo';
+          const params = parsed.params ?? {};
+
+          if (
+            action === 'stage' ||
+            action === 'unstage' ||
+            action === 'commit' ||
+            action === 'branch'
+          ) {
+            const outcome = await executeGitWriteAction(action, params, {
+              repoPath: options.repoPath,
+              demo: options.demo,
+              snapshotLoader
+            });
+            res.writeHead(outcome.ok ? 200 : 400, {
+              'Content-Type': 'application/json; charset=utf-8'
+            });
+            res.end(JSON.stringify(outcome.actionResult));
+            return;
+          }
+
           const snapshot = await snapshotLoader.load({
             repoPath: options.repoPath,
             demo: options.demo,
-            stagedOnly: parsed.params?.stagedOnly,
-            base: parsed.params?.base,
-            head: parsed.params?.head,
-            verify: parsed.params?.verify
+            stagedOnly: params.stagedOnly,
+            base: params.base,
+            head: params.head,
+            rev: params.rev,
+            limit: params.limit,
+            verify: params.verify,
+            runChecks: action === 'pr_review'
           });
-          const result = executeHyperAction(
-            snapshot,
-            parsed.action ?? 'inspect_repo',
-            parsed.params ?? {}
-          );
+          const result = executeHyperAction(snapshot, action, params);
           res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify(result));
         } catch (err) {
@@ -391,6 +474,54 @@ export function startBridgeServer(options: {
   return { server, lifecycle };
 }
 
+function parseBranchCliParams(restArgs: string[]): ActionParams {
+  const deleteTarget = getFlagValue(restArgs, '--delete', '-d');
+  const createCheckoutTarget = getFlagValue(restArgs, '-b');
+  const createTarget = getFlagValue(restArgs, '--create');
+  const checkoutIdx = restArgs.indexOf('--checkout');
+  const checkoutNext =
+    checkoutIdx !== -1 && checkoutIdx + 1 < restArgs.length && !restArgs[checkoutIdx + 1].startsWith('-')
+      ? restArgs[checkoutIdx + 1]
+      : undefined;
+  const startPoint = getFlagValue(restArgs, '--from', '--start-point');
+
+  if (deleteTarget) {
+    return { branchOperation: 'delete', branchName: deleteTarget };
+  }
+  if (createCheckoutTarget) {
+    return {
+      branchOperation: 'create',
+      branchName: createCheckoutTarget,
+      checkout: true,
+      startPoint
+    };
+  }
+  if (createTarget) {
+    return {
+      branchOperation: 'create',
+      branchName: createTarget,
+      checkout: checkoutIdx !== -1,
+      startPoint
+    };
+  }
+  if (checkoutIdx !== -1 && checkoutNext) {
+    return { branchOperation: 'checkout', branchName: checkoutNext };
+  }
+
+  const branchValueFlags = new Set(['--repo', '--from', '--start-point', '--delete', '-d', '-b', '--create']);
+  const positionals = extractPositionalArgs(restArgs, branchValueFlags);
+  if (positionals.length > 0) {
+    const operation: BranchOperation = checkoutIdx !== -1 ? 'checkout' : 'create';
+    return {
+      branchOperation: operation,
+      branchName: positionals[0],
+      startPoint
+    };
+  }
+
+  return { branchOperation: 'list' };
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const subcommand = argv[0];
@@ -402,6 +533,7 @@ async function main(): Promise<void> {
 
   const demo = argv.includes('--demo');
   const repoPath = getFlagValue(argv, '--repo');
+  const emitJson = argv.includes('--json');
 
   if (subcommand === 'mcp') {
     startMcpServer({ repoPath, demo });
@@ -414,6 +546,41 @@ async function main(): Promise<void> {
     const port = Number.isInteger(parsedPort) && parsedPort >= 0 && parsedPort <= 65535 ? parsedPort : 7420;
     const allowOrigins = getFlagValues(argv, '--allow-origin');
     startBridgeServer({ repoPath, demo, port, allowOrigins });
+    return;
+  }
+
+  const writeActionMap: Record<string, HyperWriteActionName> = {
+    stage: 'stage',
+    unstage: 'unstage',
+    commit: 'commit',
+    branch: 'branch'
+  };
+
+  const writeAction = writeActionMap[subcommand];
+  if (writeAction) {
+    const restArgs = argv.slice(1);
+    let params: ActionParams = {};
+
+    if (writeAction === 'stage' || writeAction === 'unstage') {
+      const all = restArgs.includes('--all') || restArgs.includes('-A');
+      const stageValueFlags = new Set(['--repo']);
+      const paths = extractPositionalArgs(restArgs, stageValueFlags);
+      params = { paths, all };
+    } else if (writeAction === 'commit') {
+      params = { message: getFlagValue(restArgs, '--message', '-m') };
+    } else if (writeAction === 'branch') {
+      params = parseBranchCliParams(restArgs);
+    }
+
+    const outcome = await executeGitWriteAction(writeAction, params, { repoPath, demo });
+    if (emitJson) {
+      process.stdout.write(`${JSON.stringify(outcome.actionResult, null, 2)}\n`);
+    } else {
+      process.stdout.write(`${outcome.actionResult.tuiText}\n`);
+    }
+    if (!outcome.ok) {
+      process.exitCode = 1;
+    }
     return;
   }
 
@@ -451,11 +618,14 @@ async function main(): Promise<void> {
     stagedOnly: params.stagedOnly,
     base: params.base,
     head: params.head,
-    verify: params.verify
+    rev: params.rev,
+    limit: params.limit,
+    verify: params.verify,
+    runChecks: action === 'pr_review'
   });
   const result = executeHyperAction(snapshot, action, params);
 
-  if (argv.includes('--json')) {
+  if (emitJson) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } else {
     process.stdout.write(`${result.tuiText}\n`);
