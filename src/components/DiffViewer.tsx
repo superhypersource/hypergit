@@ -116,8 +116,7 @@ export function DiffViewer({
               borderRadius: 4,
               background: 'var(--hg-bg-void)',
               border: '1px solid var(--hg-border-default)',
-              fontSize: 11.5,
-              outline: 'none'
+              fontSize: 11.5
             }}
           />
           <button

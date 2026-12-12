@@ -206,8 +206,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   borderRadius: 6,
                   background: 'var(--hg-bg-void)',
                   border: '1px solid var(--hg-border-default)',
-                  fontSize: 12.5,
-                  outline: 'none'
+                  fontSize: 12.5
                 }}
               />
               <button
@@ -296,8 +295,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                         borderRadius: 6,
                         background: 'var(--hg-bg-void)',
                         border: '1px solid var(--hg-border-default)',
-                        fontSize: 12,
-                        outline: 'none'
+                        fontSize: 12
                       }}
                     />
                     {ghToken && (
@@ -383,8 +381,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   borderRadius: 6,
                   background: 'var(--hg-bg-void)',
                   border: '1px solid var(--hg-border-default)',
-                  fontSize: 12.5,
-                  outline: 'none'
+                  fontSize: 12.5
                 }}
               />
               <button
@@ -417,8 +414,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   borderRadius: 6,
                   background: 'var(--hg-bg-void)',
                   border: '1px solid var(--hg-border-default)',
-                  fontSize: 12,
-                  outline: 'none'
+                  fontSize: 12
                 }}
               />
               {bridgeToken && (

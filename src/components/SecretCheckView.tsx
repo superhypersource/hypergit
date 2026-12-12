@@ -163,8 +163,7 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
                 borderRadius: 6,
                 background: 'var(--hg-bg-void)',
                 border: '1px solid var(--hg-border-default)',
-                fontSize: 12,
-                outline: 'none'
+                fontSize: 12
               }}
             />
             <div style={{ marginTop: 10 }}>
