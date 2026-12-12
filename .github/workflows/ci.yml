@@ -1,21 +1,20 @@
 name: CI
 
 on:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
+  merge_group:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  node:
-    name: Node.js typecheck, test & build
+  node-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -25,7 +24,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: '.nvmrc'
           cache: npm
 
       - name: Install dependencies
@@ -34,21 +33,23 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Run tests
+      - name: Test CLI and core
         run: npm test
 
-      - name: Build
+      - name: Build web app
         run: npm run build
 
-  rust:
-    name: Rust core tests
+  rust-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Cache Cargo artifacts
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies and build outputs
         uses: actions/cache@v4
         with:
           path: |
@@ -61,5 +62,6 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
-      - name: Run Rust tests
-        run: cargo test --manifest-path rust/Cargo.toml
+      - name: Test Rust core
+        working-directory: rust
+        run: cargo test --locked

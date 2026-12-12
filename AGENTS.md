@@ -24,21 +24,21 @@ This repository (`superhypersource/hypergit`) is designed to be operated and ext
 | PR review & gates | `hypergit pr-review [--base <ref>] [--head <ref>] [--json \| --tui]` | `hypergit_pr_review` |
 | Secret & entropy check | `hypergit secret-check [--staged] [--json \| --tui]` | `hypergit_secret_check` |
 
-## Verification Commands (matches `.github/workflows/ci.yml`)
-Run all Node.js and Rust CI checks locally before opening a pull request:
-```bash
-npm ci
-npm run typecheck
-npm test
-npm run build
-cargo test --manifest-path rust/Cargo.toml
-```
-
 ## MCP Server Wiring (`opencode`, `REA`, `Gemini CLI`)
 Run the MCP server over `stdio` after building:
 ```bash
 npm run build:all
 node dist-cli/mcp/server.js --repo .
+```
+
+## Local Verification (CI Parity)
+Before pushing or opening a pull request, run the same checks enforced in `.github/workflows/ci.yml` and `.github/workflows/pages.yml`:
+```bash
+npm ci
+npm run typecheck
+npm test
+npm run build
+(cd rust && cargo test --locked)
 ```
 
 ## Design & Code Invariants
