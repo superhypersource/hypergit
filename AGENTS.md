@@ -34,9 +34,11 @@ node dist-cli/mcp/server.js --repo .
 ## Local Verification (CI Parity)
 Before pushing or opening a pull request, run the same checks enforced in `.github/workflows/ci.yml` and `.github/workflows/pages.yml`:
 ```bash
+npm ci
 npm run typecheck
 npm test
-npm run build
+npm run build:all
+npm pack --dry-run 2>&1 | grep -q "dist-cli/cli/hypergit.js"
 (cd rust && cargo test --locked)
 ```
 
