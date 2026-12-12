@@ -31,4 +31,3 @@ jobs:
     uses: superhypersource/.github/.github/workflows/reusable-security-hygiene-v1.yml@main
     with:
       run-npm-audit: true
-      npm-audit-level: 'critical'
