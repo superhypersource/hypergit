@@ -12,6 +12,9 @@ interface BranchGraphProps {
   shortcutMode: ShortcutMode;
   onSelectCommit: (sha: string, options?: { keepMobilePane?: boolean }) => void;
   onRunCliGraph: () => void;
+  loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 const LANE_WIDTH = 16;
@@ -24,7 +27,10 @@ export function BranchGraph({
   selectedSha,
   shortcutMode,
   onSelectCommit,
-  onRunCliGraph
+  onRunCliGraph,
+  loading = false,
+  error = null,
+  onRetry
 }: BranchGraphProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const rows = computeGraphLanes(commits);
@@ -109,6 +115,50 @@ export function BranchGraph({
       </div>
 
       <div ref={listRef} className="hg-pane-body" onKeyDown={handleListKeyDown}>
+        {rows.length === 0 && loading ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mono"
+            style={{
+              padding: 24,
+              color: 'var(--hg-cyan)',
+              textAlign: 'center',
+              fontSize: 12
+            }}
+          >
+            Loading repository commits from GitHub…
+          </div>
+        ) : rows.length === 0 && error ? (
+          <div
+            role="alert"
+            style={{
+              margin: 12,
+              padding: '10px 12px',
+              borderRadius: 6,
+              background: 'var(--hg-rose-soft)',
+              border: '1px solid rgba(251, 113, 133, 0.35)',
+              color: '#fecdd3',
+              fontSize: 12,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10
+            }}
+          >
+            <span>{error}</span>
+            {onRetry && (
+              <button
+                type="button"
+                className="hg-pill-btn danger"
+                style={{ height: 24, fontSize: 11, flexShrink: 0 }}
+                onClick={onRetry}
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        ) : null}
         {rows.map((row) => {
           const isSelected = row.commit.sha === selectedSha;
           const isHead = row.commit.sha === headSha;
