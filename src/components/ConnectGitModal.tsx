@@ -121,8 +121,11 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
       onConnected([snapshot]);
       onClose();
     } catch (err) {
+      const message = (err as Error).message;
       setError(
-        `Could not reach hypergit bridge (${(err as Error).message}). Start it with: npx @superhypersource/hypergit bridge --repo /path/to/your/repo and paste the printed Bridge token.`
+        message.includes('HTTP 401')
+          ? `Bridge authentication failed (${message}). Paste the Bridge token printed when starting hypergit bridge.`
+          : `Could not reach hypergit bridge (${message}). Start it with: npx @superhypersource/hypergit bridge --repo /path/to/your/repo and paste the printed Bridge token.`
       );
     } finally {
       setLoading(false);

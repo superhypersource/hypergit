@@ -306,6 +306,48 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
     const repo21Retry = calls.slice(115);
     assert.ok(repo21Retry.every((c) => Boolean(c.headers['if-none-match'])));
   });
+
+  it('connectLocalBridge attaches Authorization Bearer header when token is provided', async () => {
+    const capturedHeaders: Record<string, string>[] = [];
+    globalThis.fetch = (async (_input, init) => {
+      const rawHeaders = (init?.headers ?? {}) as Record<string, string>;
+      capturedHeaders.push({ ...rawHeaders });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 'demo',
+          org: 'local',
+          name: 'repo',
+          fullName: 'local/repo',
+          defaultBranch: 'main',
+          headBranch: 'main',
+          headSha: 'abc1234',
+          license: 'AGPL-3.0',
+          dirtyCount: 0,
+          workingTree: [],
+          branches: [],
+          commits: [],
+          pr: {
+            number: 1,
+            title: 'Local',
+            baseRef: 'main',
+            headRef: 'main',
+            author: 'dev',
+            summary: '',
+            comments: []
+          }
+        })
+      } as unknown as Response;
+    }) as typeof fetch;
+
+    const snap = await connectLocalBridge('http://127.0.0.1:7420/', 'session-hex-token');
+    assert.equal(snap.id, 'bridge:local/repo');
+    assert.equal(capturedHeaders[0]['Authorization'], 'Bearer session-hex-token');
+
+    await connectLocalBridge('http://127.0.0.1:7420');
+    assert.equal(capturedHeaders[1]['Authorization'], undefined);
+  });
 });
 
 describe('connectLocalBridge authentication', () => {
