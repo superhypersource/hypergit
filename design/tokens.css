@@ -19,6 +19,22 @@
   --shs-color-accent-secondary: #a78bfa;
   --shs-color-accent-secondary-rgb: 167 139 250;
   --shs-color-accent-secondary-soft: rgba(167, 139, 250, 0.13);
+
+  /* WCAG 2.2 AA contrast calibration for HyperGit borders & secondary/muted/dim text */
+  --shs-color-border-subtle: #5c6a80;
+  --shs-color-border-subtle-rgb: 92 106 128;
+  --shs-color-border-default: #6c7c94;
+  --shs-color-border-default-rgb: 108 124 148;
+  --shs-color-border-strong: #6c7c94;
+  --shs-color-border-strong-rgb: 108 124 148;
+  --shs-color-border-hover: #8896ab;
+  --shs-color-border-hover-rgb: 136 150 171;
+  --shs-color-text-secondary: #b4c0d2;
+  --shs-color-text-secondary-rgb: 180 192 210;
+  --shs-color-text-muted: #8896ab;
+  --shs-color-text-muted-rgb: 136 150 171;
+  --shs-color-text-dim: #7c8aa0;
+  --shs-color-text-dim-rgb: 124 138 160;
 }
 
 /* Backward-compatible HyperGit --hg-* CSS custom property aliases */
@@ -32,6 +48,7 @@
 
   --hg-border-subtle: var(--shs-color-border-subtle);
   --hg-border-default: var(--shs-color-border-strong);
+  --hg-border-hover: var(--shs-color-border-hover);
   --hg-border-focus: var(--shs-color-accent-focus);
 
   --hg-glow-cyan: 0 0 14px rgb(var(--shs-color-accent-primary-rgb) / 0.25);
