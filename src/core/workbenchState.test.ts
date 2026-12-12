@@ -77,24 +77,25 @@ describe('workbenchState URL sync, per-repo store, and MCP payload builder', () 
 
   it('emits demo: true only for built-in demo repositories and omits it for gh:, local:, and bridge: repos', () => {
     const demoRepo = DEMO_REPOS[0];
+    const sampleSha = '111222333444';
     assert.equal(isDemoRepository(demoRepo), true);
 
-    const demoInspect = buildMcpToolCallPayload(demoRepo, 'inspect_repo', 'abcdef123456', 'hypergit_inspect_repo');
+    const demoInspect = buildMcpToolCallPayload(demoRepo, 'inspect_repo', sampleSha, 'hypergit_inspect_repo');
     assert.deepEqual(demoInspect.params.arguments, { demo: true });
 
-    const demoDiff = buildMcpToolCallPayload(demoRepo, 'visual_diff', 'abcdef123456', 'hypergit_visual_diff');
-    assert.deepEqual(demoDiff.params.arguments, { rev: 'abcdef1', demo: true });
+    const demoDiff = buildMcpToolCallPayload(demoRepo, 'visual_diff', sampleSha, 'hypergit_visual_diff');
+    assert.deepEqual(demoDiff.params.arguments, { rev: '1112223', demo: true });
 
     for (const liveId of ['gh:superhypersource/hypergit', 'local:my-repo', 'bridge:local/my-repo']) {
       assert.equal(isDemoRepository({ id: liveId }), false);
 
-      const liveInspect = buildMcpToolCallPayload({ id: liveId }, 'inspect_repo', 'abcdef123456', 'hypergit_inspect_repo');
+      const liveInspect = buildMcpToolCallPayload({ id: liveId }, 'inspect_repo', sampleSha, 'hypergit_inspect_repo');
       assert.equal('demo' in liveInspect.params.arguments, false);
       assert.deepEqual(liveInspect.params.arguments, {});
 
-      const liveSecret = buildMcpToolCallPayload({ id: liveId }, 'secret_check', 'abcdef123456', 'hypergit_secret_check');
+      const liveSecret = buildMcpToolCallPayload({ id: liveId }, 'secret_check', sampleSha, 'hypergit_secret_check');
       assert.equal('demo' in liveSecret.params.arguments, false);
-      assert.deepEqual(liveSecret.params.arguments, { rev: 'abcdef1' });
+      assert.deepEqual(liveSecret.params.arguments, { rev: '1112223' });
     }
   });
 });
