@@ -1,12 +1,15 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
-  connectGitHubOrg,
-  connectGitHubRepo,
+  clearHostToken,
+  connectGitOrg,
+  connectGitRepo,
   connectLocalBridge,
   connectLocalGitFiles,
-  parseGitHubOrg,
-  parseGitHubSlug,
+  getHostToken,
+  parseGitNamespaceUrl,
+  parseGitRemoteUrl,
   readDirectoryPickerGitEntries,
+  setHostToken,
   type LocalFileEntry
 } from '../core/gitBrowserConnector';
 import type { RepoSnapshot } from '../core/types';
@@ -23,29 +26,48 @@ type ConnectTab = 'github' | 'local' | 'bridge';
 export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalProps) {
   const [tab, setTab] = useState<ConnectTab>('github');
   const [ghInput, setGhInput] = useState('https://github.com/superhypersource');
-  const [ghToken, setGhToken] = useState('');
+  const [tokenVersion, setTokenVersion] = useState(0);
   const [showTokenInput, setShowTokenInput] = useState(false);
   const [bridgeUrl, setBridgeUrl] = useState('http://127.0.0.1:7420');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
 
+  const detectedHostOrigin = useMemo(() => {
+    const remote = parseGitRemoteUrl(ghInput);
+    if (remote) return remote.origin;
+    const ns = parseGitNamespaceUrl(ghInput);
+    if (ns) return ns.origin;
+    return 'https://github.com';
+  }, [ghInput]);
+
+  const activeHostToken = useMemo(() => {
+    void tokenVersion;
+    return getHostToken(detectedHostOrigin) ?? '';
+  }, [detectedHostOrigin, tokenVersion]);
+
   if (!open) return null;
 
-  const handleGitHubConnect = async (targetOverride?: string) => {
+  const handleGitHostConnect = async (targetOverride?: string) => {
     const target = (targetOverride ?? ghInput).trim();
-    const token = ghToken.trim() || undefined;
     setError(null);
     setLoading(true);
     try {
-      if (parseGitHubSlug(target)) {
-        const snapshot = await connectGitHubRepo(target, token);
+      const remote = parseGitRemoteUrl(target);
+      const ns = !remote ? parseGitNamespaceUrl(target) : null;
+      const targetOrigin = remote?.origin ?? ns?.origin ?? detectedHostOrigin;
+      const token = getHostToken(targetOrigin);
+
+      if (remote) {
+        const snapshot = await connectGitRepo(target, token);
         onConnected([snapshot]);
-      } else if (parseGitHubOrg(target)) {
-        const snapshots = await connectGitHubOrg(target, token);
+      } else if (ns) {
+        const snapshots = await connectGitOrg(target, token);
         onConnected(snapshots);
       } else {
-        throw new Error('Enter a GitHub org URL (e.g. https://github.com/superhypersource) or owner/repo.');
+        throw new Error(
+          'Enter a GitHub, GitLab, Forgejo, or Gitea repository/org URL (or owner/repo).'
+        );
       }
       onClose();
     } catch (err) {
@@ -159,7 +181,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
               setError(null);
             }}
           >
-            GitHub Live
+            Git Host Live
           </button>
           <button
             type="button"
@@ -186,16 +208,16 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
         {tab === 'github' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
-              Connect to any GitHub organization (<span className="mono">https://github.com/superhypersource</span>) or repository (<span className="mono">owner/repo</span>) to inspect live branches, commit graph, diffs, PRs, and secrets.
+              Connect to any GitHub, GitLab, Forgejo, or Gitea organization/group or repository URL (or <span className="mono">owner/repo</span>) to inspect live branches, commit graph, diffs, PRs/MRs, and secrets.
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
                 className="mono"
                 value={ghInput}
                 onChange={(e) => setGhInput(e.target.value)}
-                placeholder="https://github.com/superhypersource or owner/repo"
+                placeholder="https://github.com/org, https://gitlab.com/group/repo, https://codeberg.org/org/repo, or owner/repo"
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleGitHubConnect();
+                  if (e.key === 'Enter') void handleGitHostConnect();
                 }}
                 style={{
                   flex: 1,
@@ -213,7 +235,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                 className="hg-pill-btn active"
                 style={{ height: 34, padding: '0 14px' }}
                 disabled={loading}
-                onClick={() => void handleGitHubConnect()}
+                onClick={() => void handleGitHostConnect()}
               >
                 {loading ? 'Connecting…' : 'Connect'}
               </button>
@@ -233,7 +255,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   disabled={loading}
                   onClick={() => {
                     setGhInput(preset.value);
-                    void handleGitHubConnect(preset.value);
+                    void handleGitHostConnect(preset.value);
                   }}
                 >
                   {preset.label}
@@ -263,13 +285,13 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   alignItems: 'center',
                   gap: 6,
                   fontSize: 11.5,
-                  color: ghToken.trim() ? 'var(--hg-emerald)' : 'var(--hg-text-muted)'
+                  color: activeHostToken.trim() ? 'var(--hg-emerald)' : 'var(--hg-text-muted)'
                 }}
               >
                 <span className="mono">{showTokenInput ? '▾' : '▸'}</span>
                 <span>
-                  Optional GitHub Token (5,000 req/hr)
-                  {ghToken.trim() ? ' · active in memory' : ''}
+                  Optional Host Token ({detectedHostOrigin})
+                  {activeHostToken.trim() ? ' · active in memory' : ''}
                 </span>
               </button>
               {showTokenInput && (
@@ -278,14 +300,17 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                     <input
                       type="password"
                       className="mono"
-                      aria-label="Optional GitHub Personal Access Token"
-                      value={ghToken}
-                      onChange={(e) => setGhToken(e.target.value)}
-                      placeholder="Personal access token (in-memory only)"
+                      aria-label={`Optional Personal Access Token for ${detectedHostOrigin}`}
+                      value={activeHostToken}
+                      onChange={(e) => {
+                        setHostToken(detectedHostOrigin, e.target.value);
+                        setTokenVersion((v) => v + 1);
+                      }}
+                      placeholder={`Access token scoped to ${detectedHostOrigin} (in-memory only)`}
                       autoComplete="off"
                       spellCheck={false}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') void handleGitHubConnect();
+                        if (e.key === 'Enter') void handleGitHostConnect();
                       }}
                       style={{
                         flex: 1,
@@ -298,21 +323,24 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                         outline: 'none'
                       }}
                     />
-                    {ghToken && (
+                    {activeHostToken && (
                       <button
                         type="button"
                         className="hg-pill-btn"
                         style={{ height: 32, padding: '0 10px', fontSize: 11.5 }}
-                        onClick={() => setGhToken('')}
+                        onClick={() => {
+                          clearHostToken(detectedHostOrigin);
+                          setTokenVersion((v) => v + 1);
+                        }}
                       >
                         Clear
                       </button>
                     )}
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--hg-text-muted)', lineHeight: 1.45 }}>
-                    Stays strictly in browser memory for this session—never persisted to{' '}
-                    <span className="mono">localStorage</span>, URL parameters, or console logs. Raises
-                    the GitHub REST API limit from 60 to 5,000 requests/hour.
+                    Stays strictly in browser memory for this session and is scoped exclusively to{' '}
+                    <span className="mono">{detectedHostOrigin}</span>—never persisted to{' '}
+                    <span className="mono">localStorage</span> or sent to any other host.
                   </div>
                 </div>
               )}

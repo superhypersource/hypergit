@@ -1,4 +1,22 @@
 import { detectLanguage, parseUnifiedDiff } from './engine.js';
+import {
+  clearAllHostTokens,
+  clearHostToken,
+  createForgejoAdapter,
+  createGitLabAdapter,
+  detectGitHostProvider,
+  formatHostNetworkError,
+  getHostToken,
+  normalizeHostOrigin,
+  parseGitNamespaceUrl,
+  parseGitRemoteUrl,
+  resolveHostToken,
+  setHostToken,
+  type GitHostAdapter,
+  type GitHostProvider,
+  type ParsedGitNamespace,
+  type ParsedGitRemote
+} from './gitHostAdapter.js';
 import type {
   BranchRef,
   CommitNode,
@@ -7,6 +25,22 @@ import type {
   DiffLine,
   RepoSnapshot
 } from './types.js';
+
+export {
+  clearAllHostTokens,
+  clearHostToken,
+  detectGitHostProvider,
+  formatHostNetworkError,
+  getHostToken,
+  normalizeHostOrigin,
+  parseGitNamespaceUrl,
+  parseGitRemoteUrl,
+  setHostToken,
+  type GitHostAdapter,
+  type GitHostProvider,
+  type ParsedGitNamespace,
+  type ParsedGitRemote
+};
 
 function relativeTimeFromIso(iso: string): string {
   const ts = Date.parse(iso);
@@ -221,7 +255,12 @@ async function fetchJson<T>(url: string, token?: string): Promise<T> {
     headers['If-None-Match'] = cached.etag;
   }
 
-  const res = await fetch(url, { headers });
+  let res: Response;
+  try {
+    res = await fetch(url, { headers });
+  } catch (err) {
+    throw formatHostNetworkError('github.com', 'github', err);
+  }
   if (res.status === 304 && cached) {
     return cached.data as T;
   }
@@ -250,17 +289,22 @@ async function fetchJson<T>(url: string, token?: string): Promise<T> {
 export async function connectGitHubOrg(orgInput: string, token?: string): Promise<RepoSnapshot[]> {
   const org = parseGitHubOrg(orgInput);
   if (!org) {
+    const remoteNs = parseGitNamespaceUrl(orgInput);
+    if (remoteNs && remoteNs.provider !== 'github') {
+      return connectGitOrg(orgInput, token);
+    }
     throw new Error('Enter a valid GitHub organization name or URL.');
   }
+  const resolvedToken = resolveHostToken('https://github.com', token);
   const list = await fetchJson<{ full_name: string }[]>(
     `https://api.github.com/users/${encodeURIComponent(org)}/repos?per_page=8&sort=updated`,
-    token
+    resolvedToken
   );
   if (!Array.isArray(list) || list.length === 0) {
     throw new Error(`No public repositories found for "${org}".`);
   }
   const snapshots = await Promise.all(
-    list.slice(0, 5).map((r) => connectGitHubRepo(r.full_name, token))
+    list.slice(0, 5).map((r) => connectGitHubRepo(r.full_name, resolvedToken))
   );
   return snapshots;
 }
@@ -271,15 +315,20 @@ export async function connectGitHubOrg(orgInput: string, token?: string): Promis
 export async function connectGitHubRepo(input: string, token?: string): Promise<RepoSnapshot> {
   const slug = parseGitHubSlug(input);
   if (!slug) {
+    const remote = parseGitRemoteUrl(input);
+    if (remote && remote.provider !== 'github') {
+      return connectGitRepo(input, token);
+    }
     throw new Error('Enter a valid GitHub slug (e.g. vitejs/vite) or repository URL.');
   }
 
+  const resolvedToken = resolveHostToken('https://github.com', token);
   const base = `https://api.github.com/repos/${encodeURIComponent(slug.owner)}/${encodeURIComponent(slug.repo)}`;
   const [repoMeta, ghBranches, ghCommits, ghPulls] = await Promise.all([
-    fetchJson<GhRepoMeta>(base, token),
-    fetchJson<GhBranch[]>(`${base}/branches?per_page=15`, token),
-    fetchJson<GhCommitListItem[]>(`${base}/commits?per_page=14`, token),
-    fetchJson<GhPull[]>(`${base}/pulls?state=open&per_page=5`, token).catch(() => [] as GhPull[])
+    fetchJson<GhRepoMeta>(base, resolvedToken),
+    fetchJson<GhBranch[]>(`${base}/branches?per_page=15`, resolvedToken),
+    fetchJson<GhCommitListItem[]>(`${base}/commits?per_page=14`, resolvedToken),
+    fetchJson<GhPull[]>(`${base}/pulls?state=open&per_page=5`, resolvedToken).catch(() => [] as GhPull[])
   ]);
 
   const branchRefsBySha = new Map<string, string[]>();
@@ -301,7 +350,7 @@ export async function connectGitHubRepo(input: string, token?: string): Promise<
   await Promise.all(
     ghCommits.slice(0, 1).map(async (c) => {
       try {
-        const detail = await fetchJson<GhCommitDetail>(`${base}/commits/${c.sha}`, token);
+        const detail = await fetchJson<GhCommitDetail>(`${base}/commits/${c.sha}`, resolvedToken);
         detailMap.set(c.sha, detail);
       } catch {
         // Non-fatal if an individual commit detail fails
@@ -390,6 +439,57 @@ export async function connectGitHubRepo(input: string, token?: string): Promise<
           comments: []
         }
   };
+}
+
+/**
+ * Forge-agnostic repository connector supporting GitHub, GitLab, Forgejo, and Gitea REST APIs.
+ * Tokens are strictly scoped by host origin and never sent to third-party hosts.
+ */
+export async function connectGitRepo(
+  input: string,
+  token?: string,
+  options?: { providerHint?: GitHostProvider }
+): Promise<RepoSnapshot> {
+  const remote = parseGitRemoteUrl(input, options);
+  if (!remote) {
+    throw new Error(
+      'Enter a valid repository URL (GitHub, GitLab, Forgejo, or Gitea) or owner/repo slug.'
+    );
+  }
+  const resolvedToken = resolveHostToken(remote.origin, token);
+  if (remote.provider === 'github' && remote.host === 'github.com') {
+    return connectGitHubRepo(`${remote.owner}/${remote.repo}`, resolvedToken);
+  }
+  const adapter =
+    remote.provider === 'gitlab'
+      ? createGitLabAdapter()
+      : createForgejoAdapter(remote.provider === 'gitea' ? 'gitea' : 'forgejo');
+  return adapter.connectRepo(remote, resolvedToken);
+}
+
+/**
+ * Forge-agnostic organization/group/user connector supporting GitHub, GitLab, Forgejo, and Gitea.
+ */
+export async function connectGitOrg(
+  orgInput: string,
+  token?: string,
+  options?: { providerHint?: GitHostProvider }
+): Promise<RepoSnapshot[]> {
+  const ns = parseGitNamespaceUrl(orgInput, options);
+  if (!ns) {
+    throw new Error(
+      'Enter a valid organization/group URL (GitHub, GitLab, Forgejo, or Gitea) or GitHub org name.'
+    );
+  }
+  const resolvedToken = resolveHostToken(ns.origin, token);
+  if (ns.provider === 'github' && ns.host === 'github.com') {
+    return connectGitHubOrg(ns.namespace, resolvedToken);
+  }
+  const adapter =
+    ns.provider === 'gitlab'
+      ? createGitLabAdapter()
+      : createForgejoAdapter(ns.provider === 'gitea' ? 'gitea' : 'forgejo');
+  return adapter.connectOrg(ns, resolvedToken);
 }
 
 // ---------------------------------------------------------------------------

@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
+  clearAllHostTokens,
   clearGitHubCache,
   connectGitHubOrg,
-  connectGitHubRepo
+  connectGitHubRepo,
+  connectGitRepo,
+  parseGitNamespaceUrl,
+  parseGitRemoteUrl,
+  setHostToken
 } from './gitBrowserConnector.js';
 
 interface RecordedCall {
@@ -294,5 +299,213 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
     await connectGitHubRepo('superhypersource/repo-21');
     const repo21Retry = calls.slice(115);
     assert.ok(repo21Retry.every((c) => Boolean(c.headers['if-none-match'])));
+  });
+});
+
+describe('forge-agnostic Git host adapters', () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    clearGitHubCache();
+    clearAllHostTokens();
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    clearGitHubCache();
+    clearAllHostTokens();
+  });
+
+  it('parses GitHub, GitLab (nested groups), Forgejo, Gitea, and SSH URLs', () => {
+    const gh = parseGitRemoteUrl('superhypersource/hypergit');
+    assert.equal(gh?.provider, 'github');
+    assert.equal(gh?.origin, 'https://github.com');
+    assert.equal(gh?.fullPath, 'superhypersource/hypergit');
+
+    const gl = parseGitRemoteUrl('https://gitlab.example.com/org/sub/service.git');
+    assert.equal(gl?.provider, 'gitlab');
+    assert.equal(gl?.origin, 'https://gitlab.example.com');
+    assert.equal(gl?.owner, 'org/sub');
+    assert.equal(gl?.repo, 'service');
+
+    const fg = parseGitRemoteUrl('https://codeberg.org/forge-org/app');
+    assert.equal(fg?.provider, 'forgejo');
+    assert.equal(fg?.origin, 'https://codeberg.org');
+
+    const ssh = parseGitRemoteUrl('git@gitea.internal:team/tool.git');
+    assert.equal(ssh?.provider, 'gitea');
+    assert.equal(ssh?.host, 'gitea.internal');
+    assert.equal(ssh?.fullPath, 'team/tool');
+
+    const ns = parseGitNamespaceUrl('https://gitlab.example.com/my-group');
+    assert.equal(ns?.provider, 'gitlab');
+    assert.equal(ns?.namespace, 'my-group');
+  });
+
+  it('connects to GitLab REST API v4 and isolates tokens strictly by host origin', async () => {
+    setHostToken('https://github.com', 'ghp_secret_should_never_leak');
+    setHostToken('https://gitlab.example.com', 'glpat_scoped_token');
+
+    const calls: RecordedCall[] = [];
+    globalThis.fetch = (async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const rawHeaders = (init?.headers ?? {}) as Record<string, string>;
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries(rawHeaders)) headers[k.toLowerCase()] = v;
+      calls.push({ url, headers });
+
+      if (url.endsWith('/api/v4/projects/team%2Fsub%2Fapp')) {
+        return new Response(
+          JSON.stringify({
+            name: 'app',
+            path_with_namespace: 'team/sub/app',
+            default_branch: 'main',
+            namespace: { full_path: 'team/sub' }
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/repository/branches')) {
+        return new Response(JSON.stringify([{ name: 'main', commit: { id: 'a'.repeat(40) } }]), {
+          status: 200
+        });
+      }
+      if (url.includes('/repository/commits?')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'a'.repeat(40),
+              parent_ids: [],
+              title: 'Initial GitLab commit',
+              message: 'Initial GitLab commit\n\nBody text',
+              author_name: 'Alice',
+              author_email: 'alice@example.com',
+              authored_date: new Date().toISOString()
+            }
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/merge_requests')) {
+        return new Response(
+          JSON.stringify([
+            {
+              iid: 7,
+              title: 'Add Forgejo support',
+              description: 'MR summary',
+              target_branch: 'main',
+              source_branch: 'feat/forge',
+              author: { username: 'alice' }
+            }
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/diff')) {
+        return new Response(
+          JSON.stringify([
+            {
+              old_path: 'src/index.ts',
+              new_path: 'src/index.ts',
+              diff: '@@ -1,1 +1,2 @@\n-const a = 1;\n+const a = 2;\n+const b = 3;'
+            }
+          ]),
+          { status: 200 }
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    }) as typeof fetch;
+
+    const snapshot = await connectGitRepo('https://gitlab.example.com/team/sub/app');
+    assert.equal(snapshot.id, 'gl:gitlab.example.com/team/sub/app');
+    assert.equal(snapshot.fullName, 'team/sub/app');
+    assert.equal(snapshot.pr.number, 7);
+    assert.equal(snapshot.commits[0].files.length, 1);
+    assert.equal(snapshot.commits[0].totalAdditions, 2);
+    assert.equal(snapshot.commits[0].totalDeletions, 1);
+
+    // Verify GitLab received only its own token and never the GitHub token
+    assert.ok(calls.length >= 4);
+    assert.ok(calls.every((c) => c.headers['private-token'] === 'glpat_scoped_token'));
+    assert.ok(calls.every((c) => c.headers['authorization'] === undefined));
+  });
+
+  it('connects to Forgejo/Gitea REST API v1 and never leaks GitHub tokens', async () => {
+    setHostToken('https://github.com', 'ghp_only_for_github');
+
+    const calls: RecordedCall[] = [];
+    globalThis.fetch = (async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const rawHeaders = (init?.headers ?? {}) as Record<string, string>;
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries(rawHeaders)) headers[k.toLowerCase()] = v;
+      calls.push({ url, headers });
+
+      if (url.endsWith('/api/v1/repos/libre/workbench')) {
+        return new Response(
+          JSON.stringify({
+            name: 'workbench',
+            full_name: 'libre/workbench',
+            default_branch: 'main',
+            owner: { login: 'libre' }
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/branches')) {
+        return new Response(JSON.stringify([{ name: 'main', commit: { id: 'b'.repeat(40) } }]), {
+          status: 200
+        });
+      }
+      if (url.includes('/commits?')) {
+        return new Response(
+          JSON.stringify([
+            {
+              sha: 'b'.repeat(40),
+              parents: [],
+              commit: {
+                message: 'Initial Forgejo commit',
+                author: { name: 'Bob', email: 'bob@codeberg.org', date: new Date().toISOString() }
+              },
+              author: { login: 'bob' }
+            }
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/pulls')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.endsWith('.diff')) {
+        return new Response(
+          'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,2 @@\n # Workbench\n+Offline ready\n',
+          { status: 200 }
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    }) as typeof fetch;
+
+    const snapshot = await connectGitRepo('https://codeberg.org/libre/workbench');
+    assert.equal(snapshot.id, 'forgejo:codeberg.org/libre/workbench');
+    assert.equal(snapshot.fullName, 'libre/workbench');
+    assert.equal(snapshot.commits[0].files[0].path, 'README.md');
+    assert.ok(calls.every((c) => c.headers['authorization'] === undefined));
+  });
+
+  it('surfaces an actionable CORS error when a self-hosted GitLab/Forgejo instance blocks browser fetch', async () => {
+    globalThis.fetch = (async () => {
+      throw new TypeError('Failed to fetch');
+    }) as typeof fetch;
+
+    await assert.rejects(
+      () => connectGitRepo('https://git.selfhosted.local/org/repo'),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.match(err.message, /CORS/i);
+        assert.match(err.message, /Access-Control-Allow-Origin/i);
+        assert.match(err.message, /Local \.git Folder|Local CLI Bridge/i);
+        return true;
+      }
+    );
   });
 });
