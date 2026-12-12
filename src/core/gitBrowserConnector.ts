@@ -859,6 +859,17 @@ export async function connectLocalGitFiles(
     }
   };
 
+  const treeCache = new Map<string, GitTreeItem[]>();
+  const loadTreeEntries = async (treeSha?: string): Promise<GitTreeItem[]> => {
+    if (!treeSha) return [];
+    const cached = treeCache.get(treeSha);
+    if (cached) return cached;
+    const obj = await loadObject(treeSha);
+    const items = obj && obj.type === 'tree' ? parseTreeEntries(obj.body) : [];
+    treeCache.set(treeSha, items);
+    return items;
+  };
+
   // Walk loose commit objects from branch tips
   const commitMap = new Map<string, ParsedCommitObj>();
   const queue: string[] = [headSha, ...branches.map((b) => b.sha)].filter(Boolean);
@@ -877,47 +888,132 @@ export async function connectLocalGitFiles(
     }
   }
 
-  const collectTreeFiles = async (
-    treeSha: string,
-    prefix = '',
+  interface ChangedTreeFile {
+    path: string;
+    newBlob?: string;
+    oldBlob?: string;
+  }
+
+  const isTreeMode = (mode: string): boolean => mode === '40000' || mode === '040000';
+
+  const diffTrees = async (
+    newTreeSha: string | undefined,
+    oldTreeSha: string | undefined,
+    prefix: string,
+    out: ChangedTreeFile[],
+    limit = 8,
     depth = 0,
-    ancestors = new Set<string>(),
-    out = new Map<string, string>()
-  ): Promise<Map<string, string>> => {
+    newAncestors = new Set<string>(),
+    oldAncestors = new Set<string>(),
+    visitedEntries = { count: 0 }
+  ): Promise<void> => {
+    if (out.length >= limit || newTreeSha === oldTreeSha) return;
     if (depth > maxTreeDepth) {
       truncationReasons.add(`tree depth limit (${maxTreeDepth}) reached`);
-      return out;
+      return;
     }
-    if (ancestors.has(treeSha)) {
-      truncationReasons.add(`cyclic Git tree SHA detected (${treeSha.slice(0, 7)})`);
-      return out;
+    if (newTreeSha && newAncestors.has(newTreeSha)) {
+      truncationReasons.add(`cyclic Git tree SHA detected (${newTreeSha.slice(0, 7)})`);
+      return;
     }
-    if (out.size >= maxTreeEntries) {
+    if (oldTreeSha && oldAncestors.has(oldTreeSha)) {
+      truncationReasons.add(`cyclic Git tree SHA detected (${oldTreeSha.slice(0, 7)})`);
+      return;
+    }
+    if (visitedEntries.count >= maxTreeEntries) {
       truncationReasons.add(`tree entry limit (${maxTreeEntries}) reached`);
-      return out;
+      return;
     }
 
-    const obj = await loadObject(treeSha);
-    if (!obj || obj.type !== 'tree') return out;
-
-    ancestors.add(treeSha);
+    if (newTreeSha) newAncestors.add(newTreeSha);
+    if (oldTreeSha) oldAncestors.add(oldTreeSha);
     try {
-      for (const item of parseTreeEntries(obj.body)) {
-        if (out.size >= maxTreeEntries) {
+      const [newItems, oldItems] = await Promise.all([
+        loadTreeEntries(newTreeSha),
+        loadTreeEntries(oldTreeSha)
+      ]);
+
+      const newByName = new Map<string, GitTreeItem>();
+      for (const item of newItems) newByName.set(item.name, item);
+
+      const oldByName = new Map<string, GitTreeItem>();
+      for (const item of oldItems) oldByName.set(item.name, item);
+
+      const names = new Set<string>([...newByName.keys(), ...oldByName.keys()]);
+      for (const name of names) {
+        if (out.length >= limit) return;
+        if (visitedEntries.count >= maxTreeEntries) {
           truncationReasons.add(`tree entry limit (${maxTreeEntries}) reached`);
-          break;
+          return;
         }
-        const fullPath = prefix ? `${prefix}/${item.name}` : item.name;
-        if (item.mode === '40000' || item.mode === '040000') {
-          await collectTreeFiles(item.sha, fullPath, depth + 1, ancestors, out);
+        visitedEntries.count += 1;
+
+        const newItem = newByName.get(name);
+        const oldItem = oldByName.get(name);
+        const newIsTree = newItem ? isTreeMode(newItem.mode) : false;
+        const oldIsTree = oldItem ? isTreeMode(oldItem.mode) : false;
+
+        if (newItem && oldItem && newItem.sha === oldItem.sha && newIsTree === oldIsTree) {
+          continue;
+        }
+
+        const fullPath = prefix ? `${prefix}/${name}` : name;
+        if (newIsTree && oldIsTree) {
+          await diffTrees(
+            newItem!.sha,
+            oldItem!.sha,
+            fullPath,
+            out,
+            limit,
+            depth + 1,
+            newAncestors,
+            oldAncestors,
+            visitedEntries
+          );
+        } else if (newIsTree && !oldIsTree) {
+          if (oldItem) {
+            out.push({ path: fullPath, oldBlob: oldItem.sha });
+            if (out.length >= limit) return;
+          }
+          await diffTrees(
+            newItem!.sha,
+            undefined,
+            fullPath,
+            out,
+            limit,
+            depth + 1,
+            newAncestors,
+            oldAncestors,
+            visitedEntries
+          );
+        } else if (!newIsTree && oldIsTree) {
+          if (newItem) {
+            out.push({ path: fullPath, newBlob: newItem.sha });
+            if (out.length >= limit) return;
+          }
+          await diffTrees(
+            undefined,
+            oldItem!.sha,
+            fullPath,
+            out,
+            limit,
+            depth + 1,
+            newAncestors,
+            oldAncestors,
+            visitedEntries
+          );
         } else {
-          out.set(fullPath, item.sha);
+          out.push({
+            path: fullPath,
+            newBlob: newItem?.sha,
+            oldBlob: oldItem?.sha
+          });
         }
       }
     } finally {
-      ancestors.delete(treeSha);
+      if (newTreeSha) newAncestors.delete(newTreeSha);
+      if (oldTreeSha) oldAncestors.delete(oldTreeSha);
     }
-    return out;
   };
 
   const readBlobText = async (blobSha: string): Promise<string> => {
@@ -943,16 +1039,11 @@ export async function connectLocalGitFiles(
     const files: DiffFile[] = [];
 
     if (idx < 6 && c.tree) {
-      const currentTree = await collectTreeFiles(c.tree);
       const parentTreeSha = c.parents[0] ? commitMap.get(c.parents[0])?.tree : undefined;
-      const parentTree = parentTreeSha ? await collectTreeFiles(parentTreeSha) : new Map<string, string>();
-      const allPaths = new Set([...currentTree.keys(), ...parentTree.keys()]);
+      const changedFiles: ChangedTreeFile[] = [];
+      await diffTrees(c.tree, parentTreeSha, '', changedFiles, 8);
 
-      for (const path of allPaths) {
-        if (files.length >= 8) break;
-        const newBlob = currentTree.get(path);
-        const oldBlob = parentTree.get(path);
-        if (newBlob === oldBlob) continue;
+      for (const { path, newBlob, oldBlob } of changedFiles) {
         const oldText = oldBlob ? await readBlobText(oldBlob) : '';
         const newText = newBlob ? await readBlobText(newBlob) : '';
         const diff = computeLineDiff(oldText, newText);
@@ -1140,10 +1231,26 @@ export async function readDirectoryPickerGitEntries(
   return out;
 }
 
-export async function connectLocalBridge(bridgeUrl: string): Promise<RepoSnapshot> {
+export async function connectLocalBridge(
+  bridgeUrl: string,
+  token?: string
+): Promise<RepoSnapshot> {
   const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
-  const res = await fetch(`${cleanUrl}/api/snapshot`);
+  const trimmedToken = token?.trim();
+  const headers: Record<string, string> = {};
+  if (trimmedToken) {
+    headers.Authorization = `Bearer ${trimmedToken}`;
+  }
+  const res = await fetch(`${cleanUrl}/api/snapshot`, { headers });
   if (!res.ok) {
+    if (res.status === 401) {
+      throw new Error('Unauthorized (HTTP 401): paste the bridge bearer token printed by hypergit bridge.');
+    }
+    if (res.status === 403) {
+      throw new Error(
+        'Origin rejected (HTTP 403): restart hypergit bridge with --allow-origin for this workbench URL.'
+      );
+    }
     throw new Error(`hypergit bridge returned HTTP ${res.status}`);
   }
   const snapshot = (await res.json()) as RepoSnapshot;

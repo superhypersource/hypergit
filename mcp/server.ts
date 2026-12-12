@@ -1,22 +1,14 @@
 #!/usr/bin/env node
+import type { Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { executeHyperAction } from '../src/core/engine.js';
 import type { ActionParams, HyperActionName } from '../src/core/types.js';
 import { createSnapshotLoader, type SnapshotLoader } from '../cli/gitLoader.js';
 
+export const MCP_PROTOCOL_VERSION = '2025-03-26';
 export const DEFAULT_MCP_MAX_CONCURRENT_CALLS = 4;
 export const DEFAULT_MCP_CALL_TIMEOUT_MS = 15_000;
-
-export interface McpServerOptions {
-  repoPath?: string;
-  demo?: boolean;
-  maxConcurrentCalls?: number;
-  callTimeoutMs?: number;
-  input?: NodeJS.ReadableStream;
-  output?: NodeJS.WritableStream;
-  snapshotLoader?: SnapshotLoader;
-}
 
 interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -24,6 +16,18 @@ interface JsonRpcRequest {
   method: string;
   params?: Record<string, unknown>;
 }
+
+export interface StartMcpServerOptions {
+  repoPath?: string;
+  demo?: boolean;
+  maxConcurrentCalls?: number;
+  callTimeoutMs?: number;
+  snapshotLoader?: SnapshotLoader;
+  input?: Readable;
+  output?: Writable;
+}
+
+export type McpServerOptions = StartMcpServerOptions;
 
 export const MCP_TOOL_DEFINITIONS = [
   {
@@ -92,7 +96,17 @@ const TOOL_TO_ACTION: Record<string, HyperActionName> = {
   hypergit_secret_check: 'secret_check'
 };
 
-export function startMcpServer(defaults: McpServerOptions = {}): void {
+function createSendMessage(output: Writable) {
+  return (msg: unknown): void => {
+    output.write(`${JSON.stringify(msg)}\n`);
+  };
+}
+
+function requestKey(id: string | number | null): string {
+  return JSON.stringify(id);
+}
+
+export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<void> {
   const snapshotLoader = defaults.snapshotLoader ?? createSnapshotLoader();
   const maxConcurrentCalls = Math.max(
     1,
@@ -104,12 +118,11 @@ export function startMcpServer(defaults: McpServerOptions = {}): void {
   );
   const input = defaults.input ?? process.stdin;
   const output = defaults.output ?? process.stdout;
-  const sendMessage = (msg: unknown): void => {
-    output.write(`${JSON.stringify(msg)}\n`);
-  };
-
-  let inFlightCalls = 0;
+  const sendMessage = createSendMessage(output);
   const rl = createInterface({ input, crlfDelay: Infinity });
+  const activeRequests = new Map<string, AbortController>();
+  const pendingTasks = new Set<Promise<void>>();
+  let inFlightCalls = 0;
 
   rl.on('line', (line) => {
     const trimmed = line.trim();
@@ -127,7 +140,39 @@ export function startMcpServer(defaults: McpServerOptions = {}): void {
       return;
     }
 
+    if (typeof req !== 'object' || req === null || Array.isArray(req)) {
+      sendMessage({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32600, message: 'Invalid Request' }
+      });
+      return;
+    }
+
+    if (req.jsonrpc !== '2.0' || typeof req.method !== 'string') {
+      sendMessage({
+        jsonrpc: '2.0',
+        id: req.id ?? null,
+        error: { code: -32600, message: 'Invalid JSON-RPC 2.0 request' }
+      });
+      return;
+    }
+
     if (req.method === 'notifications/initialized') {
+      return;
+    }
+
+    if (req.method === 'notifications/cancelled') {
+      const targetId = req.params?.requestId;
+      if (targetId !== undefined) {
+        const key = requestKey(targetId as string | number | null);
+        const controller = activeRequests.get(key);
+        if (controller) {
+          const reason = typeof req.params?.reason === 'string' ? req.params.reason : 'Request cancelled';
+          controller.abort(reason);
+          activeRequests.delete(key);
+        }
+      }
       return;
     }
 
@@ -136,8 +181,8 @@ export function startMcpServer(defaults: McpServerOptions = {}): void {
         jsonrpc: '2.0',
         id: req.id ?? null,
         result: {
-          protocolVersion: '2025-03-26',
-          capabilities: { tools: {} },
+          protocolVersion: MCP_PROTOCOL_VERSION,
+          capabilities: { tools: {}, logging: {} },
           serverInfo: {
             name: 'hypergit-mcp',
             version: '0.1.0',
@@ -145,6 +190,15 @@ export function startMcpServer(defaults: McpServerOptions = {}): void {
             license: 'AGPL-3.0-or-later'
           }
         }
+      });
+      return;
+    }
+
+    if (req.method === 'ping' || req.method === 'logging/setLevel') {
+      sendMessage({
+        jsonrpc: '2.0',
+        id: req.id ?? null,
+        result: {}
       });
       return;
     }
@@ -162,15 +216,13 @@ export function startMcpServer(defaults: McpServerOptions = {}): void {
       const toolName = String(req.params?.name ?? '');
       const toolArgs = (req.params?.arguments ?? {}) as Record<string, unknown>;
       const action = TOOL_TO_ACTION[toolName];
+      const requestId = req.id ?? null;
 
       if (!action) {
         sendMessage({
           jsonrpc: '2.0',
-          id: req.id ?? null,
-          result: {
-            isError: true,
-            content: [{ type: 'text', text: `Unknown MCP tool: ${toolName}` }]
-          }
+          id: requestId,
+          error: { code: -32602, message: `Unknown MCP tool: ${toolName}` }
         });
         return;
       }
@@ -186,8 +238,6 @@ export function startMcpServer(defaults: McpServerOptions = {}): void {
         verify: typeof toolArgs.verify === 'boolean' ? toolArgs.verify : undefined
       };
 
-      const requestId = req.id ?? null;
-
       if (inFlightCalls >= maxConcurrentCalls) {
         sendMessage({
           jsonrpc: '2.0',
@@ -200,18 +250,48 @@ export function startMcpServer(defaults: McpServerOptions = {}): void {
         return;
       }
 
+      const meta =
+        typeof req.params?._meta === 'object' &&
+        req.params._meta !== null &&
+        !Array.isArray(req.params._meta)
+          ? (req.params._meta as Record<string, unknown>)
+          : undefined;
+      const rawToken = meta?.progressToken;
+      const progressToken =
+        typeof rawToken === 'string' || (typeof rawToken === 'number' && Number.isFinite(rawToken))
+          ? rawToken
+          : undefined;
+
+      const key = requestKey(requestId);
+      const controller = new AbortController();
+      activeRequests.set(key, controller);
       inFlightCalls += 1;
       let settled = false;
 
-      const finish = (payload: unknown) => {
-        if (settled) return;
+      const releaseSlot = (): boolean => {
+        if (settled) return false;
         settled = true;
         clearTimeout(timer);
         inFlightCalls = Math.max(0, inFlightCalls - 1);
+        activeRequests.delete(key);
+        return true;
+      };
+
+      const finish = (payload: unknown): void => {
+        if (!releaseSlot()) return;
         sendMessage(payload);
       };
 
+      controller.signal.addEventListener(
+        'abort',
+        () => {
+          releaseSlot();
+        },
+        { once: true }
+      );
+
       const timer = setTimeout(() => {
+        if (settled) return;
         finish({
           jsonrpc: '2.0',
           id: requestId,
@@ -220,20 +300,45 @@ export function startMcpServer(defaults: McpServerOptions = {}): void {
             message: `Tool call "${toolName}" timed out after ${callTimeoutMs}ms`
           }
         });
+        controller.abort('Tool call timed out');
       }, callTimeoutMs);
 
-      void snapshotLoader
+      const emitProgress = (progress: number, total: number, message: string): void => {
+        if (progressToken === undefined || settled || controller.signal.aborted) return;
+        sendMessage({
+          jsonrpc: '2.0',
+          method: 'notifications/progress',
+          params: {
+            progressToken,
+            progress,
+            total,
+            message
+          }
+        });
+      };
+
+      emitProgress(0, 2, `Loading repository snapshot for ${toolName}`);
+
+      const task = snapshotLoader
         .load({
           repoPath: typeof toolArgs.repoPath === 'string' ? toolArgs.repoPath : defaults.repoPath,
           demo: typeof toolArgs.demo === 'boolean' ? toolArgs.demo : defaults.demo,
           stagedOnly: params.stagedOnly,
           base: params.base,
           head: params.head,
-          verify: params.verify
+          verify: params.verify,
+          signal: controller.signal
         })
         .then((snapshot) => {
-          if (settled) return;
+          if (settled || controller.signal.aborted) {
+            return;
+          }
+          emitProgress(1, 2, `Executing ${toolName}`);
           const result = executeHyperAction(snapshot, action, params);
+          if (settled || controller.signal.aborted) {
+            return;
+          }
+          emitProgress(2, 2, `Completed ${toolName}`);
           finish({
             jsonrpc: '2.0',
             id: requestId,
@@ -244,12 +349,24 @@ export function startMcpServer(defaults: McpServerOptions = {}): void {
           });
         })
         .catch((err: unknown) => {
+          if (settled || controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+            releaseSlot();
+            return;
+          }
           finish({
             jsonrpc: '2.0',
             id: requestId,
-            error: { code: -32603, message: (err as Error).message }
+            error: { code: -32603, message: err instanceof Error ? err.message : String(err) }
           });
+        })
+        .finally(() => {
+          releaseSlot();
         });
+
+      pendingTasks.add(task);
+      void task.finally(() => {
+        pendingTasks.delete(task);
+      });
       return;
     }
 
@@ -260,6 +377,18 @@ export function startMcpServer(defaults: McpServerOptions = {}): void {
         error: { code: -32601, message: `Method not found: ${req.method}` }
       });
     }
+  });
+
+  return new Promise<void>((resolveDone) => {
+    rl.once('close', () => {
+      void Promise.allSettled([...pendingTasks]).then(() => {
+        for (const controller of activeRequests.values()) {
+          controller.abort('Transport closed');
+        }
+        activeRequests.clear();
+        resolveDone();
+      });
+    });
   });
 }
 

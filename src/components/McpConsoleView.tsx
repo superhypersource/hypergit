@@ -10,6 +10,7 @@ interface McpConsoleViewProps {
   onSelectAction: (action: HyperActionName) => void;
   selectedSha: string;
   bridgeUrl?: string | null;
+  bridgeToken?: string;
   onBridgeStatusChange?: (status: 'live' | 'error') => void;
 }
 
@@ -52,6 +53,7 @@ export function McpConsoleView({
   onSelectAction,
   selectedSha,
   bridgeUrl,
+  bridgeToken,
   onBridgeStatusChange
 }: McpConsoleViewProps) {
   const [outputTab, setOutputTab] = useState<'tui' | 'mcp' | 'agents'>('mcp');
@@ -91,9 +93,14 @@ export function McpConsoleView({
     setLiveLoading(true);
     setBridgeError(null);
 
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (bridgeToken) {
+      headers.Authorization = `Bearer ${bridgeToken}`;
+    }
+
     void fetch(`${bridgeUrl}/api/action`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ action: selectedAction, params: actionParams }),
       signal: controller.signal
     })
@@ -120,7 +127,7 @@ export function McpConsoleView({
     return () => {
       controller.abort();
     };
-  }, [actionParams, bridgeUrl, onBridgeStatusChange, repo.id, runNonce, selectedAction]);
+  }, [actionParams, bridgeToken, bridgeUrl, onBridgeStatusChange, repo.id, runNonce, selectedAction]);
 
   const result = bridgeUrl && liveResult ? liveResult : localResult;
   const isLiveBridge = Boolean(bridgeUrl && liveResult && !bridgeError);

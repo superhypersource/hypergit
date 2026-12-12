@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -291,7 +291,9 @@ describe('hypergit CLI safety gates and diff loading', () => {
   });
 
   it('bridge server binds to 127.0.0.1 and serves /api/health, /api/action, and redacted /api/agent/review', async () => {
-    const server = startBridgeServer({ demo: true, port: 0, silent: true });
+    const testToken = 'test-bridge-session-token-0123456789abcdef';
+    const authHeaders = { Authorization: `Bearer ${testToken}` };
+    const server = startBridgeServer({ demo: true, port: 0, token: testToken, silent: true });
     try {
       await new Promise<void>((resolveReady) => {
         if (server.listening) resolveReady();
@@ -301,7 +303,7 @@ describe('hypergit CLI safety gates and diff loading', () => {
       assert.equal(address.address, '127.0.0.1');
       const baseUrl = `http://127.0.0.1:${address.port}`;
 
-      const healthRes = await fetch(`${baseUrl}/api/health`);
+      const healthRes = await fetch(`${baseUrl}/api/health`, { headers: authHeaders });
       assert.equal(healthRes.status, 200);
       const health = (await healthRes.json()) as { ok: boolean; host: string };
       assert.equal(health.ok, true);
@@ -309,7 +311,7 @@ describe('hypergit CLI safety gates and diff loading', () => {
 
       const actionRes = await fetch(`${baseUrl}/api/action`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'pr_review', params: {} })
       });
       assert.equal(actionRes.status, 200);
@@ -324,7 +326,7 @@ describe('hypergit CLI safety gates and diff loading', () => {
       const rawSecret = ['ghp_', 'BridgeTestSecretToken12345678'].join('');
       const reviewRes = await fetch(`${baseUrl}/api/agent/review`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           directive: `Audit token leak ${rawSecret} in mcp/server.ts`,
           file: 'mcp/server.ts',
@@ -346,6 +348,236 @@ describe('hypergit CLI safety gates and diff loading', () => {
       assert.ok(reviewData.comments.every((c) => c.role === 'agent' && Boolean(c.traceId)));
     } finally {
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    }
+  });
+});
+
+interface RunningBridge {
+  child: ChildProcess;
+  port: number;
+  token: string;
+  stop: () => Promise<void>;
+}
+
+async function startBridgeProcess(args: string[]): Promise<RunningBridge> {
+  const child = spawn(process.execPath, [cliEntry, 'bridge', '--port', '0', ...args], {
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+
+  let stdout = '';
+  let stderr = '';
+
+  const started = await new Promise<{ port: number; token: string }>((resolveStart, rejectStart) => {
+    const timeout = setTimeout(() => {
+      rejectStart(new Error(`Timed out waiting for bridge startup. stdout=${stdout} stderr=${stderr}`));
+    }, 10_000);
+
+    const checkReady = () => {
+      const portMatch = /listening on http:\/\/127\.0\.0\.1:(\d+)/.exec(stdout);
+      const tokenMatch = /Bridge token: ([0-9a-f]{64})/.exec(stdout);
+      if (portMatch && tokenMatch) {
+        clearTimeout(timeout);
+        resolveStart({ port: Number(portMatch[1]), token: tokenMatch[1] });
+      }
+    };
+
+    child.stdout?.on('data', (chunk) => {
+      stdout += String(chunk);
+      checkReady();
+    });
+    child.stderr?.on('data', (chunk) => {
+      stderr += String(chunk);
+    });
+    child.once('exit', (code) => {
+      clearTimeout(timeout);
+      rejectStart(new Error(`Bridge exited early with code ${code}. stdout=${stdout} stderr=${stderr}`));
+    });
+  });
+
+  const stop = async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGTERM');
+      await new Promise<void>((resolveExit) => {
+        child.once('exit', () => resolveExit());
+        setTimeout(() => {
+          if (child.exitCode === null && child.signalCode === null) {
+            child.kill('SIGKILL');
+          }
+          resolveExit();
+        }, 3000);
+      });
+    }
+  };
+
+  return { child, port: started.port, token: started.token, stop };
+}
+
+describe('hypergit bridge CORS allowlist and bearer token authentication', () => {
+  it('blocks untrusted origins with 403, enforces bearer token with 401, and allows trusted origin + valid token', async () => {
+    const repoDir = createTempRepo();
+    let bridge: RunningBridge | undefined;
+    try {
+      const marker = 'BRIDGE_MARKER_DIFF_VALUE';
+      writeFileSync(join(repoDir, 'marker.ts'), `export const marker = "${marker}";\n`);
+      git(repoDir, ['add', 'marker.ts']);
+      git(repoDir, ['commit', '-m', 'add marker commit']);
+
+      bridge = await startBridgeProcess(['--repo', repoDir]);
+      const baseUrl = `http://127.0.0.1:${bridge.port}`;
+
+      // 1. Untrusted Origin on GET /api/snapshot -> 403, no ACAO, Vary: Origin, no marker leak
+      const untrustedGet = await fetch(`${baseUrl}/api/snapshot`, {
+        method: 'GET',
+        headers: { Origin: 'https://untrusted.example' }
+      });
+      assert.equal(untrustedGet.status, 403);
+      const untrustedAcao = untrustedGet.headers.get('access-control-allow-origin') ?? '';
+      assert.equal(untrustedAcao, '');
+      assert.equal(untrustedGet.headers.get('vary'), 'Origin');
+      const untrustedBody = await untrustedGet.text();
+      assert.ok(!untrustedBody.includes(marker));
+
+      // 2. Untrusted Origin even with valid bearer token -> still 403
+      const untrustedWithToken = await fetch(`${baseUrl}/api/snapshot`, {
+        method: 'GET',
+        headers: {
+          Origin: 'https://untrusted.example',
+          Authorization: `Bearer ${bridge.token}`
+        }
+      });
+      assert.equal(untrustedWithToken.status, 403);
+      assert.equal(untrustedWithToken.headers.get('access-control-allow-origin'), null);
+
+      // 3. Untrusted Origin on OPTIONS preflight -> 403, no ACAO
+      const untrustedOptions = await fetch(`${baseUrl}/api/snapshot`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://untrusted.example' }
+      });
+      assert.equal(untrustedOptions.status, 403);
+      assert.equal(untrustedOptions.headers.get('access-control-allow-origin'), null);
+
+      // 4. Allowed Origin on OPTIONS preflight -> 204, echoed origin, Authorization allowed
+      const allowedOptions = await fetch(`${baseUrl}/api/snapshot`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'http://localhost:5173' }
+      });
+      assert.equal(allowedOptions.status, 204);
+      assert.equal(allowedOptions.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+      assert.equal(allowedOptions.headers.get('vary'), 'Origin');
+      assert.match(allowedOptions.headers.get('access-control-allow-headers') ?? '', /Authorization/i);
+
+      // 5. Allowed Origin without bearer token -> 401 on GET /api/snapshot and POST /api/action
+      const missingTokenGet = await fetch(`${baseUrl}/api/snapshot`, {
+        method: 'GET',
+        headers: { Origin: 'http://localhost:5173' }
+      });
+      assert.equal(missingTokenGet.status, 401);
+      assert.equal(missingTokenGet.headers.get('www-authenticate'), 'Bearer');
+      assert.ok(!(await missingTokenGet.text()).includes(marker));
+
+      const missingTokenPost = await fetch(`${baseUrl}/api/action`, {
+        method: 'POST',
+        headers: {
+          Origin: 'http://localhost:5173',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ action: 'inspect_repo', params: {} })
+      });
+      assert.equal(missingTokenPost.status, 401);
+
+      // 6. Wrong bearer token -> 401
+      const wrongTokenGet = await fetch(`${baseUrl}/api/snapshot`, {
+        method: 'GET',
+        headers: {
+          Origin: 'http://localhost:5173',
+          Authorization: 'Bearer wrong-token-value'
+        }
+      });
+      assert.equal(wrongTokenGet.status, 401);
+
+      // 7. Non-browser client without Origin header still requires bearer token
+      const noOriginNoToken = await fetch(`${baseUrl}/api/snapshot`);
+      assert.equal(noOriginNoToken.status, 401);
+
+      const noOriginWithToken = await fetch(`${baseUrl}/api/snapshot`, {
+        headers: { Authorization: `Bearer ${bridge.token}` }
+      });
+      assert.equal(noOriginWithToken.status, 200);
+      assert.equal(noOriginWithToken.headers.get('access-control-allow-origin'), null);
+
+      // 8. Allowed Origin + valid bearer token -> 200 on GET /api/snapshot and POST /api/action
+      const validGet = await fetch(`${baseUrl}/api/snapshot`, {
+        method: 'GET',
+        headers: {
+          Origin: 'http://localhost:5173',
+          Authorization: `Bearer ${bridge.token}`
+        }
+      });
+      assert.equal(validGet.status, 200);
+      assert.equal(validGet.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+      assert.equal(validGet.headers.get('vary'), 'Origin');
+      const snapshotJson = (await validGet.json()) as { commits: Array<{ subject: string }> };
+      assert.equal(snapshotJson.commits[0].subject, 'add marker commit');
+
+      const validPost = await fetch(`${baseUrl}/api/action`, {
+        method: 'POST',
+        headers: {
+          Origin: 'http://localhost:5173',
+          Authorization: `Bearer ${bridge.token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ action: 'inspect_repo', params: {} })
+      });
+      assert.equal(validPost.status, 200);
+      assert.equal(validPost.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+    } finally {
+      await bridge?.stop();
+      rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+
+  it('supports --allow-origin for custom workbench origins and rejects wildcard --allow-origin *', async () => {
+    const repoDir = createTempRepo();
+    let bridge: RunningBridge | undefined;
+    try {
+      writeFileSync(join(repoDir, 'README.md'), '# hello\n');
+      git(repoDir, ['add', 'README.md']);
+      git(repoDir, ['commit', '-m', 'init']);
+
+      // Wildcard --allow-origin must be rejected immediately
+      const wildcardRes = runCli(['bridge', '--repo', repoDir, '--port', '0', '--allow-origin', '*']);
+      assert.equal(wildcardRes.status, 1);
+      assert.match(wildcardRes.stderr, /wildcard/i);
+
+      // Custom origin is explicitly allowed while untrusted origins remain blocked
+      bridge = await startBridgeProcess([
+        '--repo',
+        repoDir,
+        '--allow-origin',
+        'http://localhost:8080'
+      ]);
+      const baseUrl = `http://127.0.0.1:${bridge.port}`;
+
+      const customAllowed = await fetch(`${baseUrl}/api/snapshot`, {
+        headers: {
+          Origin: 'http://localhost:8080',
+          Authorization: `Bearer ${bridge.token}`
+        }
+      });
+      assert.equal(customAllowed.status, 200);
+      assert.equal(customAllowed.headers.get('access-control-allow-origin'), 'http://localhost:8080');
+
+      const stillBlocked = await fetch(`${baseUrl}/api/snapshot`, {
+        headers: {
+          Origin: 'https://untrusted.example',
+          Authorization: `Bearer ${bridge.token}`
+        }
+      });
+      assert.equal(stillBlocked.status, 403);
+      assert.equal(stillBlocked.headers.get('access-control-allow-origin'), null);
+    } finally {
+      await bridge?.stop();
+      rmSync(repoDir, { recursive: true, force: true });
     }
   });
 });

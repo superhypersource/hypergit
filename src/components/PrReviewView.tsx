@@ -1,8 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  analyzeSecretRisk,
   DEFAULT_AGENT_MAX_ITERATIONS,
-  evaluatePrReview,
   redactSensitiveText,
   runBoundedAgentReview
 } from '../core/engine';
@@ -12,17 +10,21 @@ import type {
   ExecutionTrace,
   PrReviewComment,
   PrReviewReport,
-  RepoSnapshot
+  RepoSnapshot,
+  SecretScanReport
 } from '../core/types';
 import { PrIcon, ShieldIcon } from './Icons';
 
 interface PrReviewViewProps {
   repo: RepoSnapshot;
   headCommit: CommitNode;
+  secretReport: SecretScanReport;
+  report: PrReviewReport;
   secretRemediated: boolean;
   onToggleSecretRemediation: () => void;
   onRunCliPrReview: () => void;
   bridgeUrl?: string | null;
+  bridgeToken?: string;
   onBridgeStatusChange?: (status: 'live' | 'error') => void;
   onUpdateCheckResults?: (checkResults: RepoSnapshot['checkResults']) => void;
 }
@@ -30,10 +32,13 @@ interface PrReviewViewProps {
 export function PrReviewView({
   repo,
   headCommit,
+  secretReport,
+  report: propReport,
   secretRemediated,
   onToggleSecretRemediation,
   onRunCliPrReview,
   bridgeUrl,
+  bridgeToken,
   onBridgeStatusChange,
   onUpdateCheckResults
 }: PrReviewViewProps) {
@@ -60,31 +65,7 @@ export function PrReviewView({
     }
   }, [draftFile, headCommit.files]);
 
-  const effectiveCommit = useMemo(() => {
-    if (!secretRemediated) return headCommit;
-    return {
-      ...headCommit,
-      files: headCommit.files.map((f) => ({
-        ...f,
-        hunks: f.hunks.map((h) => ({
-          ...h,
-          lines: h.lines.filter((l) => !l.content.includes('DEV_RELAY_TOKEN'))
-        }))
-      }))
-    };
-  }, [headCommit, secretRemediated]);
-
-  const secretReport = useMemo(
-    () => analyzeSecretRisk(effectiveCommit.files, { commitSha: effectiveCommit.shortSha }),
-    [effectiveCommit]
-  );
-
-  const computedReport = useMemo(
-    () => evaluatePrReview(repo, effectiveCommit, secretReport),
-    [repo, effectiveCommit, secretReport]
-  );
-
-  const report = refreshedReport ?? computedReport;
+  const report = refreshedReport ?? propReport;
 
   const submitComment = async () => {
     const rawBody = draftBody.trim();
@@ -114,13 +95,17 @@ export function PrReviewView({
 
       if (bridgeUrl) {
         try {
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (bridgeToken) {
+            headers.Authorization = `Bearer ${bridgeToken}`;
+          }
           const res = await fetch(`${bridgeUrl}/api/agent/review`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify({
               directive: sanitizedDirective,
               file: draftFile,
-              rev: effectiveCommit.shortSha,
+              rev: headCommit.shortSha,
               maxIterations: DEFAULT_AGENT_MAX_ITERATIONS,
               verify: true
             })
@@ -134,24 +119,24 @@ export function PrReviewView({
           onBridgeStatusChange?.('error');
           const effectiveRepo: RepoSnapshot = {
             ...repo,
-            commits: [effectiveCommit, ...repo.commits.slice(1)]
+            commits: [headCommit, ...repo.commits.slice(1)]
           };
           agentResponse = runBoundedAgentReview(effectiveRepo, {
             directive: sanitizedDirective,
             file: draftFile,
-            rev: effectiveCommit.shortSha,
+            rev: headCommit.shortSha,
             maxIterations: DEFAULT_AGENT_MAX_ITERATIONS
           });
         }
       } else {
         const effectiveRepo: RepoSnapshot = {
           ...repo,
-          commits: [effectiveCommit, ...repo.commits.slice(1)]
+          commits: [headCommit, ...repo.commits.slice(1)]
         };
         agentResponse = runBoundedAgentReview(effectiveRepo, {
           directive: sanitizedDirective,
           file: draftFile,
-          rev: effectiveCommit.shortSha,
+          rev: headCommit.shortSha,
           maxIterations: DEFAULT_AGENT_MAX_ITERATIONS
         });
       }
