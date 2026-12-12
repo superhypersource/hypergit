@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react';
-import { GRAPH_COLORS, analyzeSecretRisk, computeGraphLanes } from '../core/engine';
+import { analyzeSecretRisk, computeGraphLanes, GRAPH_COLORS } from '../core/engine';
 import type { BranchRef, CommitNode, SecretScanReport } from '../core/types';
 import { BranchIcon } from './Icons';
 
@@ -27,7 +27,7 @@ export const BranchGraph = memo(function BranchGraph({
   onRunCliGraph,
   loading = false,
   error = null,
-  onRetry
+  onRetry,
 }: BranchGraphProps) {
   const { rows, maxLaneCount, svgWidth } = useMemo(() => {
     const computedRows = computeGraphLanes(commits);
@@ -36,7 +36,7 @@ export const BranchGraph = memo(function BranchGraph({
     return {
       rows: computedRows,
       maxLaneCount: computedMaxLaneCount,
-      svgWidth: computedSvgWidth
+      svgWidth: computedSvgWidth,
     };
   }, [commits]);
 
@@ -89,7 +89,7 @@ export const BranchGraph = memo(function BranchGraph({
                   height: 7,
                   borderRadius: '50%',
                   background: color,
-                  boxShadow: b.isHead ? `0 0 8px ${color}` : undefined
+                  boxShadow: b.isHead ? `0 0 8px ${color}` : undefined,
                 }}
               />
               <span>{b.name}</span>
@@ -111,7 +111,7 @@ export const BranchGraph = memo(function BranchGraph({
               padding: 24,
               color: 'var(--hg-cyan)',
               textAlign: 'center',
-              fontSize: 12
+              fontSize: 12,
             }}
           >
             Loading repository commits from GitHub…
@@ -130,7 +130,7 @@ export const BranchGraph = memo(function BranchGraph({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              gap: 10
+              gap: 10,
             }}
           >
             <span>{error}</span>
@@ -155,28 +155,26 @@ export const BranchGraph = memo(function BranchGraph({
           const cy = ROW_HEIGHT / 2;
 
           return (
-            <div
+            <button
               key={row.commit.sha}
-              role="button"
-              tabIndex={0}
+              type="button"
               className={`hg-graph-row ${isSelected ? 'selected' : ''}`}
               onClick={() => onSelectCommit(row.commit.sha)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onSelectCommit(row.commit.sha);
-                }
-              }}
             >
               <div className="hg-graph-svg-cell" style={{ width: svgWidth }}>
-                <svg width={svgWidth} height={ROW_HEIGHT} viewBox={`0 0 ${svgWidth} ${ROW_HEIGHT}`}>
+                <svg
+                  width={svgWidth}
+                  height={ROW_HEIGHT}
+                  viewBox={`0 0 ${svgWidth} ${ROW_HEIGHT}`}
+                  aria-hidden="true"
+                >
                   {/* Active vertical rails passing through */}
                   {row.activeLanes.map((tipSha, laneIdx) => {
                     if (!tipSha) return null;
                     const x = laneIdx * LANE_WIDTH + 12;
                     return (
                       <line
-                        key={`${row.commit.sha}-rail-${laneIdx}`}
+                        key={`${row.commit.sha}-rail-${tipSha}-${x}`}
                         x1={x}
                         y1={laneIdx === row.lane ? cy : 0}
                         x2={x}
@@ -279,7 +277,7 @@ export const BranchGraph = memo(function BranchGraph({
                   ))}
                 </div>
               </div>
-            </div>
+            </button>
           );
         })}
       </div>

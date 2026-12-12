@@ -3,11 +3,11 @@ name: Branch Cleanup
 on:
   schedule:
     # Weekly read-only audit on Mondays at 06:00 UTC.
-    - cron: '0 6 * * 1'
+    - cron: "0 6 * * 1"
   workflow_dispatch:
     inputs:
       delete_merged_branches:
-        description: 'Delete remote branches confirmed as fully merged into origin/main (false = read-only audit)'
+        description: "Delete remote branches confirmed as fully merged into origin/main (false = read-only audit)"
         required: false
         type: boolean
         default: false

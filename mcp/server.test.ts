@@ -16,7 +16,7 @@ const GIT_ENV = {
   GIT_AUTHOR_NAME: 'MCP Test Dev',
   GIT_AUTHOR_EMAIL: 'mcp-test@example.com',
   GIT_COMMITTER_NAME: 'MCP Test Dev',
-  GIT_COMMITTER_EMAIL: 'mcp-test@example.com'
+  GIT_COMMITTER_EMAIL: 'mcp-test@example.com',
 };
 
 function git(cwd: string, args: string[]): string {
@@ -24,7 +24,7 @@ function git(cwd: string, args: string[]): string {
     cwd,
     encoding: 'utf8',
     stdio: 'pipe',
-    env: GIT_ENV
+    env: GIT_ENV,
   }).trim();
 }
 
@@ -36,11 +36,13 @@ function createTempRepo(): string {
   return dir;
 }
 
-async function runStdioSession(requests: Array<string | Record<string, unknown>>): Promise<JsonRpcResponse[]> {
+async function runStdioSession(
+  requests: Array<string | Record<string, unknown>>,
+): Promise<JsonRpcResponse[]> {
   return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(process.execPath, [serverEntry], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: GIT_ENV
+      env: GIT_ENV,
     });
 
     const responses: JsonRpcResponse[] = [];
@@ -77,8 +79,8 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         jsonrpc: '2.0',
         id: 4,
         method: 'tools/call',
-        params: { name: 'hypergit_nonexistent', arguments: {} }
-      }
+        params: { name: 'hypergit_nonexistent', arguments: {} },
+      },
     ]);
 
     assert.equal(responses.length, 5);
@@ -87,7 +89,10 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
     assert.equal(responses[0].error?.code, -32700);
 
     // Initialize
-    const initResult = responses[1].result as { protocolVersion: string; serverInfo: { name: string } };
+    const initResult = responses[1].result as {
+      protocolVersion: string;
+      serverInfo: { name: string };
+    };
     assert.equal(responses[1].id, 1);
     assert.equal(initResult.serverInfo.name, 'hypergit-mcp');
 
@@ -108,7 +113,7 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
       'hypergit_stage',
       'hypergit_unstage',
       'hypergit_commit',
-      'hypergit_branch'
+      'hypergit_branch',
     ];
     for (const name of expectedTools) {
       const tool = listResult.tools.find((t) => t.name === name);
@@ -136,8 +141,8 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
       method: 'tools/call',
       params: {
         name: 'hypergit_secret_check',
-        arguments: { demo: true }
-      }
+        arguments: { demo: true },
+      },
     });
     const secretRes = secretResp?.result as {
       isError?: boolean;
@@ -154,8 +159,8 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
       method: 'tools/call',
       params: {
         name: 'hypergit_pr_review',
-        arguments: { demo: true }
-      }
+        arguments: { demo: true },
+      },
     });
     const prRes = prResp?.result as {
       isError?: boolean;
@@ -175,18 +180,29 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
       const { handleRequest } = createMcpRequestHandler();
 
       // Modify app.ts and inspect -> non-zero additions and deletions
-      writeFileSync(join(repoDir, 'app.ts'), 'export const v = 2;\nexport const keep = 2;\nexport const added = 3;\n');
+      writeFileSync(
+        join(repoDir, 'app.ts'),
+        'export const v = 2;\nexport const keep = 2;\nexport const added = 3;\n',
+      );
       const inspectBefore = await handleRequest({
         jsonrpc: '2.0',
         id: 1,
         method: 'tools/call',
-        params: { name: 'hypergit_inspect_repo', arguments: { repoPath: repoDir } }
+        params: { name: 'hypergit_inspect_repo', arguments: { repoPath: repoDir } },
       });
-      const beforeData = (inspectBefore?.result as {
+      const beforeRes = inspectBefore?.result as {
         structuredContent: {
-          data: { workingTree: Array<{ path: string; status: string; additions: number; deletions: number }> };
+          data: {
+            workingTree: Array<{
+              path: string;
+              status: string;
+              additions: number;
+              deletions: number;
+            }>;
+          };
         };
-      }).structuredContent.data;
+      };
+      const beforeData = beforeRes.structuredContent.data;
       assert.equal(beforeData.workingTree.length, 1);
       assert.equal(beforeData.workingTree[0].status, 'modified');
       assert.equal(beforeData.workingTree[0].additions, 2);
@@ -197,7 +213,7 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         jsonrpc: '2.0',
         id: 2,
         method: 'tools/call',
-        params: { name: 'hypergit_stage', arguments: { repoPath: repoDir, paths: ['app.ts'] } }
+        params: { name: 'hypergit_stage', arguments: { repoPath: repoDir, paths: ['app.ts'] } },
       });
       const stageResult = stageResp?.result as {
         isError?: boolean;
@@ -214,11 +230,14 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         jsonrpc: '2.0',
         id: 3,
         method: 'tools/call',
-        params: { name: 'hypergit_inspect_repo', arguments: { repoPath: repoDir } }
+        params: { name: 'hypergit_inspect_repo', arguments: { repoPath: repoDir } },
       });
-      const afterStageData = (inspectAfterStage?.result as {
-        structuredContent: { data: { workingTree: Array<{ status: string; additions: number; deletions: number }> } };
-      }).structuredContent.data;
+      const afterStageRes = inspectAfterStage?.result as {
+        structuredContent: {
+          data: { workingTree: Array<{ status: string; additions: number; deletions: number }> };
+        };
+      };
+      const afterStageData = afterStageRes.structuredContent.data;
       assert.equal(afterStageData.workingTree[0].status, 'staged');
       assert.equal(afterStageData.workingTree[0].additions, 2);
       assert.equal(afterStageData.workingTree[0].deletions, 1);
@@ -228,7 +247,7 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         jsonrpc: '2.0',
         id: 4,
         method: 'tools/call',
-        params: { name: 'hypergit_unstage', arguments: { repoPath: repoDir, paths: ['app.ts'] } }
+        params: { name: 'hypergit_unstage', arguments: { repoPath: repoDir, paths: ['app.ts'] } },
       });
       const unstageResult = unstageResp?.result as {
         isError?: boolean;
@@ -242,13 +261,16 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         jsonrpc: '2.0',
         id: 5,
         method: 'tools/call',
-        params: { name: 'hypergit_stage', arguments: { repoPath: repoDir, paths: ['app.ts'] } }
+        params: { name: 'hypergit_stage', arguments: { repoPath: repoDir, paths: ['app.ts'] } },
       });
       const commitResp = await handleRequest({
         jsonrpc: '2.0',
         id: 6,
         method: 'tools/call',
-        params: { name: 'hypergit_commit', arguments: { repoPath: repoDir, message: 'update app values' } }
+        params: {
+          name: 'hypergit_commit',
+          arguments: { repoPath: repoDir, message: 'update app values' },
+        },
       });
       const commitResult = commitResp?.result as {
         isError?: boolean;
@@ -266,14 +288,17 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         jsonrpc: '2.0',
         id: 7,
         method: 'tools/call',
-        params: { name: 'hypergit_stage', arguments: { repoPath: repoDir, paths: ['leak.ts'] } }
+        params: { name: 'hypergit_stage', arguments: { repoPath: repoDir, paths: ['leak.ts'] } },
       });
 
       const blockedCommitResp = await handleRequest({
         jsonrpc: '2.0',
         id: 8,
         method: 'tools/call',
-        params: { name: 'hypergit_commit', arguments: { repoPath: repoDir, message: 'leaky commit' } }
+        params: {
+          name: 'hypergit_commit',
+          arguments: { repoPath: repoDir, message: 'leaky commit' },
+        },
       });
       const blockedCommitRes = blockedCommitResp?.result as {
         isError?: boolean;
@@ -282,7 +307,11 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
           data: {
             ok: boolean;
             committed: boolean;
-            secretReport: { passed: boolean; criticalCount: number; findings: Array<{ redactedPreview: string }> };
+            secretReport: {
+              passed: boolean;
+              criticalCount: number;
+              findings: Array<{ redactedPreview: string }>;
+            };
           };
         };
       };
@@ -290,16 +319,27 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
       assert.equal(blockedCommitRes.structuredContent.data.committed, false);
       assert.equal(blockedCommitRes.structuredContent.data.secretReport.passed, false);
       assert.equal(blockedCommitRes.structuredContent.data.secretReport.criticalCount, 1);
-      assert.ok(blockedCommitRes.structuredContent.data.secretReport.findings[0].redactedPreview.includes('****'));
-      assert.ok(!JSON.stringify(blockedCommitResp).includes(fakeSecret), 'raw secret must never leak');
-      assert.equal(git(repoDir, ['rev-parse', 'HEAD']), headSha, 'HEAD must not advance on blocked commit');
+      assert.ok(
+        blockedCommitRes.structuredContent.data.secretReport.findings[0].redactedPreview.includes(
+          '****',
+        ),
+      );
+      assert.ok(
+        !JSON.stringify(blockedCommitResp).includes(fakeSecret),
+        'raw secret must never leak',
+      );
+      assert.equal(
+        git(repoDir, ['rev-parse', 'HEAD']),
+        headSha,
+        'HEAD must not advance on blocked commit',
+      );
 
       // Clean up staged secret file before branch tests
       await handleRequest({
         jsonrpc: '2.0',
         id: 9,
         method: 'tools/call',
-        params: { name: 'hypergit_unstage', arguments: { repoPath: repoDir, paths: ['leak.ts'] } }
+        params: { name: 'hypergit_unstage', arguments: { repoPath: repoDir, paths: ['leak.ts'] } },
       });
 
       // Branch create + checkout
@@ -309,8 +349,13 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         method: 'tools/call',
         params: {
           name: 'hypergit_branch',
-          arguments: { repoPath: repoDir, operation: 'create', name: 'feat/mcp-write', checkout: true }
-        }
+          arguments: {
+            repoPath: repoDir,
+            operation: 'create',
+            name: 'feat/mcp-write',
+            checkout: true,
+          },
+        },
       });
       const branchCreateRes = branchCreateResp?.result as {
         isError?: boolean;
@@ -326,10 +371,10 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         method: 'tools/call',
         params: {
           name: 'hypergit_branch',
-          arguments: { repoPath: repoDir, operation: 'checkout', name: 'main' }
-        }
+          arguments: { repoPath: repoDir, operation: 'checkout', name: 'main' },
+        },
       });
-      assert.notEqual((checkoutMain?.result as { isError?: boolean }).isError, true);
+      assert.notEqual((checkoutMain?.result as { isError?: boolean } | undefined)?.isError, true);
 
       const deleteBranch = await handleRequest({
         jsonrpc: '2.0',
@@ -337,10 +382,10 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         method: 'tools/call',
         params: {
           name: 'hypergit_branch',
-          arguments: { repoPath: repoDir, operation: 'delete', name: 'feat/mcp-write' }
-        }
+          arguments: { repoPath: repoDir, operation: 'delete', name: 'feat/mcp-write' },
+        },
       });
-      assert.notEqual((deleteBranch?.result as { isError?: boolean }).isError, true);
+      assert.notEqual((deleteBranch?.result as { isError?: boolean } | undefined)?.isError, true);
       assert.equal(git(repoDir, ['branch', '--list', 'feat/mcp-write']), '');
     } finally {
       rmSync(repoDir, { recursive: true, force: true });
@@ -361,36 +406,39 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         jsonrpc: '2.0',
         id: 20,
         method: 'tools/call',
-        params: { name: 'hypergit_stage', arguments: { demo: true, paths: ['seed.txt'] } }
+        params: { name: 'hypergit_stage', arguments: { demo: true, paths: ['seed.txt'] } },
       });
-      assert.equal((demoStage?.result as { isError?: boolean }).isError, true);
+      assert.equal((demoStage?.result as { isError?: boolean } | undefined)?.isError, true);
 
       // Reject missing required message on commit
       const missingMsg = await handleRequest({
         jsonrpc: '2.0',
         id: 21,
         method: 'tools/call',
-        params: { name: 'hypergit_commit', arguments: { repoPath: repoDir } }
+        params: { name: 'hypergit_commit', arguments: { repoPath: repoDir } },
       });
-      assert.equal((missingMsg?.result as { isError?: boolean }).isError, true);
+      assert.equal((missingMsg?.result as { isError?: boolean } | undefined)?.isError, true);
 
       // Reject leading dash in path
       const dashPath = await handleRequest({
         jsonrpc: '2.0',
         id: 22,
         method: 'tools/call',
-        params: { name: 'hypergit_stage', arguments: { repoPath: repoDir, paths: ['-all'] } }
+        params: { name: 'hypergit_stage', arguments: { repoPath: repoDir, paths: ['-all'] } },
       });
-      assert.equal((dashPath?.result as { isError?: boolean }).isError, true);
+      assert.equal((dashPath?.result as { isError?: boolean } | undefined)?.isError, true);
 
       // Reject path escaping repo root
       const escapePath = await handleRequest({
         jsonrpc: '2.0',
         id: 23,
         method: 'tools/call',
-        params: { name: 'hypergit_stage', arguments: { repoPath: repoDir, paths: ['../outside.txt'] } }
+        params: {
+          name: 'hypergit_stage',
+          arguments: { repoPath: repoDir, paths: ['../outside.txt'] },
+        },
       });
-      assert.equal((escapePath?.result as { isError?: boolean }).isError, true);
+      assert.equal((escapePath?.result as { isError?: boolean } | undefined)?.isError, true);
 
       // Reject leading dash in branch name
       const dashBranch = await handleRequest({
@@ -399,10 +447,10 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         method: 'tools/call',
         params: {
           name: 'hypergit_branch',
-          arguments: { repoPath: repoDir, operation: 'create', name: '-bad-branch' }
-        }
+          arguments: { repoPath: repoDir, operation: 'create', name: '-bad-branch' },
+        },
       });
-      assert.equal((dashBranch?.result as { isError?: boolean }).isError, true);
+      assert.equal((dashBranch?.result as { isError?: boolean } | undefined)?.isError, true);
     } finally {
       rmSync(repoDir, { recursive: true, force: true });
     }
@@ -430,13 +478,16 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         method: 'tools/call',
         params: {
           name: 'hypergit_visual_diff',
-          arguments: { repoPath: repoDir, rev: oldSha.slice(0, 7) }
-        }
+          arguments: { repoPath: repoDir, rev: oldSha.slice(0, 7) },
+        },
       });
       const diffRes = diffResp?.result as {
         isError?: boolean;
         structuredContent: {
-          data: { commit: { sha: string; subject: string }; files: Array<{ path: string; additions: number }> };
+          data: {
+            commit: { sha: string; subject: string };
+            files: Array<{ path: string; additions: number }>;
+          };
         };
       };
       assert.notEqual(diffRes.isError, true);
@@ -452,12 +503,13 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         method: 'tools/call',
         params: {
           name: 'hypergit_branch_graph',
-          arguments: { repoPath: repoDir, limit: 15 }
-        }
+          arguments: { repoPath: repoDir, limit: 15 },
+        },
       });
-      const graphNodes = (graphResp?.result as {
+      const graphRes = graphResp?.result as {
         structuredContent: { data: { nodes: unknown[] } };
-      }).structuredContent.data.nodes;
+      };
+      const graphNodes = graphRes.structuredContent.data.nodes;
       assert.equal(graphNodes.length, 15);
 
       // Add passing package.json typecheck script and run pr_review -> gate-ts passes
@@ -466,8 +518,8 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         JSON.stringify({
           name: 'temp-ts-repo',
           license: 'MIT',
-          scripts: { typecheck: 'node -e "process.exit(0)"' }
-        })
+          scripts: { typecheck: 'node -e "process.exit(0)"' },
+        }),
       );
       git(repoDir, ['add', 'package.json']);
       git(repoDir, ['commit', '-m', 'add passing typecheck']);
@@ -476,7 +528,7 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         jsonrpc: '2.0',
         id: 32,
         method: 'tools/call',
-        params: { name: 'hypergit_pr_review', arguments: { repoPath: repoDir } }
+        params: { name: 'hypergit_pr_review', arguments: { repoPath: repoDir } },
       });
       const passPrRes = passPrResp?.result as {
         isError?: boolean;
@@ -499,8 +551,10 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         JSON.stringify({
           name: 'temp-ts-repo',
           license: 'MIT',
-          scripts: { typecheck: 'node -e "console.error(\'TS2322 type mismatch\'); process.exit(1)"' }
-        })
+          scripts: {
+            typecheck: 'node -e "console.error(\'TS2322 type mismatch\'); process.exit(1)"',
+          },
+        }),
       );
       git(repoDir, ['add', 'package.json']);
       git(repoDir, ['commit', '-m', 'break typecheck']);
@@ -509,7 +563,7 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         jsonrpc: '2.0',
         id: 33,
         method: 'tools/call',
-        params: { name: 'hypergit_pr_review', arguments: { repoPath: repoDir } }
+        params: { name: 'hypergit_pr_review', arguments: { repoPath: repoDir } },
       });
       const failPrRes = failPrResp?.result as {
         isError?: boolean;
@@ -532,8 +586,8 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         JSON.stringify({
           name: 'temp-ts-repo',
           license: 'MIT',
-          scripts: { typecheck: 'node -e "setTimeout(() => {}, 10000)"' }
-        })
+          scripts: { typecheck: 'node -e "setTimeout(() => {}, 10000)"' },
+        }),
       );
       git(repoDir, ['add', 'package.json']);
       git(repoDir, ['commit', '-m', 'slow typecheck']);
@@ -545,7 +599,7 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
           jsonrpc: '2.0',
           id: 34,
           method: 'tools/call',
-          params: { name: 'hypergit_pr_review', arguments: { repoPath: repoDir } }
+          params: { name: 'hypergit_pr_review', arguments: { repoPath: repoDir } },
         });
         const timeoutPrRes = timeoutPrResp?.result as {
           isError?: boolean;
@@ -554,7 +608,9 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
           };
         };
         assert.equal(timeoutPrRes.isError, true);
-        const timeoutGate = timeoutPrRes.structuredContent.data.gates.find((g) => g.id === 'gate-ts');
+        const timeoutGate = timeoutPrRes.structuredContent.data.gates.find(
+          (g) => g.id === 'gate-ts',
+        );
         assert.equal(timeoutGate?.status, 'fail');
         assert.match(timeoutGate?.detail ?? '', /timed out/i);
       } finally {
@@ -580,12 +636,12 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
           'name = "temp_rust_gate"',
           'version = "0.1.0"',
           'edition = "2021"',
-          'license = "MIT"'
-        ].join('\n')
+          'license = "MIT"',
+        ].join('\n'),
       );
       writeFileSync(
         join(repoDir, 'src', 'lib.rs'),
-        '#[test]\nfn it_works() { assert_eq!(2 + 2, 4); }\n'
+        '#[test]\nfn it_works() { assert_eq!(2 + 2, 4); }\n',
       );
       git(repoDir, ['add', 'Cargo.toml', 'src/lib.rs']);
       git(repoDir, ['commit', '-m', 'add rust crate']);
@@ -595,7 +651,7 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         jsonrpc: '2.0',
         id: 40,
         method: 'tools/call',
-        params: { name: 'hypergit_pr_review', arguments: { repoPath: repoDir } }
+        params: { name: 'hypergit_pr_review', arguments: { repoPath: repoDir } },
       });
       const prRes = prResp?.result as {
         isError?: boolean;

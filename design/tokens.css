@@ -32,8 +32,10 @@
   --hg-violet: #a78bfa;
   --hg-violet-soft: rgba(167, 139, 250, 0.13);
 
-  --hg-font-sans: 'Inter', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --hg-font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --hg-font-sans: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --hg-font-mono:
+    "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas,
+    monospace;
 
   --hg-radius-xs: 3px;
   --hg-radius-sm: 5px;

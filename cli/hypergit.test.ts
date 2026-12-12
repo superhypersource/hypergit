@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -12,12 +12,12 @@ const cliEntry = resolve(currentDir, 'hypergit.js');
 function runCli(args: string[], env?: Record<string, string>) {
   const res = spawnSync(process.execPath, [cliEntry, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, ...env }
+    env: { ...process.env, ...env },
   });
   return {
     status: res.status,
     stdout: res.stdout ?? '',
-    stderr: res.stderr ?? ''
+    stderr: res.stderr ?? '',
   };
 }
 
@@ -30,8 +30,8 @@ function git(cwd: string, args: string[]) {
       GIT_AUTHOR_NAME: 'Test Dev',
       GIT_AUTHOR_EMAIL: 'test@example.com',
       GIT_COMMITTER_NAME: 'Test Dev',
-      GIT_COMMITTER_EMAIL: 'test@example.com'
-    }
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    },
   });
 }
 
@@ -46,7 +46,11 @@ describe('hypergit CLI safety gates and diff loading', () => {
     const res = runCli(['secret-check', '--demo', '--json']);
     assert.equal(res.status, 1, `expected exit code 1, got ${res.status}; stderr=${res.stderr}`);
     const parsed = JSON.parse(res.stdout) as {
-      data: { passed: boolean; criticalCount: number; findings: Array<{ redactedPreview: string }> };
+      data: {
+        passed: boolean;
+        criticalCount: number;
+        findings: Array<{ redactedPreview: string }>;
+      };
     };
     assert.equal(parsed.data.passed, false);
     assert.ok(parsed.data.criticalCount >= 1);
@@ -104,7 +108,7 @@ describe('hypergit CLI safety gates and diff loading', () => {
     try {
       writeFileSync(
         join(repoDir, 'LICENSE'),
-        'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy.\n'
+        'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy.\n',
       );
       writeFileSync(join(repoDir, 'index.ts'), 'export const v = 1;\n');
       git(repoDir, ['add', 'LICENSE', 'index.ts']);
@@ -123,8 +127,21 @@ describe('hypergit CLI safety gates and diff loading', () => {
       git(repoDir, ['add', 'docs.md']);
       git(repoDir, ['commit', '-m', 'commit 2 clean docs']);
 
-      const res = runCli(['pr-review', '--repo', repoDir, '--base', 'main', '--head', 'HEAD', '--json']);
-      assert.equal(res.status, 1, `expected exit 1 on secret in earlier range commit, stderr=${res.stderr}`);
+      const res = runCli([
+        'pr-review',
+        '--repo',
+        repoDir,
+        '--base',
+        'main',
+        '--head',
+        'HEAD',
+        '--json',
+      ]);
+      assert.equal(
+        res.status,
+        1,
+        `expected exit 1 on secret in earlier range commit, stderr=${res.stderr}`,
+      );
       const parsed = JSON.parse(res.stdout) as {
         data: {
           baseRef: string;
@@ -189,10 +206,9 @@ describe('hypergit CLI safety gates and diff loading', () => {
       assert.ok(parsed.data.scannedLines > repeats);
 
       // Enforcing a smaller diff byte limit must fail closed with exit 1 and a clear size error.
-      const failClosed = runCli(
-        ['secret-check', '--repo', repoDir, '--staged', '--json'],
-        { HYPERGIT_MAX_DIFF_BYTES: String(256 * 1024) }
-      );
+      const failClosed = runCli(['secret-check', '--repo', repoDir, '--staged', '--json'], {
+        HYPERGIT_MAX_DIFF_BYTES: String(256 * 1024),
+      });
       assert.equal(failClosed.status, 1);
       assert.match(failClosed.stderr, /exceeded limit/i);
     } finally {
@@ -211,11 +227,21 @@ describe('hypergit CLI safety gates and diff loading', () => {
       git(repoDir, ['commit', '-m', 'init']);
 
       // Modify file and check inspect reports non-zero additions and deletions
-      writeFileSync(join(repoDir, 'mod.ts'), 'export const a = 10;\nexport const b = 2;\nexport const c = 3;\n');
+      writeFileSync(
+        join(repoDir, 'mod.ts'),
+        'export const a = 10;\nexport const b = 2;\nexport const c = 3;\n',
+      );
       const inspectDirty = runCli(['inspect', '--repo', repoDir, '--json']);
       assert.equal(inspectDirty.status, 0);
       const dirtyParsed = JSON.parse(inspectDirty.stdout) as {
-        data: { workingTree: Array<{ path: string; status: string; additions: number; deletions: number }> };
+        data: {
+          workingTree: Array<{
+            path: string;
+            status: string;
+            additions: number;
+            deletions: number;
+          }>;
+        };
       };
       assert.equal(dirtyParsed.data.workingTree[0].path, 'mod.ts');
       assert.equal(dirtyParsed.data.workingTree[0].additions, 2);
@@ -225,7 +251,11 @@ describe('hypergit CLI safety gates and diff loading', () => {
       const stageRes = runCli(['stage', 'mod.ts', '--repo', repoDir, '--json']);
       assert.equal(stageRes.status, 0, `stage failed: ${stageRes.stdout} ${stageRes.stderr}`);
       const unstageRes = runCli(['unstage', 'mod.ts', '--repo', repoDir, '--json']);
-      assert.equal(unstageRes.status, 0, `unstage failed: ${unstageRes.stdout} ${unstageRes.stderr}`);
+      assert.equal(
+        unstageRes.status,
+        0,
+        `unstage failed: ${unstageRes.stdout} ${unstageRes.stderr}`,
+      );
       const restageRes = runCli(['stage', 'mod.ts', '--repo', repoDir, '--json']);
       assert.equal(restageRes.status, 0);
       const commitRes = runCli(['commit', '-m', 'cli clean commit', '--repo', repoDir, '--json']);
@@ -242,7 +272,10 @@ describe('hypergit CLI safety gates and diff loading', () => {
       assert.equal(runCli(['stage', 'creds.ts', '--repo', repoDir, '--json']).status, 0);
       const blockedCommit = runCli(['commit', '-m', 'bad commit', '--repo', repoDir, '--json']);
       assert.equal(blockedCommit.status, 1);
-      assert.ok(!blockedCommit.stdout.includes(fakeAws), 'raw secret must not appear in CLI output');
+      assert.ok(
+        !blockedCommit.stdout.includes(fakeAws),
+        'raw secret must not appear in CLI output',
+      );
       const blockedParsed = JSON.parse(blockedCommit.stdout) as {
         data: { committed: boolean; secretReport: { passed: boolean } };
       };
@@ -268,8 +301,8 @@ describe('hypergit CLI safety gates and diff loading', () => {
         JSON.stringify({
           name: 'cli-gate-test',
           license: 'MIT',
-          scripts: { typecheck: 'node -e "process.exit(0)"' }
-        })
+          scripts: { typecheck: 'node -e "process.exit(0)"' },
+        }),
       );
       git(repoDir, ['add', 'package.json']);
       git(repoDir, ['commit', '-m', 'add package.json']);
@@ -277,7 +310,10 @@ describe('hypergit CLI safety gates and diff loading', () => {
       const prRes = runCli(['pr-review', '--repo', repoDir, '--json']);
       assert.equal(prRes.status, 0, `pr-review failed: ${prRes.stdout} ${prRes.stderr}`);
       const prParsed = JSON.parse(prRes.stdout) as {
-        data: { mergeable: boolean; gates: Array<{ id: string; status: string; durationMs: number }> };
+        data: {
+          mergeable: boolean;
+          gates: Array<{ id: string; status: string; durationMs: number }>;
+        };
       };
       assert.equal(prParsed.data.mergeable, true);
       const tsGate = prParsed.data.gates.find((g) => g.id === 'gate-ts');
@@ -298,38 +334,44 @@ interface RunningBridge {
 
 async function startBridgeProcess(args: string[]): Promise<RunningBridge> {
   const child = spawn(process.execPath, [cliEntry, 'bridge', '--port', '0', ...args], {
-    stdio: ['ignore', 'pipe', 'pipe']
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
 
   let stdout = '';
   let stderr = '';
 
-  const started = await new Promise<{ port: number; token: string }>((resolveStart, rejectStart) => {
-    const timeout = setTimeout(() => {
-      rejectStart(new Error(`Timed out waiting for bridge startup. stdout=${stdout} stderr=${stderr}`));
-    }, 10_000);
+  const started = await new Promise<{ port: number; token: string }>(
+    (resolveStart, rejectStart) => {
+      const timeout = setTimeout(() => {
+        rejectStart(
+          new Error(`Timed out waiting for bridge startup. stdout=${stdout} stderr=${stderr}`),
+        );
+      }, 10_000);
 
-    const checkReady = () => {
-      const portMatch = /listening on http:\/\/127\.0\.0\.1:(\d+)/.exec(stdout);
-      const tokenMatch = /Bridge token: ([0-9a-f]{64})/.exec(stdout);
-      if (portMatch && tokenMatch) {
+      const checkReady = () => {
+        const portMatch = /listening on http:\/\/127\.0\.0\.1:(\d+)/.exec(stdout);
+        const tokenMatch = /Bridge token: ([0-9a-f]{64})/.exec(stdout);
+        if (portMatch && tokenMatch) {
+          clearTimeout(timeout);
+          resolveStart({ port: Number(portMatch[1]), token: tokenMatch[1] });
+        }
+      };
+
+      child.stdout?.on('data', (chunk) => {
+        stdout += String(chunk);
+        checkReady();
+      });
+      child.stderr?.on('data', (chunk) => {
+        stderr += String(chunk);
+      });
+      child.once('exit', (code) => {
         clearTimeout(timeout);
-        resolveStart({ port: Number(portMatch[1]), token: tokenMatch[1] });
-      }
-    };
-
-    child.stdout?.on('data', (chunk) => {
-      stdout += String(chunk);
-      checkReady();
-    });
-    child.stderr?.on('data', (chunk) => {
-      stderr += String(chunk);
-    });
-    child.once('exit', (code) => {
-      clearTimeout(timeout);
-      rejectStart(new Error(`Bridge exited early with code ${code}. stdout=${stdout} stderr=${stderr}`));
-    });
-  });
+        rejectStart(
+          new Error(`Bridge exited early with code ${code}. stdout=${stdout} stderr=${stderr}`),
+        );
+      });
+    },
+  );
 
   const stop = async () => {
     if (child.exitCode === null && child.signalCode === null) {
@@ -365,7 +407,7 @@ describe('hypergit bridge CORS allowlist and bearer token authentication', () =>
       // 1. Untrusted Origin on GET /api/snapshot -> 403, no ACAO, Vary: Origin, no marker leak
       const untrustedGet = await fetch(`${baseUrl}/api/snapshot`, {
         method: 'GET',
-        headers: { Origin: 'https://untrusted.example' }
+        headers: { Origin: 'https://untrusted.example' },
       });
       assert.equal(untrustedGet.status, 403);
       const untrustedAcao = untrustedGet.headers.get('access-control-allow-origin') ?? '';
@@ -379,8 +421,8 @@ describe('hypergit bridge CORS allowlist and bearer token authentication', () =>
         method: 'GET',
         headers: {
           Origin: 'https://untrusted.example',
-          Authorization: `Bearer ${bridge.token}`
-        }
+          Authorization: `Bearer ${bridge.token}`,
+        },
       });
       assert.equal(untrustedWithToken.status, 403);
       assert.equal(untrustedWithToken.headers.get('access-control-allow-origin'), null);
@@ -388,7 +430,7 @@ describe('hypergit bridge CORS allowlist and bearer token authentication', () =>
       // 3. Untrusted Origin on OPTIONS preflight -> 403, no ACAO
       const untrustedOptions = await fetch(`${baseUrl}/api/snapshot`, {
         method: 'OPTIONS',
-        headers: { Origin: 'https://untrusted.example' }
+        headers: { Origin: 'https://untrusted.example' },
       });
       assert.equal(untrustedOptions.status, 403);
       assert.equal(untrustedOptions.headers.get('access-control-allow-origin'), null);
@@ -396,17 +438,23 @@ describe('hypergit bridge CORS allowlist and bearer token authentication', () =>
       // 4. Allowed Origin on OPTIONS preflight -> 204, echoed origin, Authorization allowed
       const allowedOptions = await fetch(`${baseUrl}/api/snapshot`, {
         method: 'OPTIONS',
-        headers: { Origin: 'http://localhost:5173' }
+        headers: { Origin: 'http://localhost:5173' },
       });
       assert.equal(allowedOptions.status, 204);
-      assert.equal(allowedOptions.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+      assert.equal(
+        allowedOptions.headers.get('access-control-allow-origin'),
+        'http://localhost:5173',
+      );
       assert.equal(allowedOptions.headers.get('vary'), 'Origin');
-      assert.match(allowedOptions.headers.get('access-control-allow-headers') ?? '', /Authorization/i);
+      assert.match(
+        allowedOptions.headers.get('access-control-allow-headers') ?? '',
+        /Authorization/i,
+      );
 
       // 5. Allowed Origin without bearer token -> 401 on GET /api/snapshot and POST /api/action
       const missingTokenGet = await fetch(`${baseUrl}/api/snapshot`, {
         method: 'GET',
-        headers: { Origin: 'http://localhost:5173' }
+        headers: { Origin: 'http://localhost:5173' },
       });
       assert.equal(missingTokenGet.status, 401);
       assert.equal(missingTokenGet.headers.get('www-authenticate'), 'Bearer');
@@ -416,9 +464,9 @@ describe('hypergit bridge CORS allowlist and bearer token authentication', () =>
         method: 'POST',
         headers: {
           Origin: 'http://localhost:5173',
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ action: 'inspect_repo', params: {} })
+        body: JSON.stringify({ action: 'inspect_repo', params: {} }),
       });
       assert.equal(missingTokenPost.status, 401);
 
@@ -427,8 +475,8 @@ describe('hypergit bridge CORS allowlist and bearer token authentication', () =>
         method: 'GET',
         headers: {
           Origin: 'http://localhost:5173',
-          Authorization: 'Bearer wrong-token-value'
-        }
+          Authorization: 'Bearer wrong-token-value',
+        },
       });
       assert.equal(wrongTokenGet.status, 401);
 
@@ -437,7 +485,7 @@ describe('hypergit bridge CORS allowlist and bearer token authentication', () =>
       assert.equal(noOriginNoToken.status, 401);
 
       const noOriginWithToken = await fetch(`${baseUrl}/api/snapshot`, {
-        headers: { Authorization: `Bearer ${bridge.token}` }
+        headers: { Authorization: `Bearer ${bridge.token}` },
       });
       assert.equal(noOriginWithToken.status, 200);
       assert.equal(noOriginWithToken.headers.get('access-control-allow-origin'), null);
@@ -447,8 +495,8 @@ describe('hypergit bridge CORS allowlist and bearer token authentication', () =>
         method: 'GET',
         headers: {
           Origin: 'http://localhost:5173',
-          Authorization: `Bearer ${bridge.token}`
-        }
+          Authorization: `Bearer ${bridge.token}`,
+        },
       });
       assert.equal(validGet.status, 200);
       assert.equal(validGet.headers.get('access-control-allow-origin'), 'http://localhost:5173');
@@ -461,9 +509,9 @@ describe('hypergit bridge CORS allowlist and bearer token authentication', () =>
         headers: {
           Origin: 'http://localhost:5173',
           Authorization: `Bearer ${bridge.token}`,
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ action: 'inspect_repo', params: {} })
+        body: JSON.stringify({ action: 'inspect_repo', params: {} }),
       });
       assert.equal(validPost.status, 200);
       assert.equal(validPost.headers.get('access-control-allow-origin'), 'http://localhost:5173');
@@ -482,7 +530,15 @@ describe('hypergit bridge CORS allowlist and bearer token authentication', () =>
       git(repoDir, ['commit', '-m', 'init']);
 
       // Wildcard --allow-origin must be rejected immediately
-      const wildcardRes = runCli(['bridge', '--repo', repoDir, '--port', '0', '--allow-origin', '*']);
+      const wildcardRes = runCli([
+        'bridge',
+        '--repo',
+        repoDir,
+        '--port',
+        '0',
+        '--allow-origin',
+        '*',
+      ]);
       assert.equal(wildcardRes.status, 1);
       assert.match(wildcardRes.stderr, /wildcard/i);
 
@@ -491,24 +547,27 @@ describe('hypergit bridge CORS allowlist and bearer token authentication', () =>
         '--repo',
         repoDir,
         '--allow-origin',
-        'http://localhost:8080'
+        'http://localhost:8080',
       ]);
       const baseUrl = `http://127.0.0.1:${bridge.port}`;
 
       const customAllowed = await fetch(`${baseUrl}/api/snapshot`, {
         headers: {
           Origin: 'http://localhost:8080',
-          Authorization: `Bearer ${bridge.token}`
-        }
+          Authorization: `Bearer ${bridge.token}`,
+        },
       });
       assert.equal(customAllowed.status, 200);
-      assert.equal(customAllowed.headers.get('access-control-allow-origin'), 'http://localhost:8080');
+      assert.equal(
+        customAllowed.headers.get('access-control-allow-origin'),
+        'http://localhost:8080',
+      );
 
       const stillBlocked = await fetch(`${baseUrl}/api/snapshot`, {
         headers: {
           Origin: 'https://untrusted.example',
-          Authorization: `Bearer ${bridge.token}`
-        }
+          Authorization: `Bearer ${bridge.token}`,
+        },
       });
       assert.equal(stillBlocked.status, 403);
       assert.equal(stillBlocked.headers.get('access-control-allow-origin'), null);

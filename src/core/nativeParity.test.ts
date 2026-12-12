@@ -12,7 +12,7 @@ import {
   getEngineBackendId,
   parseUnifiedDiff,
   parseUnifiedDiffTs,
-  resetNativeEngineCache
+  resetNativeEngineCache,
 } from './engine.js';
 
 interface SharedVector {
@@ -49,7 +49,7 @@ const SAMPLE_DIFF = [
   '--- a/legacy.md',
   '+++ /dev/null',
   '@@ -1 +0,0 @@',
-  '-# deprecated'
+  '-# deprecated',
 ].join('\n');
 
 describe('hypergit phase2-rust / phase1-ts parity and fallback', () => {

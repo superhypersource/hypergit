@@ -1,8 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { DEMO_REPOS } from './core/demoRepo';
-import { analyzeSecretRisk, evaluatePrReview } from './core/engine';
-import { connectGitHubRepo, fetchGitHubCommitDetail } from './core/gitBrowserConnector';
-import type { CommitNode, HyperActionName, RepoSnapshot } from './core/types';
 import { BranchGraph } from './components/BranchGraph';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
 import { ConnectGitModal } from './components/ConnectGitModal';
@@ -14,12 +10,16 @@ import {
   PrIcon,
   SearchIcon,
   ShieldIcon,
-  TerminalIcon
+  TerminalIcon,
 } from './components/Icons';
 import { McpConsoleView } from './components/McpConsoleView';
 import { PrReviewView } from './components/PrReviewView';
 import { SecretCheckView } from './components/SecretCheckView';
 import { TuiMirror } from './components/TuiMirror';
+import { DEMO_REPOS } from './core/demoRepo';
+import { analyzeSecretRisk, evaluatePrReview } from './core/engine';
+import { connectGitHubRepo, fetchGitHubCommitDetail } from './core/gitBrowserConnector';
+import type { CommitNode, HyperActionName, RepoSnapshot } from './core/types';
 
 type PrimaryView = 'workbench' | 'pr' | 'secrets' | 'mcp';
 
@@ -37,7 +37,7 @@ const EMPTY_COMMIT_PLACEHOLDER: CommitNode = {
   files: [],
   totalAdditions: 0,
   totalDeletions: 0,
-  detailsLoaded: true
+  detailsLoaded: true,
 };
 
 export function App() {
@@ -46,7 +46,7 @@ export function App() {
   const [repoId, setRepoId] = useState(DEMO_REPOS[0].id);
   const repo = useMemo(
     () => allRepos.find((r) => r.id === repoId) ?? allRepos[0],
-    [allRepos, repoId]
+    [allRepos, repoId],
   );
 
   const [selectedSha, setSelectedSha] = useState(() => repo.commits[0]?.sha ?? '');
@@ -62,7 +62,9 @@ export function App() {
   const [secretRemediated, setSecretRemediated] = useState(false);
   const [hydratingRepoId, setHydratingRepoId] = useState<string | null>(null);
   const [loadingCommitKey, setLoadingCommitKey] = useState<string | null>(null);
-  const [hydrationError, setHydrationError] = useState<{ key: string; message: string } | null>(null);
+  const [hydrationError, setHydrationError] = useState<{ key: string; message: string } | null>(
+    null,
+  );
   const [retryNonce, setRetryNonce] = useState(0);
   const [ghToken, setGhToken] = useState<string | undefined>(undefined);
 
@@ -75,7 +77,7 @@ export function App() {
       setSecretRemediated(false);
       setHydrationError(null);
     },
-    [allRepos]
+    [allRepos],
   );
 
   const handleRepoConnected = useCallback((connectedList: RepoSnapshot[], token?: string) => {
@@ -98,8 +100,11 @@ export function App() {
   }, []);
 
   const selectedCommit = useMemo(
-    () => repo.commits.find((c) => c.sha === selectedSha) ?? repo.commits[0] ?? EMPTY_COMMIT_PLACEHOLDER,
-    [repo.commits, selectedSha]
+    () =>
+      repo.commits.find((c) => c.sha === selectedSha) ??
+      repo.commits[0] ??
+      EMPTY_COMMIT_PLACEHOLDER,
+    [repo.commits, selectedSha],
   );
 
   const headCommit = useMemo(() => {
@@ -111,9 +116,9 @@ export function App() {
         ...f,
         hunks: f.hunks.map((h) => ({
           ...h,
-          lines: h.lines.filter((l) => !l.content.includes('DEV_RELAY_TOKEN'))
-        }))
-      }))
+          lines: h.lines.filter((l) => !l.content.includes('DEV_RELAY_TOKEN')),
+        })),
+      })),
     };
   }, [repo.commits, secretRemediated]);
 
@@ -125,6 +130,7 @@ export function App() {
 
   // Hydrate an unloaded GitHub organization repository on first selection
   useEffect(() => {
+    void retryNonce;
     if (!repo.id.startsWith('gh:') || repo.hydrated !== false) return;
     if (hydrationError?.key === repoErrorKey) return;
 
@@ -137,8 +143,8 @@ export function App() {
           prev.map((item) =>
             item.id === repo.id || item.fullName.toLowerCase() === hydrated.fullName.toLowerCase()
               ? hydrated
-              : item
-          )
+              : item,
+          ),
         );
         if (!cancelled) {
           setSelectedSha(hydrated.commits[0]?.sha ?? '');
@@ -151,7 +157,7 @@ export function App() {
           setHydratingRepoId((curr) => (curr === repo.id ? null : curr));
           setHydrationError({
             key: repoErrorKey,
-            message: (err as Error).message || `Failed to load ${repo.fullName}.`
+            message: (err as Error).message || `Failed to load ${repo.fullName}.`,
           });
         }
       });
@@ -159,10 +165,19 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [ghToken, hydrationError?.key, repo.fullName, repo.hydrated, repo.id, repoErrorKey, retryNonce]);
+  }, [
+    ghToken,
+    hydrationError?.key,
+    repo.fullName,
+    repo.hydrated,
+    repo.id,
+    repoErrorKey,
+    retryNonce,
+  ]);
 
   // Hydrate non-HEAD GitHub commit diffs on demand when selected
   useEffect(() => {
+    void retryNonce;
     if (!repo.id.startsWith('gh:') || repo.hydrated === false) return;
     if (!selectedCommit.sha || selectedCommit.detailsLoaded !== false) {
       setLoadingCommitKey(null);
@@ -190,12 +205,12 @@ export function App() {
                       files: detail.files,
                       totalAdditions: detail.totalAdditions,
                       totalDeletions: detail.totalDeletions,
-                      detailsLoaded: true
+                      detailsLoaded: true,
                     }
-                  : c
-              )
+                  : c,
+              ),
             };
-          })
+          }),
         );
         if (!cancelled) {
           setLoadingCommitKey((curr) => (curr === commitKey ? null : curr));
@@ -207,7 +222,7 @@ export function App() {
           setLoadingCommitKey((curr) => (curr === commitKey ? null : curr));
           setHydrationError({
             key: commitKey,
-            message: (err as Error).message || `Failed to load diff for ${targetSha.slice(0, 7)}.`
+            message: (err as Error).message || `Failed to load diff for ${targetSha.slice(0, 7)}.`,
           });
         }
       });
@@ -223,7 +238,7 @@ export function App() {
     repo.id,
     retryNonce,
     selectedCommit.detailsLoaded,
-    selectedCommit.sha
+    selectedCommit.sha,
   ]);
 
   const handleRetryHydration = useCallback(() => {
@@ -249,19 +264,19 @@ export function App() {
   const commitSecretReport = useMemo(
     () =>
       analyzeSecretRisk(effectiveSelectedCommit.files, {
-        commitSha: effectiveSelectedCommit.shortSha
+        commitSha: effectiveSelectedCommit.shortSha,
       }),
-    [effectiveSelectedCommit]
+    [effectiveSelectedCommit],
   );
 
   const headSecretReport = useMemo(
     () => analyzeSecretRisk(headCommit.files, { commitSha: headCommit.shortSha }),
-    [headCommit]
+    [headCommit],
   );
 
   const prReviewReport = useMemo(
     () => evaluatePrReview(repo, headCommit, headSecretReport),
-    [repo, headCommit, headSecretReport]
+    [repo, headCommit, headSecretReport],
   );
 
   const prReadinessScore = Math.max(0, Math.min(100, 100 - prReviewReport.riskScore));
@@ -296,7 +311,7 @@ export function App() {
       setSelectedFile(null);
       setHydrationError(null);
     },
-    [repo.commits, selectedSha]
+    [repo.commits, selectedSha],
   );
 
   useEffect(() => {
@@ -359,21 +374,21 @@ export function App() {
         category: 'MCP/CLI',
         label: 'Inspect Repository (hypergit_inspect_repo)',
         hint: `hypergit inspect --repo ${repo.fullName} --json`,
-        run: () => openActionInMcp('inspect_repo')
+        run: () => openActionInMcp('inspect_repo'),
       },
       {
         id: 'act-diff',
         category: 'MCP/CLI',
         label: 'Visual Diff Selected Commit (hypergit_visual_diff)',
         hint: `hypergit diff ${effectiveSelectedCommit.shortSha} --tui`,
-        run: () => openActionInMcp('visual_diff')
+        run: () => openActionInMcp('visual_diff'),
       },
       {
         id: 'act-graph',
         category: 'MCP/CLI',
         label: 'Branch & Commit DAG Graph (hypergit_branch_graph)',
         hint: 'hypergit graph --tui',
-        run: () => openActionInMcp('branch_graph')
+        run: () => openActionInMcp('branch_graph'),
       },
       {
         id: 'act-pr',
@@ -384,7 +399,7 @@ export function App() {
         run: () => {
           setTuiMode(false);
           setView('pr');
-        }
+        },
       },
       {
         id: 'act-secret',
@@ -395,7 +410,7 @@ export function App() {
         run: () => {
           setTuiMode(false);
           setView('secrets');
-        }
+        },
       },
       {
         id: 'view-workbench',
@@ -405,36 +420,41 @@ export function App() {
         run: () => {
           setTuiMode(false);
           setView('workbench');
-        }
+        },
       },
       {
         id: 'toggle-diff',
         category: 'Diff',
         label: `Toggle Diff Layout (Current: ${diffMode})`,
         shortcut: 'd',
-        run: () => setDiffMode((m) => (m === 'split' ? 'unified' : 'split'))
+        run: () => setDiffMode((m) => (m === 'split' ? 'unified' : 'split')),
       },
       {
         id: 'toggle-tui',
         category: 'TUI',
         label: tuiMode ? 'Exit TUI Mirror to Web Workbench' : 'Enter TUI Terminal Mirror',
         shortcut: 't',
-        run: () => setTuiMode((v) => !v)
+        run: () => setTuiMode((v) => !v),
       },
       {
         id: 'connect-git',
         category: 'Git',
         label: 'Connect Live Git Repository (GitHub / Local .git / Bridge)',
         hint: 'Load real commits, branches, diffs, and secret checks',
-        run: () => setConnectOpen(true)
+        run: () => setConnectOpen(true),
       },
-      ...allRepos.filter((r) => r.id !== repo.id).map((other) => ({
-        id: `repo-${other.id}`,
-        category: 'Repo',
-        label: `Switch Repository → ${other.fullName}`,
-        hint: other.hydrated === false ? `Load on select · ${other.defaultBranch}` : `HEAD: ${other.headBranch}`,
-        run: () => handleSelectRepo(other.id)
-      })),
+      ...allRepos
+        .filter((r) => r.id !== repo.id)
+        .map((other) => ({
+          id: `repo-${other.id}`,
+          category: 'Repo',
+          label: `Switch Repository → ${other.fullName}`,
+          hint:
+            other.hydrated === false
+              ? `Load on select · ${other.defaultBranch}`
+              : `HEAD: ${other.headBranch}`,
+          run: () => handleSelectRepo(other.id),
+        })),
       ...repo.commits.map((c) => ({
         id: `commit-${c.sha}`,
         category: 'Commit',
@@ -446,8 +466,8 @@ export function App() {
           setSelectedSha(c.sha);
           setSelectedFile(null);
           setMobilePane('diff');
-        }
-      }))
+        },
+      })),
     ];
     return base;
   }, [
@@ -457,7 +477,7 @@ export function App() {
     handleSelectRepo,
     openActionInMcp,
     repo,
-    tuiMode
+    tuiMode,
   ]);
 
   return (
@@ -595,9 +615,7 @@ export function App() {
           >
             <ShieldIcon size={13} />
             <span>Secret Audit</span>
-            <span
-              className={`hg-badge-count ${commitSecretReport.passed ? 'ok' : 'alert'}`}
-            >
+            <span className={`hg-badge-count ${commitSecretReport.passed ? 'ok' : 'alert'}`}>
               {commitSecretReport.passed ? '0' : commitSecretReport.findings.length}
             </span>
             <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>3</span>
@@ -634,11 +652,7 @@ export function App() {
       {/* Stitch KPI Telemetry Ribbon */}
       {!tuiMode && (
         <section className="hg-kpi-ribbon" aria-label="Repository telemetry">
-          <button
-            type="button"
-            className="hg-kpi-card"
-            onClick={() => setView('workbench')}
-          >
+          <button type="button" className="hg-kpi-card" onClick={() => setView('workbench')}>
             <div className="hg-kpi-copy">
               <span className="hg-kpi-label">Commits</span>
               <div className="hg-kpi-value-row">
@@ -653,11 +667,7 @@ export function App() {
             </span>
           </button>
 
-          <button
-            type="button"
-            className="hg-kpi-card"
-            onClick={() => setView('workbench')}
-          >
+          <button type="button" className="hg-kpi-card" onClick={() => setView('workbench')}>
             <div className="hg-kpi-copy">
               <span className="hg-kpi-label">Ahead / Behind</span>
               <div className="hg-kpi-value-row mono">
@@ -674,18 +684,14 @@ export function App() {
             </span>
           </button>
 
-          <button
-            type="button"
-            className="hg-kpi-card"
-            onClick={() => setView('pr')}
-          >
+          <button type="button" className="hg-kpi-card" onClick={() => setView('pr')}>
             <div className="hg-kpi-copy">
               <span className="hg-kpi-label">PR #{repo.pr.number} Readiness</span>
               <div className="hg-kpi-value-row">
                 <span
                   className="hg-kpi-value mono"
                   style={{
-                    color: prReviewReport.mergeable ? 'var(--hg-emerald)' : 'var(--hg-rose)'
+                    color: prReviewReport.mergeable ? 'var(--hg-emerald)' : 'var(--hg-rose)',
                   }}
                 >
                   {prReadinessScore}/100
@@ -696,7 +702,7 @@ export function App() {
               </div>
             </div>
             <div className="hg-ring-wrap" aria-hidden="true">
-              <svg className="hg-ring-svg" viewBox="0 0 36 36">
+              <svg className="hg-ring-svg" viewBox="0 0 36 36" aria-hidden="true">
                 <circle cx="18" cy="18" r="14" className="hg-ring-track" />
                 <circle
                   cx="18"
@@ -705,7 +711,7 @@ export function App() {
                   className="hg-ring-fill"
                   style={{
                     stroke: prReviewReport.mergeable ? 'var(--hg-emerald)' : 'var(--hg-rose)',
-                    strokeDashoffset: `${88 - (88 * prReadinessScore) / 100}`
+                    strokeDashoffset: `${88 - (88 * prReadinessScore) / 100}`,
                   }}
                 />
               </svg>
@@ -713,18 +719,13 @@ export function App() {
             </div>
           </button>
 
-          <button
-            type="button"
-            className="hg-kpi-card"
-            onClick={() => setView('secrets')}
-          >
+          <button type="button" className="hg-kpi-card" onClick={() => setView('secrets')}>
             <div className="hg-kpi-copy">
               <span className="hg-kpi-label">Secret Entropy Gate</span>
               <div className="hg-kpi-value-row">
                 {commitSecretReport.passed ? (
                   <span className="hg-kpi-pill ok mono">
-                    <span className="hg-dot-sm ok" />
-                    0 Flags
+                    <span className="hg-dot-sm ok" />0 Flags
                   </span>
                 ) : (
                   <span className="hg-kpi-pill alert mono">
@@ -855,7 +856,9 @@ export function App() {
               ? '1-5 TUI Tabs · t Exit TUI · ⌘K Palette'
               : '⌘K Palette · j/k Commits · d Diff · t TUI'}
           </span>
-          <span style={{ color: commitSecretReport.passed ? 'var(--hg-emerald)' : 'var(--hg-rose)' }}>
+          <span
+            style={{ color: commitSecretReport.passed ? 'var(--hg-emerald)' : 'var(--hg-rose)' }}
+          >
             {commitSecretReport.passed ? 'SEC:PASS' : 'SEC:ALERT'}
           </span>
         </div>
@@ -881,6 +884,9 @@ export function App() {
           onClick={(e) => {
             if (e.target === e.currentTarget) setShortcutsOpen(false);
           }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setShortcutsOpen(false);
+          }}
         >
           <div className="hg-palette" style={{ maxWidth: 460, padding: 16 }}>
             <div
@@ -888,7 +894,7 @@ export function App() {
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
-                marginBottom: 12
+                marginBottom: 12,
               }}
             >
               <span className="mono" style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}>
@@ -906,7 +912,7 @@ export function App() {
                 ['j / k', 'Select next / previous commit'],
                 ['d', 'Toggle Split vs Unified diff'],
                 ['t', 'Toggle TUI Terminal Mirror'],
-                ['?', 'Toggle this keyboard reference']
+                ['?', 'Toggle this keyboard reference'],
               ].map(([key, label]) => (
                 <div
                   key={key}
@@ -914,7 +920,7 @@ export function App() {
                     display: 'flex',
                     justifyContent: 'space-between',
                     padding: '6px 0',
-                    borderBottom: '1px solid var(--hg-border-subtle)'
+                    borderBottom: '1px solid var(--hg-border-subtle)',
                   }}
                 >
                   <span style={{ color: 'var(--hg-text-secondary)' }}>{label}</span>

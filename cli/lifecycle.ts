@@ -27,7 +27,7 @@ export function resolvePositiveInt(value: unknown, fallback: number): number {
 
 export function formatServerBindError(
   err: unknown,
-  options: { host?: string; port?: number; serviceName?: string } = {}
+  options: { host?: string; port?: number; serviceName?: string } = {},
 ): string {
   const host = options.host ?? '127.0.0.1';
   const serviceName = options.serviceName ?? 'hypergit-bridge';
@@ -60,7 +60,7 @@ export function attachServerErrorHandler(
     serviceName?: string;
     stderr?: Pick<NodeJS.WriteStream, 'write'>;
     onError?: (err: Error, message: string) => void;
-  } = {}
+  } = {},
 ): () => void {
   const stderr = options.stderr ?? process.stderr;
   const handleError = (err: Error): void => {
@@ -83,12 +83,14 @@ export function attachServerErrorHandler(
  */
 export function readLimitedBody(
   req: IncomingMessage,
-  maxBytes = DEFAULT_MAX_BODY_BYTES
+  maxBytes = DEFAULT_MAX_BODY_BYTES,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const contentLengthHeader = req.headers['content-length'];
     if (contentLengthHeader !== undefined) {
-      const declared = Number(Array.isArray(contentLengthHeader) ? contentLengthHeader[0] : contentLengthHeader);
+      const declared = Number(
+        Array.isArray(contentLengthHeader) ? contentLengthHeader[0] : contentLengthHeader,
+      );
       if (Number.isFinite(declared) && declared > maxBytes) {
         req.pause();
         reject(new PayloadTooLargeError(maxBytes));
@@ -166,18 +168,22 @@ export interface HttpLifecycle {
   shutdownTimeoutMs: number;
 }
 
-export function createHttpLifecycle(server: Server, options: HttpLifecycleOptions = {}): HttpLifecycle {
+export function createHttpLifecycle(
+  server: Server,
+  options: HttpLifecycleOptions = {},
+): HttpLifecycle {
   const serviceName = options.serviceName ?? 'hypergit-bridge';
   const shutdownTimeoutMs = resolvePositiveInt(
     options.shutdownTimeoutMs ?? process.env.HYPERGIT_SHUTDOWN_TIMEOUT_MS,
-    DEFAULT_SHUTDOWN_TIMEOUT_MS
+    DEFAULT_SHUTDOWN_TIMEOUT_MS,
   );
   const signals: NodeJS.Signals[] = options.signals ?? ['SIGINT', 'SIGTERM'];
   const processRef = options.processRef ?? process;
   const stderr = options.stderr ?? process.stderr;
 
   let draining = false;
-  let shutdownPromise: Promise<{ reason: string; forced: boolean; error: Error | null }> | null = null;
+  let shutdownPromise: Promise<{ reason: string; forced: boolean; error: Error | null }> | null =
+    null;
   const signalHandlers = new Map<NodeJS.Signals, () => void>();
 
   const isDraining = (): boolean => draining;
@@ -189,14 +195,18 @@ export function createHttpLifecycle(server: Server, options: HttpLifecycleOption
     signalHandlers.clear();
   };
 
-  const shutdown = (reason = 'shutdown'): Promise<{ reason: string; forced: boolean; error: Error | null }> => {
+  const shutdown = (
+    reason = 'shutdown',
+  ): Promise<{ reason: string; forced: boolean; error: Error | null }> => {
     if (shutdownPromise) {
       return shutdownPromise;
     }
 
     draining = true;
     detachSignals();
-    stderr.write(`[${serviceName}] Received ${reason}; draining connections (timeout: ${shutdownTimeoutMs}ms)...\n`);
+    stderr.write(
+      `[${serviceName}] Received ${reason}; draining connections (timeout: ${shutdownTimeoutMs}ms)...\n`,
+    );
 
     shutdownPromise = new Promise((resolve) => {
       let settled = false;
@@ -217,7 +227,7 @@ export function createHttpLifecycle(server: Server, options: HttpLifecycleOption
       const timer = setTimeout(() => {
         forced = true;
         stderr.write(
-          `[${serviceName}] Shutdown deadline (${shutdownTimeoutMs}ms) reached; forcing remaining connections closed.\n`
+          `[${serviceName}] Shutdown deadline (${shutdownTimeoutMs}ms) reached; forcing remaining connections closed.\n`,
         );
         if (typeof server.closeAllConnections === 'function') {
           server.closeAllConnections();
@@ -262,7 +272,7 @@ export function createHttpLifecycle(server: Server, options: HttpLifecycleOption
     shutdown,
     attachSignals,
     detachSignals,
-    shutdownTimeoutMs
+    shutdownTimeoutMs,
   };
 }
 
@@ -293,7 +303,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions): McpLifecycle {
   const serviceName = options.serviceName ?? 'hypergit-mcp';
   const shutdownTimeoutMs = resolvePositiveInt(
     options.shutdownTimeoutMs ?? process.env.HYPERGIT_SHUTDOWN_TIMEOUT_MS,
-    DEFAULT_SHUTDOWN_TIMEOUT_MS
+    DEFAULT_SHUTDOWN_TIMEOUT_MS,
   );
   const signals: NodeJS.Signals[] = options.signals ?? ['SIGINT', 'SIGTERM'];
   const processRef = options.processRef ?? process;
@@ -319,7 +329,9 @@ export function createMcpLifecycle(options: McpLifecycleOptions): McpLifecycle {
 
     shuttingDown = true;
     detachSignals();
-    stderr.write(`[${serviceName}] Received ${reason}; shutting down MCP stdio server (timeout: ${shutdownTimeoutMs}ms)...\n`);
+    stderr.write(
+      `[${serviceName}] Received ${reason}; shutting down MCP stdio server (timeout: ${shutdownTimeoutMs}ms)...\n`,
+    );
     options.rl.close();
 
     shutdownPromise = new Promise((resolve) => {
@@ -336,7 +348,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions): McpLifecycle {
       const timer = setTimeout(() => {
         forced = true;
         stderr.write(
-          `[${serviceName}] MCP shutdown deadline (${shutdownTimeoutMs}ms) reached; forcing teardown.\n`
+          `[${serviceName}] MCP shutdown deadline (${shutdownTimeoutMs}ms) reached; forcing teardown.\n`,
         );
         options.onForceShutdown?.();
         finish();
@@ -369,6 +381,6 @@ export function createMcpLifecycle(options: McpLifecycleOptions): McpLifecycle {
     shutdown,
     attachSignals,
     detachSignals,
-    shutdownTimeoutMs
+    shutdownTimeoutMs,
   };
 }

@@ -131,9 +131,7 @@ fn is_word_byte(b: u8) -> bool {
 }
 
 fn is_ignored_candidate(candidate: &str) -> bool {
-    candidate.contains("****")
-        || candidate.contains("EXAMPLE")
-        || candidate.contains("PLACEHOLDER")
+    candidate.contains("****") || candidate.contains("EXAMPLE") || candidate.contains("PLACEHOLDER")
 }
 
 fn has_left_word_boundary(bytes: &[u8], pos: usize) -> bool {

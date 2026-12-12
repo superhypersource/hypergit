@@ -84,8 +84,11 @@ pub fn assign_lanes(commits: &[CommitInput]) -> Vec<GraphRow> {
                 .iter()
                 .position(|slot| slot.as_deref() == Some(parent_sha.as_str()));
             let resolved_to_lane = to_lane.unwrap_or(lane);
-            let edge_color =
-                (if parent_idx == 0 { lane } else { resolved_to_lane }) % GRAPH_COLORS_LEN;
+            let edge_color = (if parent_idx == 0 {
+                lane
+            } else {
+                resolved_to_lane
+            }) % GRAPH_COLORS_LEN;
             edges.push(GraphEdge {
                 from_sha: commit.sha.clone(),
                 to_sha: parent_sha.clone(),

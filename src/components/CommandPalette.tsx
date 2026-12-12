@@ -36,13 +36,9 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
       (cmd) =>
         cmd.label.toLowerCase().includes(q) ||
         cmd.category.toLowerCase().includes(q) ||
-        (cmd.hint?.toLowerCase().includes(q) ?? false)
+        (cmd.hint?.toLowerCase().includes(q) ?? false),
     );
   }, [commands, query]);
-
-  useEffect(() => {
-    setSelectedIndex(0);
-  }, [query]);
 
   if (!open) return null;
 
@@ -61,6 +57,9 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onClose();
+      }}
     >
       <div className="hg-palette">
         <div className="hg-palette-input-row">
@@ -70,7 +69,10 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
             className="hg-palette-input"
             placeholder="Run hypergit command, jump to commit, or invoke MCP tool…"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelectedIndex(0);
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
                 e.preventDefault();
@@ -81,7 +83,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
                 setSelectedIndex((i) =>
-                  filtered.length ? (i - 1 + filtered.length) % filtered.length : 0
+                  filtered.length ? (i - 1 + filtered.length) % filtered.length : 0,
                 );
               } else if (e.key === 'Enter') {
                 e.preventDefault();
@@ -116,7 +118,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
                         borderRadius: 3,
                         background: 'var(--hg-bg-void)',
                         color: 'var(--hg-cyan)',
-                        border: '1px solid var(--hg-border-subtle)'
+                        border: '1px solid var(--hg-border-subtle)',
                       }}
                     >
                       {cmd.category}
@@ -134,7 +136,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
                         marginTop: 2,
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap'
+                        whiteSpace: 'nowrap',
                       }}
                     >
                       {cmd.hint}

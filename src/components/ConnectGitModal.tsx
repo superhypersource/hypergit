@@ -4,10 +4,10 @@ import {
   connectGitHubRepo,
   connectLocalBridge,
   connectLocalGitFiles,
+  type LocalFileEntry,
   parseGitHubOrg,
   parseGitHubSlug,
   readDirectoryPickerGitEntries,
-  type LocalFileEntry
 } from '../core/gitBrowserConnector';
 import type { RepoSnapshot } from '../core/types';
 import { CopyCodeBlock } from './CopyCodeBlock';
@@ -47,7 +47,9 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
         const snapshots = await connectGitHubOrg(target, token);
         onConnected(snapshots, token);
       } else {
-        throw new Error('Enter a GitHub org URL (e.g. https://github.com/superhypersource) or owner/repo.');
+        throw new Error(
+          'Enter a GitHub org URL (e.g. https://github.com/superhypersource) or owner/repo.',
+        );
       }
       onClose();
     } catch (err) {
@@ -100,7 +102,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
         if (!rel.includes('.git/')) continue;
         entries.push({
           path: rel,
-          readBytes: async () => new Uint8Array(await f.arrayBuffer())
+          readBytes: async () => new Uint8Array(await f.arrayBuffer()),
         });
       }
       const snapshot = await connectLocalGitFiles(entries, folderName);
@@ -122,7 +124,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
       onClose();
     } catch (err) {
       setError(
-        `Could not reach hypergit bridge (${(err as Error).message}). Start it with: npx @superhypersource/hypergit bridge --repo /path/to/your/repo and paste the printed Bridge token.`
+        `Could not reach hypergit bridge (${(err as Error).message}). Start it with: npx @superhypersource/hypergit bridge --repo /path/to/your/repo and paste the printed Bridge token.`,
       );
     } finally {
       setLoading(false);
@@ -138,6 +140,9 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onClose();
+      }}
     >
       <div className="hg-palette" style={{ maxWidth: 560, padding: 16, gap: 12 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -152,7 +157,10 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
           </button>
         </div>
 
-        <div className="hg-nav-tabs" style={{ borderBottom: '1px solid var(--hg-border-subtle)', paddingBottom: 8 }}>
+        <div
+          className="hg-nav-tabs"
+          style={{ borderBottom: '1px solid var(--hg-border-subtle)', paddingBottom: 8 }}
+        >
           <button
             type="button"
             className={`hg-nav-tab ${tab === 'github' ? 'active' : ''}`}
@@ -188,7 +196,10 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
         {tab === 'github' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
-              Connect to any GitHub organization (<span className="mono">https://github.com/superhypersource</span>) or repository (<span className="mono">owner/repo</span>) to inspect live branches, commit graph, diffs, PRs, and secrets.
+              Connect to any GitHub organization (
+              <span className="mono">https://github.com/superhypersource</span>) or repository (
+              <span className="mono">owner/repo</span>) to inspect live branches, commit graph,
+              diffs, PRs, and secrets.
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
@@ -207,7 +218,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   background: 'var(--hg-bg-void)',
                   border: '1px solid var(--hg-border-default)',
                   fontSize: 12.5,
-                  outline: 'none'
+                  outline: 'none',
                 }}
               />
               <button
@@ -226,7 +237,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                 { label: 'superhypersource (Org)', value: 'https://github.com/superhypersource' },
                 { label: 'superhypersource/super-cli', value: 'superhypersource/super-cli' },
                 { label: 'superhypersource/.github', value: 'superhypersource/.github' },
-                { label: 'vitejs/vite', value: 'vitejs/vite' }
+                { label: 'vitejs/vite', value: 'vitejs/vite' },
               ].map((preset) => (
                 <button
                   key={preset.value}
@@ -248,7 +259,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                 paddingTop: 8,
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 8
+                gap: 8,
               }}
             >
               <button
@@ -265,7 +276,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   alignItems: 'center',
                   gap: 6,
                   fontSize: 11.5,
-                  color: ghToken.trim() ? 'var(--hg-emerald)' : 'var(--hg-text-muted)'
+                  color: ghToken.trim() ? 'var(--hg-emerald)' : 'var(--hg-text-muted)',
                 }}
               >
                 <span className="mono">{showTokenInput ? '▾' : '▸'}</span>
@@ -297,7 +308,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                         background: 'var(--hg-bg-void)',
                         border: '1px solid var(--hg-border-default)',
                         fontSize: 12,
-                        outline: 'none'
+                        outline: 'none',
                       }}
                     />
                     {ghToken && (
@@ -313,8 +324,8 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--hg-text-muted)', lineHeight: 1.45 }}>
                     Stays strictly in browser memory for this session—never persisted to{' '}
-                    <span className="mono">localStorage</span>, URL parameters, or console logs. Raises
-                    the GitHub REST API limit from 60 to 5,000 requests/hour.
+                    <span className="mono">localStorage</span>, URL parameters, or console logs.
+                    Raises the GitHub REST API limit from 60 to 5,000 requests/hour.
                   </div>
                 </div>
               )}
@@ -325,7 +336,9 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
         {tab === 'local' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
-              Pick any local Git folder from your computer. <span className="mono">hypergit</span> reads <span className="mono">.git/HEAD</span>, branches, and Git objects directly in your browser—zero files leave your device.
+              Pick any local Git folder from your computer. <span className="mono">hypergit</span>{' '}
+              reads <span className="mono">.git/HEAD</span>, branches, and Git objects directly in
+              your browser—zero files leave your device.
             </div>
             <input
               ref={folderInputRef}
@@ -360,7 +373,9 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
         {tab === 'bridge' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
-              Run the local <span className="mono">hypergit</span> CLI bridge inside any repository for full native <span className="mono">git</span> binary speed (packed objects, working tree status, and staged diffs):
+              Run the local <span className="mono">hypergit</span> CLI bridge inside any repository
+              for full native <span className="mono">git</span> binary speed (packed objects,
+              working tree status, and staged diffs):
             </div>
             <CopyCodeBlock
               label="Local CLI Bridge Command"
@@ -384,7 +399,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   background: 'var(--hg-bg-void)',
                   border: '1px solid var(--hg-border-default)',
                   fontSize: 12.5,
-                  outline: 'none'
+                  outline: 'none',
                 }}
               />
               <button
@@ -418,7 +433,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   background: 'var(--hg-bg-void)',
                   border: '1px solid var(--hg-border-default)',
                   fontSize: 12,
-                  outline: 'none'
+                  outline: 'none',
                 }}
               />
               {bridgeToken && (
@@ -433,9 +448,9 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
               )}
             </div>
             <div style={{ fontSize: 11, color: 'var(--hg-text-muted)', lineHeight: 1.45 }}>
-              Paste the per-session bearer token printed when <span className="mono">hypergit bridge</span> starts.
-              If serving this workbench from a custom origin, pass{' '}
-              <span className="mono">--allow-origin &lt;origin&gt;</span>.
+              Paste the per-session bearer token printed when{' '}
+              <span className="mono">hypergit bridge</span> starts. If serving this workbench from a
+              custom origin, pass <span className="mono">--allow-origin &lt;origin&gt;</span>.
             </div>
           </div>
         )}
@@ -448,7 +463,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
               background: 'var(--hg-rose-soft)',
               border: '1px solid rgba(251, 113, 133, 0.35)',
               color: '#fecdd3',
-              fontSize: 12
+              fontSize: 12,
             }}
           >
             {error}

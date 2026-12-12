@@ -9,14 +9,14 @@ import {
   executeHyperAction,
   parseUnifiedDiff,
   renderTuiOutput,
-  shannonEntropy
+  shannonEntropy,
 } from './engine.js';
 import type {
   BranchActionResult,
   CommitActionResult,
   CommitNode,
   RepoSnapshot,
-  StageActionResult
+  StageActionResult,
 } from './types.js';
 
 function makeCommit(partial: Partial<CommitNode> & { sha: string; subject: string }): CommitNode {
@@ -32,7 +32,7 @@ function makeCommit(partial: Partial<CommitNode> & { sha: string; subject: strin
     files: [],
     totalAdditions: 0,
     totalDeletions: 0,
-    ...partial
+    ...partial,
   };
 }
 
@@ -42,7 +42,7 @@ describe('src/core/engine.ts unit tests', () => {
       makeCommit({ sha: 'aaaa1111', parents: ['bbbb2222', 'cccc3333'], subject: 'merge feat' }),
       makeCommit({ sha: 'cccc3333', parents: ['dddd4444'], subject: 'feat commit' }),
       makeCommit({ sha: 'bbbb2222', parents: ['dddd4444'], subject: 'main commit' }),
-      makeCommit({ sha: 'dddd4444', parents: [], subject: 'root commit' })
+      makeCommit({ sha: 'dddd4444', parents: [], subject: 'root commit' }),
     ];
 
     const rows = computeGraphLanes(commits);
@@ -86,7 +86,7 @@ describe('src/core/engine.ts unit tests', () => {
       '--- a/removed.json',
       '+++ /dev/null',
       '@@ -1,1 +0,0 @@',
-      '-{}'
+      '-{}',
     ].join('\n');
 
     const files = parseUnifiedDiff(rawDiff);
@@ -130,8 +130,8 @@ describe('src/core/engine.ts unit tests', () => {
         '+++ b/secret.ts',
         '@@ -1,1 +1,1 @@',
         `-const old = "${fakeToken}";`,
-        '+const safe = process.env.TOKEN;'
-      ].join('\n')
+        '+const safe = process.env.TOKEN;',
+      ].join('\n'),
     );
 
     const cleanReport = analyzeSecretRisk(diffWithDeletedSecret);
@@ -152,8 +152,8 @@ describe('src/core/engine.ts unit tests', () => {
       licenseFile: 'LICENSE',
       checkResults: {
         'gate-ts': { status: 'pass', detail: 'npm run typecheck passed', durationMs: 420 },
-        'gate-rust': { status: 'fail', detail: 'cargo test failed (exit 101)', durationMs: 850 }
-      }
+        'gate-rust': { status: 'fail', detail: 'cargo test failed (exit 101)', durationMs: 850 },
+      },
     };
 
     const cleanDiff = parseUnifiedDiff(
@@ -163,15 +163,15 @@ describe('src/core/engine.ts unit tests', () => {
         '+++ a/src/a.ts',
         '@@ -1,1 +1,2 @@',
         ' export const x = 1;',
-        '+export const y = 2;'
-      ].join('\n')
+        '+export const y = 2;',
+      ].join('\n'),
     );
     const secretReport = analyzeSecretRisk(cleanDiff);
     const prReport = evaluatePrReview(baseRepo, baseRepo.commits[0], secretReport, {
       files: cleanDiff,
       baseRef: 'main',
       headRef: 'feat/test',
-      secretDurationMs: 5
+      secretDurationMs: 5,
     });
 
     assert.equal(prReport.mergeable, false);
@@ -187,11 +187,11 @@ describe('src/core/engine.ts unit tests', () => {
       licenseFile: null,
       checkResults: {
         'gate-ts': { status: 'pass', detail: 'ok', durationMs: 100 },
-        'gate-rust': { status: 'pass', detail: 'ok', durationMs: 200 }
-      }
+        'gate-rust': { status: 'pass', detail: 'ok', durationMs: 200 },
+      },
     };
     const passingReport = evaluatePrReview(passingRepo, passingRepo.commits[0], secretReport, {
-      files: cleanDiff
+      files: cleanDiff,
     });
     assert.equal(passingReport.mergeable, true);
     assert.equal(passingReport.riskLevel, 'LOW');
@@ -208,16 +208,16 @@ describe('src/core/engine.ts unit tests', () => {
           '--- a/old.ts',
           '+++ b/old.ts',
           '@@ -0,0 +1,1 @@',
-          '+export const old = true;'
-        ].join('\n')
+          '+export const old = true;',
+        ].join('\n'),
       ),
-      totalAdditions: 1
+      totalAdditions: 1,
     });
 
     const repo: RepoSnapshot = {
       ...DEMO_REPOS[0],
       commits: [...DEMO_REPOS[0].commits, olderCommit],
-      requestedRev: { rev: 'HEAD~7', sha: olderCommit.sha }
+      requestedRev: { rev: 'HEAD~7', sha: olderCommit.sha },
     };
 
     const inspectRes = executeHyperAction(repo, 'inspect_repo');
@@ -237,18 +237,23 @@ describe('src/core/engine.ts unit tests', () => {
       paths: ['src/app.ts'],
       stagedFiles: [{ path: 'src/app.ts', status: 'staged', additions: 3, deletions: 1 }],
       workingTree: [{ path: 'src/app.ts', status: 'staged', additions: 3, deletions: 1 }],
-      message: 'Staged 1 path(s).'
+      message: 'Staged 1 path(s).',
     };
     const stageRes = executeHyperAction(repo, 'stage', {
       paths: ['src/app.ts'],
-      writeResult: stagePayload
+      writeResult: stagePayload,
     });
     assert.equal(stageRes.mcpTool, 'hypergit_stage');
     assert.ok(stageRes.tuiText.includes('HYPERGIT STAGE :: OK'));
 
     const unstageRes = executeHyperAction(repo, 'unstage', {
       paths: ['src/app.ts'],
-      writeResult: { ...stagePayload, operation: 'unstage', stagedFiles: [], message: 'Unstaged 1 path(s).' }
+      writeResult: {
+        ...stagePayload,
+        operation: 'unstage',
+        stagedFiles: [],
+        message: 'Unstaged 1 path(s).',
+      },
     });
     assert.equal(unstageRes.mcpTool, 'hypergit_unstage');
     assert.ok(unstageRes.tuiText.includes('HYPERGIT UNSTAGE :: OK'));
@@ -263,11 +268,13 @@ describe('src/core/engine.ts unit tests', () => {
           '--- a/leak.ts',
           '+++ b/leak.ts',
           '@@ -0,0 +1,1 @@',
-          `+export const k = "${fakeKey}";`
-        ].join('\n')
-      )
+          `+export const k = "${fakeKey}";`,
+        ].join('\n'),
+      ),
     };
-    const blockedCommit = executeHyperAction(repoWithStagedSecret, 'commit', { message: 'add config' });
+    const blockedCommit = executeHyperAction(repoWithStagedSecret, 'commit', {
+      message: 'add config',
+    });
     const commitData = blockedCommit.data as CommitActionResult;
     assert.equal(commitData.committed, false);
     assert.equal(commitData.secretReport.passed, false);
@@ -281,15 +288,17 @@ describe('src/core/engine.ts unit tests', () => {
       headBranch: 'feat/agent-writes',
       headSha: repo.headSha,
       branches: repo.branches,
-      message: 'Created and checked out branch "feat/agent-writes".'
+      message: 'Created and checked out branch "feat/agent-writes".',
     };
     const branchRes = executeHyperAction(repo, 'branch', {
       branchOperation: 'create',
       branchName: 'feat/agent-writes',
-      writeResult: branchPayload
+      writeResult: branchPayload,
     });
     assert.equal(branchRes.mcpTool, 'hypergit_branch');
-    assert.ok(renderTuiOutput('branch', repo, branchPayload).includes('HYPERGIT BRANCH (CREATE) :: OK'));
+    assert.ok(
+      renderTuiOutput('branch', repo, branchPayload).includes('HYPERGIT BRANCH (CREATE) :: OK'),
+    );
   });
 });
 
@@ -303,7 +312,7 @@ describe('hypergit core engine', () => {
         authorHandle: '@hyperdev',
         subject: 'Merge feature into main',
         refs: ['HEAD -> main'],
-        signed: true
+        signed: true,
       }),
       makeCommit({
         sha: 'bbb2222',
@@ -312,7 +321,7 @@ describe('hypergit core engine', () => {
         authorHandle: '@hyperdev',
         relativeTime: '2m ago',
         subject: 'Main branch commit',
-        signed: true
+        signed: true,
       }),
       makeCommit({
         sha: 'ccc3333',
@@ -322,7 +331,7 @@ describe('hypergit core engine', () => {
         relativeTime: '3m ago',
         subject: 'Feature branch commit',
         refs: ['feat/test'],
-        signed: true
+        signed: true,
       }),
       makeCommit({
         sha: 'ddd4444',
@@ -331,8 +340,8 @@ describe('hypergit core engine', () => {
         authorHandle: '@hyperdev',
         relativeTime: '4m ago',
         subject: 'Initial commit',
-        signed: true
-      })
+        signed: true,
+      }),
     ];
 
     const rows = computeGraphLanes(commits);
@@ -354,7 +363,7 @@ describe('hypergit core engine', () => {
       ' export const a = 1;',
       '-export const b = 2;',
       '+export const b = 3;',
-      '+export const c = 4;'
+      '+export const c = 4;',
     ].join('\n');
 
     const files = parseUnifiedDiff(rawDiff);

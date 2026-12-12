@@ -3,32 +3,32 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { startMcpServer } from '../mcp/server.js';
 import { executeHyperAction } from '../src/core/engine.js';
 import type {
   ActionParams,
   BranchOperation,
   HyperActionName,
   HyperWriteActionName,
-  RepoSnapshot
+  RepoSnapshot,
 } from '../src/core/types.js';
-import { startMcpServer } from '../mcp/server.js';
 import { createSnapshotLoader, loadRepoSnapshot } from './gitLoader.js';
 import { executeGitWriteAction } from './gitWriter.js';
 import {
-  DEFAULT_MAX_BODY_BYTES,
-  PayloadTooLargeError,
   attachServerErrorHandler,
   createHttpLifecycle,
+  DEFAULT_MAX_BODY_BYTES,
+  type HttpLifecycle,
+  PayloadTooLargeError,
   readLimitedBody,
   resolvePositiveInt,
-  type HttpLifecycle
 } from './lifecycle.js';
 
 const DEFAULT_ALLOWED_BRIDGE_ORIGINS = [
   'http://localhost:5173',
   'http://127.0.0.1:5173',
   'http://localhost:4173',
-  'http://127.0.0.1:4173'
+  'http://127.0.0.1:4173',
 ];
 
 function printHelp(): void {
@@ -97,10 +97,19 @@ const VALUE_FLAGS = new Set([
   '-d',
   '--checkout',
   '-b',
-  '--create'
+  '--create',
 ]);
 
-const BOOLEAN_FLAGS = new Set(['--demo', '--staged', '--json', '--tui', '--all', '-A', '--help', '-h']);
+const BOOLEAN_FLAGS = new Set([
+  '--demo',
+  '--staged',
+  '--json',
+  '--tui',
+  '--all',
+  '-A',
+  '--help',
+  '-h',
+]);
 
 function extractPositionalArgs(args: string[], valueFlags: Set<string> = VALUE_FLAGS): string[] {
   const positionals: string[] = [];
@@ -144,7 +153,9 @@ function getFlagValues(args: string[], flag: string): string[] {
 function normalizeAllowedOrigin(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed || trimmed === '*') {
-    throw new Error(`Invalid --allow-origin value "${raw}": wildcard or empty origins are not permitted.`);
+    throw new Error(
+      `Invalid --allow-origin value "${raw}": wildcard or empty origins are not permitted.`,
+    );
   }
   let parsed: URL;
   try {
@@ -153,7 +164,9 @@ function normalizeAllowedOrigin(raw: string): string {
     throw new Error(`Invalid --allow-origin URL "${raw}": expected an http:// or https:// origin.`);
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`Invalid --allow-origin protocol "${parsed.protocol}": only http: and https: are allowed.`);
+    throw new Error(
+      `Invalid --allow-origin protocol "${parsed.protocol}": only http: and https: are allowed.`,
+    );
   }
   return parsed.origin;
 }
@@ -201,7 +214,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
   const serializedSnapshots = new WeakMap<RepoSnapshot, string>();
   const maxBodyBytes = resolvePositiveInt(
     options.maxBodyBytes ?? process.env.HYPERGIT_MAX_BODY_BYTES,
-    DEFAULT_MAX_BODY_BYTES
+    DEFAULT_MAX_BODY_BYTES,
   );
   const isDraining = options.isDraining ?? (() => false);
 
@@ -230,7 +243,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
     if (req.method === 'GET' && urlPath === '/health') {
       const draining = Boolean(isDraining());
       const headers: Record<string, string> = {
-        'Content-Type': 'application/json; charset=utf-8'
+        'Content-Type': 'application/json; charset=utf-8',
       };
       if (draining) {
         headers.Connection = 'close';
@@ -241,8 +254,8 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
           status: draining ? 'draining' : 'ok',
           ready: !draining,
           draining,
-          service: 'hypergit-bridge'
-        })
+          service: 'hypergit-bridge',
+        }),
       );
       return;
     }
@@ -250,7 +263,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
     if (!isValidBearerToken(req.headers.authorization, bridgeToken)) {
       res.writeHead(401, {
         'Content-Type': 'application/json; charset=utf-8',
-        'WWW-Authenticate': 'Bearer'
+        'WWW-Authenticate': 'Bearer',
       });
       res.end(JSON.stringify({ error: 'Unauthorized: missing or invalid bearer token' }));
       return;
@@ -295,10 +308,10 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
             const outcome = await executeGitWriteAction(action, params, {
               repoPath: options.repoPath,
               demo: options.demo,
-              snapshotLoader
+              snapshotLoader,
             });
             res.writeHead(outcome.ok ? 200 : 400, {
-              'Content-Type': 'application/json; charset=utf-8'
+              'Content-Type': 'application/json; charset=utf-8',
             });
             res.end(JSON.stringify(outcome.actionResult));
             return;
@@ -312,7 +325,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
             head: params.head,
             rev: params.rev,
             limit: params.limit,
-            runChecks: action === 'pr_review'
+            runChecks: action === 'pr_review',
           });
           const result = executeHyperAction(snapshot, action, params);
           res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -321,7 +334,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
           if (err instanceof PayloadTooLargeError) {
             res.writeHead(413, {
               'Content-Type': 'application/json; charset=utf-8',
-              Connection: 'close'
+              Connection: 'close',
             });
             res.end(JSON.stringify({ error: err.message }), () => {
               req.destroy();
@@ -356,12 +369,12 @@ export function startBridgeServer(options: {
     allowOrigins: options.allowOrigins,
     bridgeToken,
     maxBodyBytes: options.maxBodyBytes,
-    isDraining: () => Boolean(lifecycle?.isDraining())
+    isDraining: () => Boolean(lifecycle?.isDraining()),
   });
 
   lifecycle = createHttpLifecycle(server, {
     serviceName: 'hypergit-bridge',
-    shutdownTimeoutMs: options.shutdownTimeoutMs
+    shutdownTimeoutMs: options.shutdownTimeoutMs,
   });
 
   attachServerErrorHandler(server, {
@@ -371,7 +384,7 @@ export function startBridgeServer(options: {
     onError: () => {
       lifecycle?.detachSignals();
       process.exitCode = 1;
-    }
+    },
   });
 
   lifecycle.attachSignals();
@@ -380,7 +393,7 @@ export function startBridgeServer(options: {
     const address = server.address();
     const boundPort = typeof address === 'object' && address ? address.port : options.port;
     process.stdout.write(
-      `hypergit bridge listening on http://127.0.0.1:${boundPort} (repo: ${options.repoPath ?? process.cwd()})\n`
+      `hypergit bridge listening on http://127.0.0.1:${boundPort} (repo: ${options.repoPath ?? process.cwd()})\n`,
     );
     process.stdout.write(`Bridge token: ${bridgeToken}\n`);
   });
@@ -394,7 +407,9 @@ function parseBranchCliParams(restArgs: string[]): ActionParams {
   const createTarget = getFlagValue(restArgs, '--create');
   const checkoutIdx = restArgs.indexOf('--checkout');
   const checkoutNext =
-    checkoutIdx !== -1 && checkoutIdx + 1 < restArgs.length && !restArgs[checkoutIdx + 1].startsWith('-')
+    checkoutIdx !== -1 &&
+    checkoutIdx + 1 < restArgs.length &&
+    !restArgs[checkoutIdx + 1].startsWith('-')
       ? restArgs[checkoutIdx + 1]
       : undefined;
   const startPoint = getFlagValue(restArgs, '--from', '--start-point');
@@ -407,7 +422,7 @@ function parseBranchCliParams(restArgs: string[]): ActionParams {
       branchOperation: 'create',
       branchName: createCheckoutTarget,
       checkout: true,
-      startPoint
+      startPoint,
     };
   }
   if (createTarget) {
@@ -415,21 +430,29 @@ function parseBranchCliParams(restArgs: string[]): ActionParams {
       branchOperation: 'create',
       branchName: createTarget,
       checkout: checkoutIdx !== -1,
-      startPoint
+      startPoint,
     };
   }
   if (checkoutIdx !== -1 && checkoutNext) {
     return { branchOperation: 'checkout', branchName: checkoutNext };
   }
 
-  const branchValueFlags = new Set(['--repo', '--from', '--start-point', '--delete', '-d', '-b', '--create']);
+  const branchValueFlags = new Set([
+    '--repo',
+    '--from',
+    '--start-point',
+    '--delete',
+    '-d',
+    '-b',
+    '--create',
+  ]);
   const positionals = extractPositionalArgs(restArgs, branchValueFlags);
   if (positionals.length > 0) {
     const operation: BranchOperation = checkoutIdx !== -1 ? 'checkout' : 'create';
     return {
       branchOperation: operation,
       branchName: positionals[0],
-      startPoint
+      startPoint,
     };
   }
 
@@ -457,7 +480,8 @@ async function main(): Promise<void> {
   if (subcommand === 'bridge') {
     const portRaw = getFlagValue(argv, '--port');
     const parsedPort = portRaw !== undefined ? Number(portRaw) : 7420;
-    const port = Number.isInteger(parsedPort) && parsedPort >= 0 && parsedPort <= 65535 ? parsedPort : 7420;
+    const port =
+      Number.isInteger(parsedPort) && parsedPort >= 0 && parsedPort <= 65535 ? parsedPort : 7420;
     const allowOrigins = getFlagValues(argv, '--allow-origin');
     startBridgeServer({ repoPath, demo, port, allowOrigins });
     return;
@@ -467,7 +491,7 @@ async function main(): Promise<void> {
     stage: 'stage',
     unstage: 'unstage',
     commit: 'commit',
-    branch: 'branch'
+    branch: 'branch',
   };
 
   const writeAction = writeActionMap[subcommand];
@@ -503,7 +527,7 @@ async function main(): Promise<void> {
     diff: 'visual_diff',
     graph: 'branch_graph',
     'pr-review': 'pr_review',
-    'secret-check': 'secret_check'
+    'secret-check': 'secret_check',
   };
 
   const action = actionMap[subcommand];
@@ -522,7 +546,7 @@ async function main(): Promise<void> {
     limit: limitRaw ? Number(limitRaw) : undefined,
     base: getFlagValue(argv, '--base'),
     head: getFlagValue(argv, '--head'),
-    stagedOnly: argv.includes('--staged')
+    stagedOnly: argv.includes('--staged'),
   };
 
   const snapshot = await loadRepoSnapshot({
@@ -533,7 +557,7 @@ async function main(): Promise<void> {
     head: params.head,
     rev: params.rev,
     limit: params.limit,
-    runChecks: action === 'pr_review'
+    runChecks: action === 'pr_review',
   });
   const result = executeHyperAction(snapshot, action, params);
 

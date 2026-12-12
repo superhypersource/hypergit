@@ -1,7 +1,10 @@
 #!/usr/bin/env node
-import type { Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
+import type { Readable, Writable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
+import { createSnapshotLoader, type SnapshotLoader } from '../cli/gitLoader.js';
+import { executeGitWriteAction } from '../cli/gitWriter.js';
+import { createMcpLifecycle } from '../cli/lifecycle.js';
 import { executeHyperAction } from '../src/core/engine.js';
 import type {
   ActionParams,
@@ -9,11 +12,8 @@ import type {
   HyperActionName,
   HyperWriteActionName,
   PrReviewReport,
-  SecretScanReport
+  SecretScanReport,
 } from '../src/core/types.js';
-import { createSnapshotLoader, type SnapshotLoader } from '../cli/gitLoader.js';
-import { executeGitWriteAction } from '../cli/gitWriter.js';
-import { createMcpLifecycle } from '../cli/lifecycle.js';
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 
@@ -44,7 +44,7 @@ export interface StartMcpServerOptions {
 
 const COMMON_REPO_PROPERTIES = {
   repoPath: { type: 'string', description: 'Optional local path to a Git repository.' },
-  demo: { type: 'boolean', description: 'Use built-in superhypersource/hypergit demo dataset.' }
+  demo: { type: 'boolean', description: 'Use built-in superhypersource/hypergit demo dataset.' },
 };
 export const MCP_TOOL_DEFINITIONS = [
   {
@@ -53,9 +53,9 @@ export const MCP_TOOL_DEFINITIONS = [
     inputSchema: {
       type: 'object',
       properties: {
-        ...COMMON_REPO_PROPERTIES
-      }
-    }
+        ...COMMON_REPO_PROPERTIES,
+      },
+    },
   },
   {
     name: 'hypergit_visual_diff',
@@ -65,9 +65,9 @@ export const MCP_TOOL_DEFINITIONS = [
       properties: {
         ...COMMON_REPO_PROPERTIES,
         rev: { type: 'string', description: 'Commit SHA prefix or branch ref.' },
-        file: { type: 'string', description: 'Optional file path filter.' }
-      }
-    }
+        file: { type: 'string', description: 'Optional file path filter.' },
+      },
+    },
   },
   {
     name: 'hypergit_branch_graph',
@@ -76,9 +76,9 @@ export const MCP_TOOL_DEFINITIONS = [
       type: 'object',
       properties: {
         ...COMMON_REPO_PROPERTIES,
-        limit: { type: 'number', description: 'Maximum commit nodes to return.' }
-      }
-    }
+        limit: { type: 'number', description: 'Maximum commit nodes to return.' },
+      },
+    },
   },
   {
     name: 'hypergit_pr_review',
@@ -88,22 +88,23 @@ export const MCP_TOOL_DEFINITIONS = [
       properties: {
         ...COMMON_REPO_PROPERTIES,
         base: { type: 'string', description: 'Base branch ref.' },
-        head: { type: 'string', description: 'Head branch ref.' }
-      }
-    }
+        head: { type: 'string', description: 'Head branch ref.' },
+      },
+    },
   },
   {
     name: 'hypergit_secret_check',
-    description: 'Scan commit diff or provided code snippet for leaked tokens and high-entropy secrets.',
+    description:
+      'Scan commit diff or provided code snippet for leaked tokens and high-entropy secrets.',
     inputSchema: {
       type: 'object',
       properties: {
         ...COMMON_REPO_PROPERTIES,
         rev: { type: 'string', description: 'Optional commit SHA prefix to scan.' },
         snippet: { type: 'string', description: 'Optional inline text snippet to scan.' },
-        stagedOnly: { type: 'boolean', description: 'Restrict check to staged changes.' }
-      }
-    }
+        stagedOnly: { type: 'boolean', description: 'Restrict check to staged changes.' },
+      },
+    },
   },
   {
     name: 'hypergit_stage',
@@ -115,14 +116,14 @@ export const MCP_TOOL_DEFINITIONS = [
         paths: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Repository-relative file paths to stage.'
+          description: 'Repository-relative file paths to stage.',
         },
         all: {
           type: 'boolean',
-          description: 'Stage all modified, deleted, and untracked files (git add -A).'
-        }
-      }
-    }
+          description: 'Stage all modified, deleted, and untracked files (git add -A).',
+        },
+      },
+    },
   },
   {
     name: 'hypergit_unstage',
@@ -134,14 +135,14 @@ export const MCP_TOOL_DEFINITIONS = [
         paths: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Repository-relative file paths to unstage.'
+          description: 'Repository-relative file paths to unstage.',
         },
         all: {
           type: 'boolean',
-          description: 'Unstage all currently staged paths.'
-        }
-      }
-    }
+          description: 'Unstage all currently staged paths.',
+        },
+      },
+    },
   },
   {
     name: 'hypergit_commit',
@@ -151,10 +152,10 @@ export const MCP_TOOL_DEFINITIONS = [
       type: 'object',
       properties: {
         ...COMMON_REPO_PROPERTIES,
-        message: { type: 'string', description: 'Commit message (required, non-empty).' }
+        message: { type: 'string', description: 'Commit message (required, non-empty).' },
       },
-      required: ['message']
-    }
+      required: ['message'],
+    },
   },
   {
     name: 'hypergit_branch',
@@ -166,20 +167,21 @@ export const MCP_TOOL_DEFINITIONS = [
         operation: {
           type: 'string',
           enum: ['list', 'create', 'checkout', 'delete'],
-          description: 'Branch operation to perform (defaults to create when name is set, else list).'
+          description:
+            'Branch operation to perform (defaults to create when name is set, else list).',
         },
         name: { type: 'string', description: 'Local branch name for create, checkout, or delete.' },
         checkout: {
           type: 'boolean',
-          description: 'When creating a branch, also switch HEAD to the new branch.'
+          description: 'When creating a branch, also switch HEAD to the new branch.',
         },
         startPoint: {
           type: 'string',
-          description: 'Optional commit/ref start point when creating a branch.'
-        }
-      }
-    }
-  }
+          description: 'Optional commit/ref start point when creating a branch.',
+        },
+      },
+    },
+  },
 ];
 
 const TOOL_TO_ACTION: Record<string, HyperActionName> = {
@@ -191,7 +193,7 @@ const TOOL_TO_ACTION: Record<string, HyperActionName> = {
   hypergit_stage: 'stage',
   hypergit_unstage: 'unstage',
   hypergit_commit: 'commit',
-  hypergit_branch: 'branch'
+  hypergit_branch: 'branch',
 };
 
 const WRITE_ACTIONS = new Set<HyperActionName>(['stage', 'unstage', 'commit', 'branch']);
@@ -205,37 +207,47 @@ function requestKey(id: string | number | null): string {
   return JSON.stringify(id);
 }
 
-function makeToolError(id: string | number | null, message: string, structuredContent?: unknown): JsonRpcResponse {
+function makeToolError(
+  id: string | number | null,
+  message: string,
+  structuredContent?: unknown,
+): JsonRpcResponse {
   return {
     jsonrpc: '2.0',
     id,
     result: {
       isError: true,
       content: [{ type: 'text', text: message }],
-      ...(structuredContent !== undefined ? { structuredContent } : {})
-    }
+      ...(structuredContent !== undefined ? { structuredContent } : {}),
+    },
   };
 }
 
 function validateWriteToolArgs(
   action: HyperWriteActionName,
-  toolArgs: Record<string, unknown>
+  toolArgs: Record<string, unknown>,
 ): { ok: true; params: ActionParams } | { ok: false; error: string } {
   if (action === 'stage' || action === 'unstage') {
     const all = typeof toolArgs.all === 'boolean' ? toolArgs.all : false;
     if (toolArgs.paths !== undefined && !Array.isArray(toolArgs.paths)) {
-      return { ok: false, error: `Invalid "paths" argument for ${action}: expected an array of strings.` };
+      return {
+        ok: false,
+        error: `Invalid "paths" argument for ${action}: expected an array of strings.`,
+      };
     }
     const rawPaths = Array.isArray(toolArgs.paths) ? toolArgs.paths : [];
     if (!all && rawPaths.length === 0) {
       return {
         ok: false,
-        error: `Missing required parameter for ${action}: provide non-empty "paths" array or "all": true.`
+        error: `Missing required parameter for ${action}: provide non-empty "paths" array or "all": true.`,
       };
     }
     for (const p of rawPaths) {
       if (typeof p !== 'string' || !p.trim()) {
-        return { ok: false, error: `Invalid entry in "paths" for ${action}: every path must be a non-empty string.` };
+        return {
+          ok: false,
+          error: `Invalid entry in "paths" for ${action}: every path must be a non-empty string.`,
+        };
       }
     }
     return { ok: true, params: { paths: rawPaths as string[], all } };
@@ -251,10 +263,13 @@ function validateWriteToolArgs(
   // branch
   let branchOperation: BranchOperation;
   if (toolArgs.operation !== undefined) {
-    if (typeof toolArgs.operation !== 'string' || !VALID_BRANCH_OPS.has(toolArgs.operation as BranchOperation)) {
+    if (
+      typeof toolArgs.operation !== 'string' ||
+      !VALID_BRANCH_OPS.has(toolArgs.operation as BranchOperation)
+    ) {
       return {
         ok: false,
-        error: `Invalid "operation" for hypergit_branch: expected one of list, create, checkout, delete.`
+        error: `Invalid "operation" for hypergit_branch: expected one of list, create, checkout, delete.`,
       };
     }
     branchOperation = toolArgs.operation as BranchOperation;
@@ -266,7 +281,7 @@ function validateWriteToolArgs(
   if (branchOperation !== 'list' && !branchName) {
     return {
       ok: false,
-      error: `Missing required parameter "name" for hypergit_branch operation "${branchOperation}".`
+      error: `Missing required parameter "name" for hypergit_branch operation "${branchOperation}".`,
     };
   }
 
@@ -276,8 +291,8 @@ function validateWriteToolArgs(
       branchOperation,
       branchName,
       checkout: typeof toolArgs.checkout === 'boolean' ? toolArgs.checkout : undefined,
-      startPoint: typeof toolArgs.startPoint === 'string' ? toolArgs.startPoint : undefined
-    }
+      startPoint: typeof toolArgs.startPoint === 'string' ? toolArgs.startPoint : undefined,
+    },
   };
 }
 
@@ -304,7 +319,7 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
       return {
         jsonrpc: '2.0',
         id: null,
-        error: { code: -32600, message: 'Invalid Request' }
+        error: { code: -32600, message: 'Invalid Request' },
       };
     }
 
@@ -312,7 +327,7 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
       return {
         jsonrpc: '2.0',
         id: req.id ?? null,
-        error: { code: -32600, message: 'Invalid JSON-RPC 2.0 request' }
+        error: { code: -32600, message: 'Invalid JSON-RPC 2.0 request' },
       };
     }
 
@@ -326,7 +341,8 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
         const key = requestKey(targetId as string | number | null);
         const controller = activeRequests.get(key);
         if (controller) {
-          const reason = typeof req.params?.reason === 'string' ? req.params.reason : 'Request cancelled';
+          const reason =
+            typeof req.params?.reason === 'string' ? req.params.reason : 'Request cancelled';
           controller.abort(reason);
           activeRequests.delete(key);
         }
@@ -347,9 +363,9 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
             name: 'hypergit-mcp',
             version: '0.1.0',
             organization: 'superhypersource',
-            license: 'AGPL-3.0-or-later'
-          }
-        }
+            license: 'AGPL-3.0-or-later',
+          },
+        },
       };
     }
 
@@ -357,7 +373,7 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
       return {
         jsonrpc: '2.0',
         id: requestId,
-        result: {}
+        result: {},
       };
     }
 
@@ -365,7 +381,7 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
       return {
         jsonrpc: '2.0',
         id: requestId,
-        result: { tools: MCP_TOOL_DEFINITIONS }
+        result: { tools: MCP_TOOL_DEFINITIONS },
       };
     }
 
@@ -378,11 +394,12 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
         return {
           jsonrpc: '2.0',
           id: requestId,
-          error: { code: -32602, message: `Unknown MCP tool: ${toolName}` }
+          error: { code: -32602, message: `Unknown MCP tool: ${toolName}` },
         };
       }
 
-      const repoPath = typeof toolArgs.repoPath === 'string' ? toolArgs.repoPath : defaults.repoPath;
+      const repoPath =
+        typeof toolArgs.repoPath === 'string' ? toolArgs.repoPath : defaults.repoPath;
       const demo = typeof toolArgs.demo === 'boolean' ? toolArgs.demo : Boolean(defaults.demo);
 
       const meta =
@@ -402,7 +419,8 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
       activeRequests.set(key, controller);
 
       const emitProgress = (progress: number, total: number, message: string): void => {
-        if (progressToken === undefined || controller.signal.aborted || !defaults.sendNotification) return;
+        if (progressToken === undefined || controller.signal.aborted || !defaults.sendNotification)
+          return;
         defaults.sendNotification({
           jsonrpc: '2.0',
           method: 'notifications/progress',
@@ -410,8 +428,8 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
             progressToken,
             progress,
             total,
-            message
-          }
+            message,
+          },
         });
       };
 
@@ -420,7 +438,7 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
         if (demo) {
           return makeToolError(
             requestId,
-            `Write tool "${toolName}" is not permitted while demo mode is active.`
+            `Write tool "${toolName}" is not permitted while demo mode is active.`,
           );
         }
 
@@ -434,7 +452,7 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
           const outcome = await executeGitWriteAction(action, validated.params, {
             repoPath,
             demo: false,
-            snapshotLoader
+            snapshotLoader,
           });
           emitProgress(2, 2, `Completed ${toolName}`);
           return {
@@ -443,14 +461,14 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
             result: {
               ...(outcome.ok ? {} : { isError: true }),
               content: [{ type: 'text', text: outcome.actionResult.tuiText }],
-              structuredContent: outcome.actionResult
-            }
+              structuredContent: outcome.actionResult,
+            },
           };
         } catch (err) {
           return {
             jsonrpc: '2.0',
             id: requestId,
-            error: { code: -32603, message: err instanceof Error ? err.message : String(err) }
+            error: { code: -32603, message: err instanceof Error ? err.message : String(err) },
           };
         }
       }
@@ -462,7 +480,7 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
         base: typeof toolArgs.base === 'string' ? toolArgs.base : undefined,
         head: typeof toolArgs.head === 'string' ? toolArgs.head : undefined,
         stagedOnly: typeof toolArgs.stagedOnly === 'boolean' ? toolArgs.stagedOnly : undefined,
-        snippet: typeof toolArgs.snippet === 'string' ? toolArgs.snippet : undefined
+        snippet: typeof toolArgs.snippet === 'string' ? toolArgs.snippet : undefined,
       };
 
       emitProgress(0, 2, `Loading repository snapshot for ${toolName}`);
@@ -477,7 +495,7 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
           rev: params.rev,
           limit: params.limit,
           runChecks: action === 'pr_review',
-          signal: controller.signal
+          signal: controller.signal,
         });
         if (controller.signal.aborted) {
           return null;
@@ -509,8 +527,8 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
           result: {
             ...(isError ? { isError: true } : {}),
             content: [{ type: 'text', text: result.tuiText }],
-            structuredContent: result
-          }
+            structuredContent: result,
+          },
         };
       } catch (err: unknown) {
         if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
@@ -519,7 +537,7 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
         return {
           jsonrpc: '2.0',
           id: requestId,
-          error: { code: -32603, message: err instanceof Error ? err.message : String(err) }
+          error: { code: -32603, message: err instanceof Error ? err.message : String(err) },
         };
       } finally {
         activeRequests.delete(key);
@@ -530,7 +548,7 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
       return {
         jsonrpc: '2.0',
         id: req.id,
-        error: { code: -32601, message: `Method not found: ${req.method}` }
+        error: { code: -32601, message: `Method not found: ${req.method}` },
       };
     }
 
@@ -550,7 +568,7 @@ export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<vo
   const stderr = defaults.stderr ?? process.stderr;
   const { handleRequest, abortAll } = createMcpRequestHandler({
     ...defaults,
-    sendNotification: (msg) => sendMessage(output, msg)
+    sendNotification: (msg) => sendMessage(output, msg),
   });
   const rl = createInterface({ input, crlfDelay: Infinity });
   const pendingTasks = new Set<Promise<void>>();
@@ -567,7 +585,7 @@ export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<vo
     },
     onForceShutdown: () => {
       abortAll('Shutdown deadline reached');
-    }
+    },
   });
 
   if (defaults.registerSignals !== false) {
@@ -587,7 +605,7 @@ export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<vo
       sendMessage(output, {
         jsonrpc: '2.0',
         id: null,
-        error: { code: -32700, message: 'Parse error: invalid JSON-RPC payload' }
+        error: { code: -32700, message: 'Parse error: invalid JSON-RPC payload' },
       });
       return;
     }

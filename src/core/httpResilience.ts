@@ -38,7 +38,10 @@ function isAbortLikeError(err: unknown): boolean {
   return name === 'AbortError' || name === 'TimeoutError';
 }
 
-export function parseRetryAfterMs(headerValue: string | null | undefined, maxDelayMs: number): number | null {
+export function parseRetryAfterMs(
+  headerValue: string | null | undefined,
+  maxDelayMs: number,
+): number | null {
   if (!headerValue) return null;
   const trimmed = headerValue.trim();
   if (!trimmed) return null;
@@ -59,7 +62,7 @@ export function parseRetryAfterMs(headerValue: string | null | undefined, maxDel
 
 function combineSignals(
   callerSignal: AbortSignal | null | undefined,
-  timeoutMs: number
+  timeoutMs: number,
 ): { signal: AbortSignal; cleanup: () => void } {
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   if (!callerSignal) {
@@ -91,7 +94,7 @@ function combineSignals(
     cleanup: () => {
       callerSignal.removeEventListener('abort', onCallerAbort);
       timeoutSignal.removeEventListener('abort', onTimeoutAbort);
-    }
+    },
   };
 }
 
@@ -119,7 +122,7 @@ function computeBackoffDelayMs(
   baseDelayMs: number,
   maxDelayMs: number,
   randomFn: () => number,
-  retryAfterHeader?: string | null
+  retryAfterHeader?: string | null,
 ): number {
   const retryAfter = parseRetryAfterMs(retryAfterHeader, maxDelayMs);
   if (retryAfter !== null) {
@@ -136,7 +139,7 @@ function computeBackoffDelayMs(
 export async function fetchWithResilience(
   input: string | URL | Request,
   init: RequestInit = {},
-  options: FetchResilienceOptions = {}
+  options: FetchResilienceOptions = {},
 ): Promise<Response> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = resolveDefaultTimeoutMs(options.timeoutMs);
@@ -159,14 +162,20 @@ export async function fetchWithResilience(
     try {
       const res = await fetchImpl(input, {
         ...init,
-        signal
+        signal,
       });
 
       const status = typeof res.status === 'number' ? res.status : res.ok ? 200 : 0;
       if (attempt < maxRetries && isTransientStatus(status)) {
         const retryAfter = res.headers?.get?.('retry-after');
         void res.body?.cancel?.().catch(() => {});
-        const delayMs = computeBackoffDelayMs(attempt, baseDelayMs, maxDelayMs, randomFn, retryAfter);
+        const delayMs = computeBackoffDelayMs(
+          attempt,
+          baseDelayMs,
+          maxDelayMs,
+          randomFn,
+          retryAfter,
+        );
         await sleepFn(delayMs, init.signal ?? undefined);
         continue;
       }

@@ -16,7 +16,7 @@ function createStdioHarness(options = {}) {
     demo: true,
     ...options,
     input,
-    output
+    output,
   });
 
   return {
@@ -31,7 +31,7 @@ function createStdioHarness(options = {}) {
         .map((line) => line.trim())
         .filter(Boolean)
         .map((line) => JSON.parse(line));
-    }
+    },
   };
 }
 
@@ -47,7 +47,7 @@ describe('hypergit MCP 2025-03-26 mesh contract', () => {
       jsonrpc: '2.0',
       id: 5,
       method: 'tools/call',
-      params: { name: 'hypergit_nonexistent', arguments: {} }
+      params: { name: 'hypergit_nonexistent', arguments: {} },
     });
     harness.send({
       jsonrpc: '2.0',
@@ -56,8 +56,8 @@ describe('hypergit MCP 2025-03-26 mesh contract', () => {
       params: {
         name: 'hypergit_inspect_repo',
         arguments: { demo: true },
-        _meta: { progressToken: 'prog-1' }
-      }
+        _meta: { progressToken: 'prog-1' },
+      },
     });
 
     const frames = await harness.closeAndCollect();
@@ -82,7 +82,7 @@ describe('hypergit MCP 2025-03-26 mesh contract', () => {
     assert.equal(unknownToolFrame?.result, undefined);
 
     const progressFrames = frames.filter(
-      (f) => f.method === 'notifications/progress' && f.params?.progressToken === 'prog-1'
+      (f) => f.method === 'notifications/progress' && f.params?.progressToken === 'prog-1',
     );
     assert.ok(progressFrames.length >= 2, 'Expected notifications/progress events');
 
@@ -110,7 +110,7 @@ describe('hypergit MCP 2025-03-26 mesh contract', () => {
           }
           options.signal?.addEventListener('abort', onAbort, { once: true });
         });
-      }
+      },
     };
 
     const harness = createStdioHarness({ demo: false, snapshotLoader: slowLoader });
@@ -118,13 +118,13 @@ describe('hypergit MCP 2025-03-26 mesh contract', () => {
       jsonrpc: '2.0',
       id: 42,
       method: 'tools/call',
-      params: { name: 'hypergit_inspect_repo', arguments: {} }
+      params: { name: 'hypergit_inspect_repo', arguments: {} },
     });
     // Send cancellation immediately while snapshotLoader.load is pending.
     harness.send({
       jsonrpc: '2.0',
       method: 'notifications/cancelled',
-      params: { requestId: 42, reason: 'client_timeout' }
+      params: { requestId: 42, reason: 'client_timeout' },
     });
     harness.send({ jsonrpc: '2.0', id: 43, method: 'ping' });
 
@@ -135,7 +135,7 @@ describe('hypergit MCP 2025-03-26 mesh contract', () => {
     assert.equal(
       frames.find((f) => f.id === 42),
       undefined,
-      'Cancelled request must not emit a JSON-RPC response'
+      'Cancelled request must not emit a JSON-RPC response',
     );
     assert.deepEqual(frames.find((f) => f.id === 43)?.result, {});
   });

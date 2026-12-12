@@ -7,7 +7,7 @@ describe('hypergit gitLoader timeout and SIGKILL escalation', () => {
     const out1 = await runGit(
       process.cwd(),
       ['-e', "process.stdout.write(process.env.GIT_TERMINAL_PROMPT || '')"],
-      { gitBin: process.execPath, timeoutMs: 2000 }
+      { gitBin: process.execPath, timeoutMs: 2000 },
     );
     assert.equal(out1, '0');
 
@@ -15,7 +15,7 @@ describe('hypergit gitLoader timeout and SIGKILL escalation', () => {
       process.cwd(),
       ['-e', "process.stdout.write(process.env.GIT_TERMINAL_PROMPT || '')"],
       1024,
-      { gitBin: process.execPath, timeoutMs: 2000 }
+      { gitBin: process.execPath, timeoutMs: 2000 },
     );
     assert.equal(out2, '0');
   });
@@ -27,14 +27,14 @@ describe('hypergit gitLoader timeout and SIGKILL escalation', () => {
         runGit(
           process.cwd(),
           ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"],
-          { gitBin: process.execPath, timeoutMs: 100, killGraceMs: 100 }
+          { gitBin: process.execPath, timeoutMs: 100, killGraceMs: 100 },
         ),
       (err: NodeJS.ErrnoException & { killed?: boolean }) => {
         assert.equal(err.code, 'ETIMEDOUT');
         assert.equal(err.killed, true);
         assert.match(err.message, /timed out/i);
         return true;
-      }
+      },
     );
     const elapsed = Date.now() - started;
     assert.ok(elapsed < 2000, `Expected hung runGit to terminate quickly, took ${elapsed}ms`);
@@ -48,14 +48,14 @@ describe('hypergit gitLoader timeout and SIGKILL escalation', () => {
           process.cwd(),
           ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"],
           1024,
-          { gitBin: process.execPath, timeoutMs: 100, killGraceMs: 100 }
+          { gitBin: process.execPath, timeoutMs: 100, killGraceMs: 100 },
         ),
       (err: DiffLoadError & { code?: string; killed?: boolean }) => {
         assert.ok(err instanceof DiffLoadError);
         assert.equal(err.code, 'ETIMEDOUT');
         assert.equal(err.killed, true);
         return true;
-      }
+      },
     );
     assert.ok(Date.now() - started < 2000);
 
@@ -65,16 +65,16 @@ describe('hypergit gitLoader timeout and SIGKILL escalation', () => {
           process.cwd(),
           [
             '-e',
-            "process.on('SIGTERM', () => {}); process.stdout.write('x'.repeat(2048)); setInterval(() => {}, 1000);"
+            "process.on('SIGTERM', () => {}); process.stdout.write('x'.repeat(2048)); setInterval(() => {}, 1000);",
           ],
           512,
-          { gitBin: process.execPath, timeoutMs: 5000, killGraceMs: 100 }
+          { gitBin: process.execPath, timeoutMs: 5000, killGraceMs: 100 },
         ),
       (err: DiffLoadError) => {
         assert.ok(err instanceof DiffLoadError);
         assert.match(err.message, /exceeded limit/i);
         return true;
-      }
+      },
     );
   });
 });

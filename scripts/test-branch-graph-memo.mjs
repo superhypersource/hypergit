@@ -382,13 +382,15 @@ function branchGraphSpyPlugin() {
         `;
       }
       return null;
-    }
+    },
   };
 }
 
 function assertEqual(actual, expected, label) {
   if (actual !== expected) {
-    throw new Error(`Assertion failed [${label}]: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+    throw new Error(
+      `Assertion failed [${label}]: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`,
+    );
   }
 }
 
@@ -408,7 +410,10 @@ async function main() {
         configureServer(srv) {
           srv.middlewares.use('/__harness.html', async (req, res, next) => {
             try {
-              const html = await srv.transformIndexHtml(req.originalUrl || '/__harness.html', HARNESS_HTML);
+              const html = await srv.transformIndexHtml(
+                req.originalUrl || '/__harness.html',
+                HARNESS_HTML,
+              );
               res.setHeader('Content-Type', 'text/html');
               res.end(html);
             } catch (e) {
@@ -426,9 +431,9 @@ async function main() {
               resolveResult(JSON.parse(body));
             });
           });
-        }
-      }
-    ]
+        },
+      },
+    ],
   });
 
   await server.listen();
@@ -444,9 +449,9 @@ async function main() {
       '--disable-gpu',
       '--disable-dev-shm-usage',
       '--dump-dom',
-      url
+      url,
     ],
-    { stdio: ['ignore', 'pipe', 'pipe'] }
+    { stdio: ['ignore', 'pipe', 'pipe'] },
   );
   chrome.stderr.on('data', (chunk) => {
     chromeStderr += chunk.toString();
@@ -480,17 +485,53 @@ async function main() {
   const { synthetic, app } = payload.results;
 
   // Synthetic repo assertions
-  assertEqual(synthetic.initialSecretBadges, synthetic.expectedSecretCommits, 'synthetic initial secret badges');
+  assertEqual(
+    synthetic.initialSecretBadges,
+    synthetic.expectedSecretCommits,
+    'synthetic initial secret badges',
+  );
   assertEqual(synthetic.afterSelectSelectedRows, 1, 'synthetic selected row count');
-  assertEqual(synthetic.afterSelectSecretBadges, synthetic.expectedSecretCommits, 'synthetic secret badges after select');
+  assertEqual(
+    synthetic.afterSelectSecretBadges,
+    synthetic.expectedSecretCommits,
+    'synthetic secret badges after select',
+  );
   assertEqual(synthetic.mount.computeGraphLanes, 1, 'synthetic mount computeGraphLanes');
-  assertEqual(synthetic.mount.analyzeSecretRisk, synthetic.commitCount, 'synthetic mount analyzeSecretRisk');
-  assertEqual(synthetic.unrelatedToggles10.computeGraphLanes, 0, 'synthetic unrelated computeGraphLanes');
-  assertEqual(synthetic.unrelatedToggles10.analyzeSecretRisk, 0, 'synthetic unrelated analyzeSecretRisk');
-  assertEqual(synthetic.selectedShaChanges10.computeGraphLanes, 0, 'synthetic selectedSha computeGraphLanes');
-  assertEqual(synthetic.selectedShaChanges10.analyzeSecretRisk, 0, 'synthetic selectedSha analyzeSecretRisk');
-  assertEqual(synthetic.commitsReplacement.computeGraphLanes, 1, 'synthetic commits replacement computeGraphLanes');
-  assertEqual(synthetic.commitsReplacement.analyzeSecretRisk, synthetic.commitCount, 'synthetic commits replacement analyzeSecretRisk');
+  assertEqual(
+    synthetic.mount.analyzeSecretRisk,
+    synthetic.commitCount,
+    'synthetic mount analyzeSecretRisk',
+  );
+  assertEqual(
+    synthetic.unrelatedToggles10.computeGraphLanes,
+    0,
+    'synthetic unrelated computeGraphLanes',
+  );
+  assertEqual(
+    synthetic.unrelatedToggles10.analyzeSecretRisk,
+    0,
+    'synthetic unrelated analyzeSecretRisk',
+  );
+  assertEqual(
+    synthetic.selectedShaChanges10.computeGraphLanes,
+    0,
+    'synthetic selectedSha computeGraphLanes',
+  );
+  assertEqual(
+    synthetic.selectedShaChanges10.analyzeSecretRisk,
+    0,
+    'synthetic selectedSha analyzeSecretRisk',
+  );
+  assertEqual(
+    synthetic.commitsReplacement.computeGraphLanes,
+    1,
+    'synthetic commits replacement computeGraphLanes',
+  );
+  assertEqual(
+    synthetic.commitsReplacement.analyzeSecretRisk,
+    synthetic.commitCount,
+    'synthetic commits replacement analyzeSecretRisk',
+  );
   assertEqual(synthetic.emptyCommits.laneText, '2 lanes', 'empty commits maxLaneCount pill');
   assertEqual(synthetic.emptyCommits.rowCount, 0, 'empty commits row count');
   assertEqual(synthetic.emptyCommits.computeGraphLanes, 1, 'empty commits computeGraphLanes');
@@ -499,14 +540,34 @@ async function main() {
   // Real App assertions
   assertEqual(app.mount.computeGraphLanes, 1, 'App mount computeGraphLanes');
   assertEqual(app.mount.analyzeSecretRisk, app.demoRepo0Commits, 'App mount analyzeSecretRisk');
-  assertEqual(app.unrelatedToggles10.computeGraphLanes, 0, 'App unrelated toggles computeGraphLanes');
-  assertEqual(app.unrelatedToggles10.analyzeSecretRisk, 0, 'App unrelated toggles analyzeSecretRisk');
-  assertEqual(app.selectedShaChanges7.computeGraphLanes, 0, 'App selectedSha changes computeGraphLanes');
-  assertEqual(app.selectedShaChanges7.analyzeSecretRisk, 0, 'App selectedSha changes analyzeSecretRisk');
+  assertEqual(
+    app.unrelatedToggles10.computeGraphLanes,
+    0,
+    'App unrelated toggles computeGraphLanes',
+  );
+  assertEqual(
+    app.unrelatedToggles10.analyzeSecretRisk,
+    0,
+    'App unrelated toggles analyzeSecretRisk',
+  );
+  assertEqual(
+    app.selectedShaChanges7.computeGraphLanes,
+    0,
+    'App selectedSha changes computeGraphLanes',
+  );
+  assertEqual(
+    app.selectedShaChanges7.analyzeSecretRisk,
+    0,
+    'App selectedSha changes analyzeSecretRisk',
+  );
   assertEqual(app.selectedRowsInApp, 1, 'App selected row count');
   assertEqual(app.activeBranchChips, 1, 'App active branch chip count');
   assertEqual(app.repoSwitch.computeGraphLanes, 1, 'App repo switch computeGraphLanes');
-  assertEqual(app.repoSwitch.analyzeSecretRisk, app.demoRepo1Commits, 'App repo switch analyzeSecretRisk');
+  assertEqual(
+    app.repoSwitch.analyzeSecretRisk,
+    app.demoRepo1Commits,
+    'App repo switch analyzeSecretRisk',
+  );
 
   console.log('\nAll BranchGraph memoization assertions passed!');
 }

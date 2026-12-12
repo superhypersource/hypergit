@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DEMO_REPOS } from '../src/core/demoRepo.js';
@@ -9,7 +9,7 @@ import type {
   DiffFile,
   PrGateCheck,
   RepoSnapshot,
-  WorkingTreeEntry
+  WorkingTreeEntry,
 } from '../src/core/types.js';
 
 const GIT_META_MAX_BUFFER = 20 * 1024 * 1024;
@@ -169,7 +169,7 @@ function terminateChildWithEscalation(child: ChildProcess, killGraceMs: number):
 export async function runGit(
   cwd: string,
   args: string[],
-  optionsOrSignal: RunGitOptions | AbortSignal = {}
+  optionsOrSignal: RunGitOptions | AbortSignal = {},
 ): Promise<string> {
   const options = normalizeRunGitOptions(optionsOrSignal);
   const { signal } = options;
@@ -177,20 +177,22 @@ export async function runGit(
 
   const timeoutMs = resolveGitTimeoutMs(options.timeoutMs, DEFAULT_GIT_TIMEOUT_MS);
   const killGraceMs =
-    options.killGraceMs !== undefined && Number.isFinite(options.killGraceMs) && options.killGraceMs > 0
+    options.killGraceMs !== undefined &&
+    Number.isFinite(options.killGraceMs) &&
+    options.killGraceMs > 0
       ? Math.floor(options.killGraceMs)
       : DEFAULT_KILL_GRACE_MS;
   const gitBin = options.gitBin ?? 'git';
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     GIT_TERMINAL_PROMPT: '0',
-    ...(options.env ?? {})
+    ...(options.env ?? {}),
   };
   return new Promise<string>((resolvePromise, rejectPromise) => {
     const child = spawn(gitBin, args, {
       cwd,
       env,
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
 
     const stdoutChunks: Buffer[] = [];
@@ -238,7 +240,9 @@ export async function runGit(
       if (totalBytes > GIT_META_MAX_BUFFER) {
         terminateChildWithEscalation(child, killGraceMs);
         finishReject(
-          new Error(`git ${args.join(' ')} output exceeded maxBuffer (${GIT_META_MAX_BUFFER} bytes)`)
+          new Error(
+            `git ${args.join(' ')} output exceeded maxBuffer (${GIT_META_MAX_BUFFER} bytes)`,
+          ),
         );
         return;
       }
@@ -260,7 +264,7 @@ export async function runGit(
       if (settled) return;
       if (timedOut) {
         const err = new Error(
-          `git ${args.join(' ')} timed out after ${timeoutMs}ms`
+          `git ${args.join(' ')} timed out after ${timeoutMs}ms`,
         ) as NodeJS.ErrnoException & { killed?: boolean; signal?: string };
         err.code = 'ETIMEDOUT';
         err.killed = true;
@@ -272,8 +276,8 @@ export async function runGit(
         const stderrText = Buffer.concat(stderrChunks).toString('utf8').trim();
         finishReject(
           new Error(
-            `git ${args.join(' ')} failed with exit code ${code ?? exitSignal}${stderrText ? `: ${stderrText}` : ''}`
-          )
+            `git ${args.join(' ')} failed with exit code ${code ?? exitSignal}${stderrText ? `: ${stderrText}` : ''}`,
+          ),
         );
         return;
       }
@@ -286,7 +290,7 @@ export async function runGitStreaming(
   cwd: string,
   args: string[],
   maxBytes: number,
-  optionsOrSignal: RunGitOptions | AbortSignal = {}
+  optionsOrSignal: RunGitOptions | AbortSignal = {},
 ): Promise<string> {
   const options = normalizeRunGitOptions(optionsOrSignal);
   const { signal } = options;
@@ -294,21 +298,23 @@ export async function runGitStreaming(
 
   const timeoutMs = resolveGitTimeoutMs(options.timeoutMs, DEFAULT_GIT_STREAM_TIMEOUT_MS);
   const killGraceMs =
-    options.killGraceMs !== undefined && Number.isFinite(options.killGraceMs) && options.killGraceMs > 0
+    options.killGraceMs !== undefined &&
+    Number.isFinite(options.killGraceMs) &&
+    options.killGraceMs > 0
       ? Math.floor(options.killGraceMs)
       : DEFAULT_KILL_GRACE_MS;
   const gitBin = options.gitBin ?? 'git';
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     GIT_TERMINAL_PROMPT: '0',
-    ...(options.env ?? {})
+    ...(options.env ?? {}),
   };
 
   return new Promise<string>((resolvePromise, rejectPromise) => {
     const child = spawn(gitBin, args, {
       cwd,
       env,
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
 
     const stdoutChunks: Buffer[] = [];
@@ -357,8 +363,8 @@ export async function runGitStreaming(
         terminateChildWithEscalation(child, killGraceMs);
         finishReject(
           new DiffLoadError(
-            `Git diff size exceeded limit of ${maxBytes} bytes while running: git ${args.join(' ')}`
-          )
+            `Git diff size exceeded limit of ${maxBytes} bytes while running: git ${args.join(' ')}`,
+          ),
         );
         return;
       }
@@ -380,7 +386,7 @@ export async function runGitStreaming(
       if (settled) return;
       if (timedOut) {
         const err = new DiffLoadError(
-          `git ${args.join(' ')} timed out after ${timeoutMs}ms`
+          `git ${args.join(' ')} timed out after ${timeoutMs}ms`,
         ) as DiffLoadError & { code?: string; killed?: boolean; signal?: string };
         err.code = 'ETIMEDOUT';
         err.killed = true;
@@ -392,8 +398,8 @@ export async function runGitStreaming(
         const stderrText = Buffer.concat(stderrChunks).toString('utf8').trim();
         finishReject(
           new DiffLoadError(
-            `git ${args.join(' ')} failed with exit code ${code ?? exitSignal}${stderrText ? `: ${stderrText}` : ''}`
-          )
+            `git ${args.join(' ')} failed with exit code ${code ?? exitSignal}${stderrText ? `: ${stderrText}` : ''}`,
+          ),
         );
         return;
       }
@@ -457,7 +463,9 @@ function classifyLicenseText(content: string): string | null {
     }
     return 'BSD-2-Clause';
   }
-  if (normalized.includes('this is free and unencumbered software released into the public domain')) {
+  if (
+    normalized.includes('this is free and unencumbered software released into the public domain')
+  ) {
     return 'Unlicense';
   }
 
@@ -489,7 +497,7 @@ async function detectPackageMetadataLicense(root: string): Promise<string | null
 }
 
 export async function detectRepoLicense(
-  root: string
+  root: string,
 ): Promise<{ license: string; licenseFile: string | null }> {
   const candidates = [
     'license',
@@ -497,7 +505,7 @@ export async function detectRepoLicense(
     'license.txt',
     'copying',
     'copying.md',
-    'copying.txt'
+    'copying.txt',
   ];
 
   try {
@@ -553,7 +561,9 @@ function splitBatchedCommitPatches(rawLogPatches: string): Map<string, string> {
   return patchBySha;
 }
 
-async function findGitLocations(startDir: string): Promise<{ repoRoot: string; gitDir: string } | null> {
+async function findGitLocations(
+  startDir: string,
+): Promise<{ repoRoot: string; gitDir: string } | null> {
   let currentDir: string;
   try {
     currentDir = await realpath(resolve(startDir));
@@ -668,12 +678,12 @@ async function computeSnapshotCacheKey(repoPath?: string): Promise<SnapshotCache
             return 'no-index';
           }
           throw err;
-        })
+        }),
     ]);
 
     return {
       repoRoot: locations.repoRoot,
-      key: `${locations.repoRoot}\0${headToken}\0${indexToken}`
+      key: `${locations.repoRoot}\0${headToken}\0${indexToken}`,
     };
   } catch {
     return null;
@@ -685,7 +695,7 @@ async function loadBranchRangeDiff(
   baseRef: string,
   headRef: string,
   maxDiffBytes: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
 ): Promise<DiffFile[]> {
   throwIfAborted(signal);
   // Verify both refs resolve to valid commits so invalid refs fail closed immediately.
@@ -694,7 +704,7 @@ async function loadBranchRangeDiff(
   } catch (err) {
     if (signal?.aborted) throw createAbortError(signal);
     throw new DiffLoadError(
-      `Invalid base ref "${baseRef}": ${err instanceof Error ? err.message : String(err)}`
+      `Invalid base ref "${baseRef}": ${err instanceof Error ? err.message : String(err)}`,
     );
   }
   try {
@@ -702,7 +712,7 @@ async function loadBranchRangeDiff(
   } catch (err) {
     if (signal?.aborted) throw createAbortError(signal);
     throw new DiffLoadError(
-      `Invalid head ref "${headRef}": ${err instanceof Error ? err.message : String(err)}`
+      `Invalid head ref "${headRef}": ${err instanceof Error ? err.message : String(err)}`,
     );
   }
 
@@ -711,7 +721,7 @@ async function loadBranchRangeDiff(
       root,
       ['diff', '--unified=3', '--no-color', '--no-ext-diff', `${baseRef}...${headRef}`],
       maxDiffBytes,
-      signal
+      signal,
     );
     return parseUnifiedDiff(rawRangeDiff);
   } catch (err) {
@@ -721,7 +731,7 @@ async function loadBranchRangeDiff(
         root,
         ['diff', '--unified=3', '--no-color', '--no-ext-diff', `${baseRef}..${headRef}`],
         maxDiffBytes,
-        signal
+        signal,
       );
       return parseUnifiedDiff(rawTwoDot);
     }
@@ -774,7 +784,7 @@ async function runBoundedCommand(
   command: string,
   args: string[],
   cwd: string,
-  timeoutMs: number
+  timeoutMs: number,
 ): Promise<BoundedCommandResult> {
   const startedAt = Date.now();
   const useProcessGroup = process.platform !== 'win32';
@@ -782,7 +792,7 @@ async function runBoundedCommand(
     const child = spawn(command, args, {
       cwd,
       detached: useProcessGroup,
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
 
     const chunks: Buffer[] = [];
@@ -814,7 +824,7 @@ async function runBoundedCommand(
       if (killTimer) clearTimeout(killTimer);
       resolvePromise({
         ...result,
-        durationMs: Math.max(1, Date.now() - startedAt)
+        durationMs: Math.max(1, Date.now() - startedAt),
       });
     };
 
@@ -829,7 +839,7 @@ async function runBoundedCommand(
           exitCode: null,
           timedOut: true,
           enoent: false,
-          output
+          output,
         });
       }, 200);
     }, timeoutMs);
@@ -849,7 +859,7 @@ async function runBoundedCommand(
         exitCode: null,
         timedOut: false,
         enoent: err?.code === 'ENOENT',
-        output: err.message
+        output: err.message,
       });
     });
 
@@ -859,7 +869,7 @@ async function runBoundedCommand(
         exitCode: code,
         timedOut,
         enoent: false,
-        output
+        output,
       });
     });
   });
@@ -886,7 +896,7 @@ async function fileExists(path: string): Promise<boolean> {
 
 async function runTypeScriptGateCheck(
   root: string,
-  timeoutMs: number
+  timeoutMs: number,
 ): Promise<Omit<PrGateCheck, 'id' | 'label'> | undefined> {
   const pkgPath = join(root, 'package.json');
   if (!(await fileExists(pkgPath))) {
@@ -903,7 +913,7 @@ async function runTypeScriptGateCheck(
     return {
       status: 'fail',
       detail: 'Invalid package.json in repository root',
-      durationMs: 1
+      durationMs: 1,
     };
   }
 
@@ -920,7 +930,7 @@ async function runTypeScriptGateCheck(
       root,
       'node_modules',
       '.bin',
-      process.platform === 'win32' ? 'tsc.cmd' : 'tsc'
+      process.platform === 'win32' ? 'tsc.cmd' : 'tsc',
     );
     if (await fileExists(localTsc)) {
       command = localTsc;
@@ -934,7 +944,7 @@ async function runTypeScriptGateCheck(
     return {
       status: 'skip',
       detail: 'Skipped — package.json has no typecheck script and no tsconfig.json',
-      durationMs: 0
+      durationMs: 0,
     };
   }
 
@@ -943,34 +953,34 @@ async function runTypeScriptGateCheck(
     return {
       status: 'skip',
       detail: `Skipped — ${command} binary not found in PATH`,
-      durationMs: res.durationMs
+      durationMs: res.durationMs,
     };
   }
   if (res.timedOut) {
     return {
       status: 'fail',
       detail: `${labelCmd} timed out after ${timeoutMs}ms`,
-      durationMs: res.durationMs
+      durationMs: res.durationMs,
     };
   }
   if (res.exitCode === 0) {
     return {
       status: 'pass',
       detail: `${labelCmd} passed`,
-      durationMs: res.durationMs
+      durationMs: res.durationMs,
     };
   }
   const excerpt = summarizeOutput(res.output);
   return {
     status: 'fail',
     detail: `${labelCmd} failed (exit ${res.exitCode})${excerpt ? `: ${excerpt}` : ''}`,
-    durationMs: res.durationMs
+    durationMs: res.durationMs,
   };
 }
 
 async function runRustGateCheck(
   root: string,
-  timeoutMs: number
+  timeoutMs: number,
 ): Promise<Omit<PrGateCheck, 'id' | 'label'> | undefined> {
   let cargoDir: string | null = null;
   if (await fileExists(join(root, 'Cargo.toml'))) {
@@ -988,38 +998,38 @@ async function runRustGateCheck(
     return {
       status: 'skip',
       detail: 'Skipped — cargo binary not found in PATH',
-      durationMs: res.durationMs
+      durationMs: res.durationMs,
     };
   }
   if (res.timedOut) {
     return {
       status: 'fail',
       detail: `cargo test timed out after ${timeoutMs}ms`,
-      durationMs: res.durationMs
+      durationMs: res.durationMs,
     };
   }
   if (res.exitCode === 0) {
     return {
       status: 'pass',
       detail: 'cargo test passed',
-      durationMs: res.durationMs
+      durationMs: res.durationMs,
     };
   }
   const excerpt = summarizeOutput(res.output);
   return {
     status: 'fail',
     detail: `cargo test failed (exit ${res.exitCode})${excerpt ? `: ${excerpt}` : ''}`,
-    durationMs: res.durationMs
+    durationMs: res.durationMs,
   };
 }
 
 async function runPrGateChecks(
   root: string,
-  timeoutMs: number
+  timeoutMs: number,
 ): Promise<RepoSnapshot['checkResults']> {
   const [tsResult, rustResult] = await Promise.all([
     runTypeScriptGateCheck(root, timeoutMs),
-    runRustGateCheck(root, timeoutMs)
+    runRustGateCheck(root, timeoutMs),
   ]);
 
   if (!tsResult && !rustResult) {
@@ -1037,7 +1047,10 @@ function parseCommitMetadataLine(line: string, rawPatch: string): CommitNode {
     line.split('\x1f');
   const parents = parentsRaw ? parentsRaw.split(' ').filter(Boolean) : [];
   const refs = refsRaw
-    ? refsRaw.split(',').map((r) => r.trim()).filter(Boolean)
+    ? refsRaw
+        .split(',')
+        .map((r) => r.trim())
+        .filter(Boolean)
     : [];
   const files = parseUnifiedDiff(rawPatch);
   const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
@@ -1055,7 +1068,7 @@ function parseCommitMetadataLine(line: string, rawPatch: string): CommitNode {
     signed: false,
     files,
     totalAdditions,
-    totalDeletions
+    totalDeletions,
   };
 }
 
@@ -1095,17 +1108,21 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
     unstagedNumstatOut,
     stagedNumstatOut,
     branchOut,
-    licenseInfo
+    licenseInfo,
   ] = await Promise.all([
     runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD'], signal).catch(() =>
-      runGit(root, ['symbolic-ref', '--short', 'HEAD'], signal).catch(() => 'HEAD')
+      runGit(root, ['symbolic-ref', '--short', 'HEAD'], signal).catch(() => 'HEAD'),
     ),
     runGit(root, ['rev-parse', 'HEAD'], signal).catch(() => ''),
     runGit(root, ['--no-optional-locks', 'status', '--porcelain'], signal),
     runGit(root, ['--no-optional-locks', 'diff', '--numstat'], signal).catch(() => ''),
     runGit(root, ['--no-optional-locks', 'diff', '--cached', '--numstat'], signal).catch(() => ''),
-    runGit(root, ['for-each-ref', '--format=%(refname:short)|%(objectname)|%(HEAD)', 'refs/heads'], signal),
-    detectRepoLicense(root)
+    runGit(
+      root,
+      ['for-each-ref', '--format=%(refname:short)|%(objectname)|%(HEAD)', 'refs/heads'],
+      signal,
+    ),
+    detectRepoLicense(root),
   ]);
   throwIfAborted(signal);
 
@@ -1117,32 +1134,41 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
   const stagedStats = parseNumstatOutput(stagedNumstatOut);
 
   const workingTree: WorkingTreeEntry[] = statusOut
-    ? statusOut.split(/\r?\n/).filter(Boolean).map((line) => {
-        const code = line.slice(0, 2);
-        const rawFilePath = line.slice(3).trim();
-        const filePath = rawFilePath.includes(' -> ')
-          ? rawFilePath.split(' -> ').pop()!.trim()
-          : rawFilePath.replace(/^"|"$/g, '');
-        const status: WorkingTreeEntry['status'] =
-          code.startsWith('?') ? 'untracked' : code[0] !== ' ' ? 'staged' : 'modified';
-        const stagedStat = stagedStats.get(filePath);
-        const unstagedStat = unstagedStats.get(filePath);
-        const additions = (stagedStat?.additions ?? 0) + (unstagedStat?.additions ?? 0);
-        const deletions = (stagedStat?.deletions ?? 0) + (unstagedStat?.deletions ?? 0);
-        return { path: filePath, status, additions, deletions };
-      })
+    ? statusOut
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => {
+          const code = line.slice(0, 2);
+          const rawFilePath = line.slice(3).trim();
+          const filePath = rawFilePath.includes(' -> ')
+            ? rawFilePath.split(' -> ').pop()!.trim()
+            : rawFilePath.replace(/^"|"$/g, '');
+          const status: WorkingTreeEntry['status'] = code.startsWith('?')
+            ? 'untracked'
+            : code[0] !== ' '
+              ? 'staged'
+              : 'modified';
+          const stagedStat = stagedStats.get(filePath);
+          const unstagedStat = unstagedStats.get(filePath);
+          const additions = (stagedStat?.additions ?? 0) + (unstagedStat?.additions ?? 0);
+          const deletions = (stagedStat?.deletions ?? 0) + (unstagedStat?.deletions ?? 0);
+          return { path: filePath, status, additions, deletions };
+        })
     : [];
 
   const branches: BranchRef[] = branchOut
-    ? branchOut.split(/\r?\n/).filter(Boolean).map((row, idx) => {
-        const [name, sha, headFlag] = row.split('|');
-        return {
-          name,
-          sha,
-          isHead: headFlag === '*',
-          laneColorIndex: idx % 6
-        };
-      })
+    ? branchOut
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((row, idx) => {
+          const [name, sha, headFlag] = row.split('|');
+          return {
+            name,
+            sha,
+            isHead: headFlag === '*',
+            laneColorIndex: idx % 6,
+          };
+        })
     : [{ name: headBranch, sha: headSha, isHead: true, laneColorIndex: 0 }];
 
   const defaultBranch = branches.some((b) => b.name === 'main')
@@ -1158,13 +1184,15 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
   }
 
   const [logOut, batchedPatchesOut, stagedFiles, prRangeFiles, checkResults] = await Promise.all([
-    hasHeadCommit ? runGit(root, ['log', '-n', String(logLimit), `--format=${logFormat}`], signal) : Promise.resolve(''),
+    hasHeadCommit
+      ? runGit(root, ['log', '-n', String(logLimit), `--format=${logFormat}`], signal)
+      : Promise.resolve(''),
     needCommitPatches
       ? runGitStreaming(
           root,
           ['log', '-n', '5', '-p', '--cc', '--unified=3', `--format=${COMMIT_PATCH_MARKER}%H`],
           maxDiffBytes,
-          signal
+          signal,
         )
       : Promise.resolve(''),
     options.stagedOnly
@@ -1172,23 +1200,32 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
           root,
           ['diff', '--cached', '--unified=3', '--no-color', '--no-ext-diff'],
           maxDiffBytes,
-          signal
+          signal,
         ).then((raw) => parseUnifiedDiff(raw))
       : Promise.resolve(undefined),
     options.base || options.head
-      ? loadBranchRangeDiff(root, options.base ?? defaultBranch, options.head ?? 'HEAD', maxDiffBytes, signal)
+      ? loadBranchRangeDiff(
+          root,
+          options.base ?? defaultBranch,
+          options.head ?? 'HEAD',
+          maxDiffBytes,
+          signal,
+        )
       : Promise.resolve(undefined),
-    options.runChecks ? runPrGateChecks(root, checkTimeoutMs) : Promise.resolve(undefined)
+    options.runChecks ? runPrGateChecks(root, checkTimeoutMs) : Promise.resolve(undefined),
   ]);
   throwIfAborted(signal);
 
   const patchBySha = splitBatchedCommitPatches(batchedPatchesOut);
   const commits: CommitNode[] = logOut
-    ? logOut.split(/\r?\n/).filter(Boolean).map((line, index) => {
-        const sha = line.split('\x1f')[0];
-        const rawPatch = index < 5 ? (patchBySha.get(sha) ?? '') : '';
-        return parseCommitMetadataLine(line, rawPatch);
-      })
+    ? logOut
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line, index) => {
+          const sha = line.split('\x1f')[0];
+          const rawPatch = index < 5 ? (patchBySha.get(sha) ?? '') : '';
+          return parseCommitMetadataLine(line, rawPatch);
+        })
     : [];
 
   let requestedRev: { rev: string; sha: string } | undefined;
@@ -1198,7 +1235,7 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
       resolvedSha = await runGit(root, ['rev-parse', '--verify', `${options.rev}^{commit}`]);
     } catch (err) {
       throw new DiffLoadError(
-        `Invalid revision "${options.rev}": ${err instanceof Error ? err.message : String(err)}`
+        `Invalid revision "${options.rev}": ${err instanceof Error ? err.message : String(err)}`,
       );
     }
 
@@ -1211,11 +1248,11 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
         runGitStreaming(
           root,
           ['show', '--format=', '-p', '--cc', '--unified=3', resolvedSha],
-          maxDiffBytes
+          maxDiffBytes,
         ),
         existingIdx === -1
           ? runGit(root, ['show', '-s', `--format=${logFormat}`, resolvedSha])
-          : Promise.resolve('')
+          : Promise.resolve(''),
       ]);
 
       if (existingIdx !== -1) {
@@ -1224,7 +1261,7 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
           ...commits[existingIdx],
           files,
           totalAdditions: files.reduce((s, f) => s + f.additions, 0),
-          totalDeletions: files.reduce((s, f) => s + f.deletions, 0)
+          totalDeletions: files.reduce((s, f) => s + f.deletions, 0),
         };
       } else if (metaLine) {
         commits.push(parseCommitMetadataLine(metaLine, rawPatch));
@@ -1245,7 +1282,7 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
     signed: false,
     files: [],
     totalAdditions: 0,
-    totalDeletions: 0
+    totalDeletions: 0,
   };
 
   const resolvedBaseRef = options.base ?? defaultBranch;
@@ -1272,12 +1309,12 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
       headRef: resolvedHeadRef,
       author: commits[0]?.author ?? 'local',
       summary: 'Local Git repository inspection via hypergit CLI/MCP adapter.',
-      comments: []
+      comments: [],
     },
     stagedFiles,
     prRangeFiles,
     requestedRev,
-    checkResults
+    checkResults,
   };
 }
 
@@ -1343,7 +1380,7 @@ export function createSnapshotLoader(config: SnapshotLoaderOptions = {}): Snapsh
             cache.set(key, {
               repoRoot,
               snapshot,
-              expiresAt: completedAt + ttlMs
+              expiresAt: completedAt + ttlMs,
             });
           }
           return snapshot;
@@ -1351,7 +1388,7 @@ export function createSnapshotLoader(config: SnapshotLoaderOptions = {}): Snapsh
         (err) => {
           inFlight.delete(key);
           throw err;
-        }
+        },
       );
 
       inFlight.set(key, requestPromise);
@@ -1381,6 +1418,6 @@ export function createSnapshotLoader(config: SnapshotLoaderOptions = {}): Snapsh
     clear(): void {
       cache.clear();
       inFlight.clear();
-    }
+    },
   };
 }

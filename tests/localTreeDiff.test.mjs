@@ -1,7 +1,7 @@
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 import { connectLocalGitFiles } from '../dist-cli/src/core/gitBrowserConnector.js';
-import { SyntheticGitRepoBuilder, buildLargeUnchangedTreeFixture } from './helpers/gitFixture.mjs';
+import { buildLargeUnchangedTreeFixture, SyntheticGitRepoBuilder } from './helpers/gitFixture.mjs';
 
 describe('connectLocalGitFiles tree diffing', () => {
   it('handles root commits by traversing the full tree as added files', async () => {
@@ -11,14 +11,14 @@ describe('connectLocalGitFiles tree diffing', () => {
       src: {
         'index.ts': 'export const x = 1;\n',
         nested: {
-          'util.ts': 'export const y = 2;\n'
-        }
-      }
+          'util.ts': 'export const y = 2;\n',
+        },
+      },
     });
     const commitSha = repo.writeCommit({
       tree: rootTree,
       timestampSec: 1700000100,
-      message: 'Initial root commit'
+      message: 'Initial root commit',
     });
     repo.setHeadBranch('main', commitSha);
 
@@ -28,12 +28,17 @@ describe('connectLocalGitFiles tree diffing', () => {
     assert.equal(snapshot.commits.length, 1);
     const files = snapshot.commits[0].files;
     assert.deepEqual(
-      files.map((f) => ({ path: f.path, status: f.status, additions: f.additions, deletions: f.deletions })),
+      files.map((f) => ({
+        path: f.path,
+        status: f.status,
+        additions: f.additions,
+        deletions: f.deletions,
+      })),
       [
         { path: 'README.md', status: 'added', additions: 2, deletions: 0 },
         { path: 'src/index.ts', status: 'added', additions: 2, deletions: 0 },
-        { path: 'src/nested/util.ts', status: 'added', additions: 2, deletions: 0 }
-      ]
+        { path: 'src/nested/util.ts', status: 'added', additions: 2, deletions: 0 },
+      ],
     );
   });
 
@@ -42,54 +47,54 @@ describe('connectLocalGitFiles tree diffing', () => {
     const untouchedTree = repo.writeNestedTree({
       'a.ts': 'export const a = 1;\n',
       deep: {
-        'b.ts': 'export const b = 2;\n'
-      }
+        'b.ts': 'export const b = 2;\n',
+      },
     });
     const srcTree1 = repo.writeNestedTree({
       'app.ts': 'const version = 1;\n',
-      'keep.ts': 'export const keep = true;\n'
+      'keep.ts': 'export const keep = true;\n',
     });
     const srcTree2 = repo.writeNestedTree({
       'app.ts': 'const version = 2;\n',
-      'keep.ts': 'export const keep = true;\n'
+      'keep.ts': 'export const keep = true;\n',
     });
 
     const root1 = repo.writeTree([
       { mode: '40000', name: 'untouched', sha: untouchedTree },
-      { mode: '40000', name: 'src', sha: srcTree1 }
+      { mode: '40000', name: 'src', sha: srcTree1 },
     ]);
     const root2 = repo.writeTree([
       { mode: '40000', name: 'untouched', sha: untouchedTree },
-      { mode: '40000', name: 'src', sha: srcTree2 }
+      { mode: '40000', name: 'src', sha: srcTree2 },
     ]);
 
     const c1 = repo.writeCommit({
       tree: root1,
       timestampSec: 1700000100,
-      message: 'Base commit'
+      message: 'Base commit',
     });
     const c2 = repo.writeCommit({
       tree: root2,
       parents: [c1],
       timestampSec: 1700000200,
-      message: 'Edit src/app.ts'
+      message: 'Edit src/app.ts',
     });
     // Add 6 more commits so c1 (the root) is outside the newest 6 commits and never walked as root
     let prev = c2;
     for (let i = 0; i < 5; i++) {
       const nextSrc = repo.writeNestedTree({
         'app.ts': `const version = ${i + 3};\n`,
-        'keep.ts': 'export const keep = true;\n'
+        'keep.ts': 'export const keep = true;\n',
       });
       const nextRoot = repo.writeTree([
         { mode: '40000', name: 'untouched', sha: untouchedTree },
-        { mode: '40000', name: 'src', sha: nextSrc }
+        { mode: '40000', name: 'src', sha: nextSrc },
       ]);
       prev = repo.writeCommit({
         tree: nextRoot,
         parents: [prev],
         timestampSec: 1700000300 + i * 60,
-        message: `Edit ${i + 3}`
+        message: `Edit ${i + 3}`,
       });
     }
     repo.setHeadBranch('main', prev);
@@ -101,7 +106,7 @@ describe('connectLocalGitFiles tree diffing', () => {
     for (let i = 0; i < 6; i++) {
       assert.deepEqual(
         snapshot.commits[i].files.map((f) => ({ path: f.path, status: f.status })),
-        [{ path: 'src/app.ts', status: 'modified' }]
+        [{ path: 'src/app.ts', status: 'modified' }],
       );
     }
 
@@ -117,18 +122,18 @@ describe('connectLocalGitFiles tree diffing', () => {
       removedDir: {
         'old1.ts': 'export const old1 = 1;\n',
         sub: {
-          'old2.ts': 'export const old2 = 2;\n'
-        }
-      }
+          'old2.ts': 'export const old2 = 2;\n',
+        },
+      },
     });
     const root2 = repo.writeNestedTree({
       'keep.txt': 'same\n',
       addedDir: {
         'new1.ts': 'export const new1 = 1;\n',
         sub: {
-          'new2.ts': 'export const new2 = 2;\n'
-        }
-      }
+          'new2.ts': 'export const new2 = 2;\n',
+        },
+      },
     });
 
     const c1 = repo.writeCommit({ tree: root1, timestampSec: 1700000100, message: 'Initial' });
@@ -136,7 +141,7 @@ describe('connectLocalGitFiles tree diffing', () => {
       tree: root2,
       parents: [c1],
       timestampSec: 1700000200,
-      message: 'Remove removedDir and add addedDir'
+      message: 'Remove removedDir and add addedDir',
     });
     repo.setHeadBranch('main', c2);
 
@@ -150,8 +155,8 @@ describe('connectLocalGitFiles tree diffing', () => {
         { path: 'addedDir/new1.ts', status: 'added' },
         { path: 'addedDir/sub/new2.ts', status: 'added' },
         { path: 'removedDir/old1.ts', status: 'deleted' },
-        { path: 'removedDir/sub/old2.ts', status: 'deleted' }
-      ]
+        { path: 'removedDir/sub/old2.ts', status: 'deleted' },
+      ],
     );
   });
 
@@ -160,14 +165,14 @@ describe('connectLocalGitFiles tree diffing', () => {
     const root1 = repo.writeNestedTree({
       entry: 'was a file\n',
       folder: {
-        'inner.ts': 'export const inner = 1;\n'
-      }
+        'inner.ts': 'export const inner = 1;\n',
+      },
     });
     const root2 = repo.writeNestedTree({
       entry: {
-        'child.ts': 'export const child = 1;\n'
+        'child.ts': 'export const child = 1;\n',
       },
-      folder: 'now a file\n'
+      folder: 'now a file\n',
     });
 
     const c1 = repo.writeCommit({ tree: root1, timestampSec: 1700000100, message: 'Before swap' });
@@ -175,7 +180,7 @@ describe('connectLocalGitFiles tree diffing', () => {
       tree: root2,
       parents: [c1],
       timestampSec: 1700000200,
-      message: 'Swap file and directory'
+      message: 'Swap file and directory',
     });
     repo.setHeadBranch('main', c2);
 
@@ -189,8 +194,8 @@ describe('connectLocalGitFiles tree diffing', () => {
         { path: 'entry', status: 'deleted' },
         { path: 'entry/child.ts', status: 'added' },
         { path: 'folder', status: 'added' },
-        { path: 'folder/inner.ts', status: 'deleted' }
-      ]
+        { path: 'folder/inner.ts', status: 'deleted' },
+      ],
     );
   });
 
@@ -199,14 +204,14 @@ describe('connectLocalGitFiles tree diffing', () => {
     const repoA = new SyntheticGitRepoBuilder();
     const rootA = repoA.writeNestedTree({
       'a.ts': 'export const a = 1;\n',
-      dir: { 'b.ts': 'export const b = 2;\n' }
+      dir: { 'b.ts': 'export const b = 2;\n' },
     });
     const fakePackedParent = '1'.repeat(40);
     const headA = repoA.writeCommit({
       tree: rootA,
       parents: [fakePackedParent],
       timestampSec: 1700000200,
-      message: 'Commit with packed parent'
+      message: 'Commit with packed parent',
     });
     repoA.setHeadBranch('main', headA);
 
@@ -215,8 +220,8 @@ describe('connectLocalGitFiles tree diffing', () => {
       snapA.commits[0].files.map((f) => ({ path: f.path, status: f.status })),
       [
         { path: 'a.ts', status: 'added' },
-        { path: 'dir/b.ts', status: 'added' }
-      ]
+        { path: 'dir/b.ts', status: 'added' },
+      ],
     );
 
     // Case B: parent commit exists, but its tree object is missing
@@ -226,21 +231,24 @@ describe('connectLocalGitFiles tree diffing', () => {
     const parentCommitB = repoB.writeCommit({
       tree: parentTreeB,
       timestampSec: 1700000100,
-      message: 'Parent with missing tree'
+      message: 'Parent with missing tree',
     });
     repoB.deleteObject(parentTreeB);
     const childCommitB = repoB.writeCommit({
       tree: childTreeB,
       parents: [parentCommitB],
       timestampSec: 1700000200,
-      message: 'Child commit'
+      message: 'Child commit',
     });
     repoB.setHeadBranch('main', childCommitB);
 
-    const snapB = await connectLocalGitFiles(repoB.toLocalEntries().entries, 'missing-parent-tree-repo');
+    const snapB = await connectLocalGitFiles(
+      repoB.toLocalEntries().entries,
+      'missing-parent-tree-repo',
+    );
     assert.deepEqual(
       snapB.commits[0].files.map((f) => ({ path: f.path, status: f.status })),
-      [{ path: 'new.ts', status: 'added' }]
+      [{ path: 'new.ts', status: 'added' }],
     );
   });
 
@@ -264,7 +272,7 @@ describe('connectLocalGitFiles tree diffing', () => {
       tree: root2,
       parents: [c1],
       timestampSec: 1700000200,
-      message: 'Change 15 files across 15 directories'
+      message: 'Change 15 files across 15 directories',
     });
     repo.setHeadBranch('main', c2);
 
@@ -277,7 +285,7 @@ describe('connectLocalGitFiles tree diffing', () => {
     // Because traversal stops after 8 files per commit, far fewer than all 64 objects are read.
     assert.ok(
       stats.objectReadBytesCalls < 45,
-      `Expected early stop to avoid reading all 64 objects, got ${stats.objectReadBytesCalls}`
+      `Expected early stop to avoid reading all 64 objects, got ${stats.objectReadBytesCalls}`,
     );
   });
 
@@ -285,7 +293,7 @@ describe('connectLocalGitFiles tree diffing', () => {
     const repo = buildLargeUnchangedTreeFixture({
       unchangedDirCount: 300,
       filesPerDir: 4,
-      commitCount: 7
+      commitCount: 7,
     });
     const { entries, stats } = repo.toLocalEntries();
     const snapshot = await connectLocalGitFiles(entries, 'large-repo');
@@ -294,7 +302,7 @@ describe('connectLocalGitFiles tree diffing', () => {
     for (let i = 0; i < 6; i++) {
       assert.deepEqual(
         snapshot.commits[i].files.map((f) => ({ path: f.path, status: f.status })),
-        [{ path: 'active/target.ts', status: 'modified' }]
+        [{ path: 'active/target.ts', status: 'modified' }],
       );
     }
 
@@ -317,13 +325,13 @@ describe('connectLocalGitFiles tree diffing', () => {
       tree: root2,
       parents: [c1],
       timestampSec: 1700000200,
-      message: 'Edit inside 040000 dir'
+      message: 'Edit inside 040000 dir',
     });
     const c3 = repo.writeCommit({
       tree: root2,
       parents: [c2],
       timestampSec: 1700000300,
-      message: 'Empty commit with identical root tree'
+      message: 'Empty commit with identical root tree',
     });
     repo.setHeadBranch('main', c3);
 
@@ -333,7 +341,7 @@ describe('connectLocalGitFiles tree diffing', () => {
     assert.equal(snapshot.commits[0].files.length, 0);
     assert.deepEqual(
       snapshot.commits[1].files.map((f) => ({ path: f.path, status: f.status })),
-      [{ path: 'padded/x.ts', status: 'modified' }]
+      [{ path: 'padded/x.ts', status: 'modified' }],
     );
   });
 });

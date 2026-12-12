@@ -12,7 +12,7 @@ const cargoArgs = profile === 'release' ? ['build', '--release'] : ['build'];
 
 execFileSync('cargo', cargoArgs, {
   cwd: rustDir,
-  stdio: 'inherit'
+  stdio: 'inherit',
 });
 
 const libFilename =

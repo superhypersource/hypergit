@@ -32,7 +32,7 @@ function httpRequest(
     headers?: Record<string, string>;
     body?: string;
     agent?: http.Agent;
-  }
+  },
 ): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
   return new Promise((resolveRes, reject) => {
     const req = http.request(
@@ -42,7 +42,7 @@ function httpRequest(
         method: options.method,
         path: options.path,
         headers: options.headers,
-        agent: options.agent
+        agent: options.agent,
       },
       (res) => {
         let body = '';
@@ -53,7 +53,7 @@ function httpRequest(
         res.on('end', () => {
           resolveRes({ status: res.statusCode ?? 0, headers: res.headers, body });
         });
-      }
+      },
     );
     req.on('error', reject);
     if (options.body !== undefined) {
@@ -67,14 +67,20 @@ describe('hypergit bridge and MCP lifecycle, probes, and body limits', () => {
   it('bridge GET /health returns 200 when ready and 503 while draining', async () => {
     let draining = false;
     const server = createBridgeServer({ demo: true, isDraining: () => draining });
-    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', () => resolveListen()));
+    await new Promise<void>((resolveListen) =>
+      server.listen(0, '127.0.0.1', () => resolveListen()),
+    );
     const addr = server.address();
     const port = typeof addr === 'object' && addr ? addr.port : 0;
 
     try {
       const okRes = await httpRequest(port, { method: 'GET', path: '/health' });
       assert.equal(okRes.status, 200);
-      const okBody = JSON.parse(okRes.body) as { status: string; ready: boolean; draining: boolean };
+      const okBody = JSON.parse(okRes.body) as {
+        status: string;
+        ready: boolean;
+        draining: boolean;
+      };
       assert.equal(okBody.status, 'ok');
       assert.equal(okBody.ready, true);
       assert.equal(okBody.draining, false);
@@ -83,7 +89,11 @@ describe('hypergit bridge and MCP lifecycle, probes, and body limits', () => {
       const drainRes = await httpRequest(port, { method: 'GET', path: '/health' });
       assert.equal(drainRes.status, 503);
       assert.equal(drainRes.headers.connection, 'close');
-      const drainBody = JSON.parse(drainRes.body) as { status: string; ready: boolean; draining: boolean };
+      const drainBody = JSON.parse(drainRes.body) as {
+        status: string;
+        ready: boolean;
+        draining: boolean;
+      };
       assert.equal(drainBody.status, 'draining');
       assert.equal(drainBody.ready, false);
       assert.equal(drainBody.draining, true);
@@ -95,7 +105,9 @@ describe('hypergit bridge and MCP lifecycle, probes, and body limits', () => {
   it('bridge POST /api/action rejects payloads exceeding byte cap with HTTP 413 and Connection: close without buffering full stream', async () => {
     const bridgeToken = 'test-lifecycle-bridge-token';
     const server = createBridgeServer({ demo: true, maxBodyBytes: 512, bridgeToken });
-    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', () => resolveListen()));
+    await new Promise<void>((resolveListen) =>
+      server.listen(0, '127.0.0.1', () => resolveListen()),
+    );
     const addr = server.address();
     const port = typeof addr === 'object' && addr ? addr.port : 0;
 
@@ -108,45 +120,47 @@ describe('hypergit bridge and MCP lifecycle, probes, and body limits', () => {
         headers: {
           Authorization: `Bearer ${bridgeToken}`,
           'Content-Type': 'application/json',
-          'Content-Length': String(Buffer.byteLength(oversized))
+          'Content-Length': String(Buffer.byteLength(oversized)),
         },
-        body: oversized
+        body: oversized,
       });
       assert.equal(res.status, 413);
       assert.equal(res.headers.connection, 'close');
 
       // 2. Chunked stream exceeding limit without Content-Length
-      const chunkedRes = await new Promise<{ status: number; headers: http.IncomingHttpHeaders }>((resolveRes, reject) => {
-        const req = http.request(
-          {
-            hostname: '127.0.0.1',
-            port,
-            method: 'POST',
-            path: '/api/action',
-            headers: {
-              Authorization: `Bearer ${bridgeToken}`,
-              'Content-Type': 'application/json',
-              'Transfer-Encoding': 'chunked'
+      const chunkedRes = await new Promise<{ status: number; headers: http.IncomingHttpHeaders }>(
+        (resolveRes, reject) => {
+          const req = http.request(
+            {
+              hostname: '127.0.0.1',
+              port,
+              method: 'POST',
+              path: '/api/action',
+              headers: {
+                Authorization: `Bearer ${bridgeToken}`,
+                'Content-Type': 'application/json',
+                'Transfer-Encoding': 'chunked',
+              },
+            },
+            (response) => {
+              response.resume();
+              response.on('end', () => {
+                resolveRes({ status: response.statusCode ?? 0, headers: response.headers });
+              });
+            },
+          );
+          req.on('error', (err) => {
+            // ECONNRESET / EPIPE is expected if server destroys socket after 413
+            const code = (err as NodeJS.ErrnoException).code;
+            if (code !== 'ECONNRESET' && code !== 'EPIPE') {
+              reject(err);
             }
-          },
-          (response) => {
-            response.resume();
-            response.on('end', () => {
-              resolveRes({ status: response.statusCode ?? 0, headers: response.headers });
-            });
-          }
-        );
-        req.on('error', (err) => {
-          // ECONNRESET / EPIPE is expected if server destroys socket after 413
-          const code = (err as NodeJS.ErrnoException).code;
-          if (code !== 'ECONNRESET' && code !== 'EPIPE') {
-            reject(err);
-          }
-        });
-        req.write('{"action":"inspect_repo","pad":"');
-        req.write('a'.repeat(1024));
-        req.end('"}');
-      });
+          });
+          req.write('{"action":"inspect_repo","pad":"');
+          req.write('a'.repeat(1024));
+          req.end('"}');
+        },
+      );
       assert.equal(chunkedRes.status, 413);
       assert.equal(chunkedRes.headers.connection, 'close');
     } finally {
@@ -159,12 +173,18 @@ describe('hypergit bridge and MCP lifecycle, probes, and body limits', () => {
 
     // 1. EADDRINUSE
     const blocker = net.createServer();
-    await new Promise<void>((resolveListen) => blocker.listen(port, '127.0.0.1', () => resolveListen()));
+    await new Promise<void>((resolveListen) =>
+      blocker.listen(port, '127.0.0.1', () => resolveListen()),
+    );
     try {
       const bindFail = await new Promise<{ code: number | null; stderr: string }>((resolveExit) => {
-        const child = spawn(process.execPath, [cliEntry, 'bridge', '--demo', '--port', String(port)], {
-          stdio: ['ignore', 'pipe', 'pipe']
-        });
+        const child = spawn(
+          process.execPath,
+          [cliEntry, 'bridge', '--demo', '--port', String(port)],
+          {
+            stdio: ['ignore', 'pipe', 'pipe'],
+          },
+        );
         let stderr = '';
         child.stderr.setEncoding('utf8');
         child.stderr.on('data', (chunk) => {
@@ -183,9 +203,9 @@ describe('hypergit bridge and MCP lifecycle, probes, and body limits', () => {
     const child = spawn(process.execPath, [cliEntry, 'bridge', '--demo', '--port', String(port)], {
       env: {
         ...process.env,
-        HYPERGIT_SHUTDOWN_TIMEOUT_MS: '500'
+        HYPERGIT_SHUTDOWN_TIMEOUT_MS: '500',
       },
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
 
     let stdout = '';
@@ -211,14 +231,16 @@ describe('hypergit bridge and MCP lifecycle, probes, and body limits', () => {
         method: 'GET',
         path: '/health',
         agent: keepAliveAgent,
-        headers: { Connection: 'keep-alive' }
+        headers: { Connection: 'keep-alive' },
       });
       assert.equal(health.status, 200);
 
       const started = Date.now();
-      const exitPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolveExit) => {
-        child.once('exit', (code, signal) => resolveExit({ code, signal }));
-      });
+      const exitPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+        (resolveExit) => {
+          child.once('exit', (code, signal) => resolveExit({ code, signal }));
+        },
+      );
 
       child.kill('SIGTERM');
       const { code, signal } = await exitPromise;
@@ -239,9 +261,9 @@ describe('hypergit bridge and MCP lifecycle, probes, and body limits', () => {
     const child = spawn(process.execPath, [mcpEntry, '--demo'], {
       env: {
         ...process.env,
-        HYPERGIT_SHUTDOWN_TIMEOUT_MS: '500'
+        HYPERGIT_SHUTDOWN_TIMEOUT_MS: '500',
       },
-      stdio: ['pipe', 'pipe', 'pipe']
+      stdio: ['pipe', 'pipe', 'pipe'],
     });
 
     let stdout = '';
@@ -253,29 +275,42 @@ describe('hypergit bridge and MCP lifecycle, probes, and body limits', () => {
     });
 
     try {
-      const pingResponse = await new Promise<{ jsonrpc: string; id: unknown; result: Record<string, unknown> }>(
-        (resolvePing, reject) => {
-          const timer = setTimeout(() => reject(new Error('Timed out waiting for MCP ping response')), 5000);
-          child.stdout.on('data', (chunk) => {
-            stdout += chunk;
-            const lines = stdout.split(/\r?\n/).filter((l) => l.trim().length > 0);
-            if (lines.length > 0) {
-              clearTimeout(timer);
-              resolvePing(JSON.parse(lines[0]) as { jsonrpc: string; id: unknown; result: Record<string, unknown> });
-            }
-          });
-          child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 77, method: 'ping' })}\n`);
-        }
-      );
+      const pingResponse = await new Promise<{
+        jsonrpc: string;
+        id: unknown;
+        result: Record<string, unknown>;
+      }>((resolvePing, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error('Timed out waiting for MCP ping response')),
+          5000,
+        );
+        child.stdout.on('data', (chunk) => {
+          stdout += chunk;
+          const lines = stdout.split(/\r?\n/).filter((l) => l.trim().length > 0);
+          if (lines.length > 0) {
+            clearTimeout(timer);
+            resolvePing(
+              JSON.parse(lines[0]) as {
+                jsonrpc: string;
+                id: unknown;
+                result: Record<string, unknown>;
+              },
+            );
+          }
+        });
+        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 77, method: 'ping' })}\n`);
+      });
 
       assert.equal(pingResponse.jsonrpc, '2.0');
       assert.equal(pingResponse.id, 77);
       assert.deepEqual(pingResponse.result, {});
 
       const started = Date.now();
-      const exitPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolveExit) => {
-        child.once('exit', (code, signal) => resolveExit({ code, signal }));
-      });
+      const exitPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+        (resolveExit) => {
+          child.once('exit', (code, signal) => resolveExit({ code, signal }));
+        },
+      );
 
       child.kill('SIGTERM');
       const { code, signal } = await exitPromise;

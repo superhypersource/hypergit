@@ -236,11 +236,8 @@ pub fn analyze_secret_risk(
     raw_snippet: Option<String>,
 ) -> JsSecretScanReport {
     let rust_files: Vec<DiffFile> = files.into_iter().map(js_to_diff_file).collect();
-    let report = secrets::analyze_secret_risk(
-        &rust_files,
-        commit_sha.as_deref(),
-        raw_snippet.as_deref(),
-    );
+    let report =
+        secrets::analyze_secret_risk(&rust_files, commit_sha.as_deref(), raw_snippet.as_deref());
     JsSecretScanReport {
         scanned_files: report.scanned_files as u32,
         scanned_lines: report.scanned_lines as u32,

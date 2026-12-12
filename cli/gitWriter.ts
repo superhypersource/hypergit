@@ -11,14 +11,14 @@ import type {
   RepoSnapshot,
   SecretScanReport,
   StageActionResult,
-  WriteActionResult
+  WriteActionResult,
 } from '../src/core/types.js';
 import {
   loadRepoSnapshot,
   resolveMaxDiffBytes,
   runGit,
   runGitStreaming,
-  type SnapshotLoader
+  type SnapshotLoader,
 } from './gitLoader.js';
 
 export class GitWriteValidationError extends Error {
@@ -47,7 +47,7 @@ const EMPTY_SECRET_REPORT: SecretScanReport = {
   criticalCount: 0,
   highCount: 0,
   warnCount: 0,
-  findings: []
+  findings: [],
 };
 
 async function resolveCanonicalRepoRoot(repoPath?: string): Promise<string> {
@@ -85,15 +85,15 @@ export async function validateRepoPaths(repoRoot: string, rawPaths: string[]): P
       throw new GitWriteValidationError('File paths must not contain NUL bytes.');
     }
     if (trimmed.startsWith('-')) {
-      throw new GitWriteValidationError(`Invalid path "${trimmed}": paths must not start with "-".`);
+      throw new GitWriteValidationError(
+        `Invalid path "${trimmed}": paths must not start with "-".`,
+      );
     }
 
     const resolvedTarget = resolve(canonicalRoot, trimmed);
     const rel = relative(canonicalRoot, resolvedTarget);
     if (rel.startsWith('..') || isAbsolute(rel)) {
-      throw new GitWriteValidationError(
-        `Invalid path "${trimmed}": path escapes repository root.`
-      );
+      throw new GitWriteValidationError(`Invalid path "${trimmed}": path escapes repository root.`);
     }
 
     try {
@@ -101,7 +101,7 @@ export async function validateRepoPaths(repoRoot: string, rawPaths: string[]): P
       const realRel = relative(canonicalRoot, realTarget);
       if (realRel.startsWith('..') || isAbsolute(realRel)) {
         throw new GitWriteValidationError(
-          `Invalid path "${trimmed}": symlink target escapes repository root.`
+          `Invalid path "${trimmed}": symlink target escapes repository root.`,
         );
       }
     } catch (err) {
@@ -127,7 +127,7 @@ export async function validateBranchName(repoRoot: string, rawName: string): Pro
   }
   if (name.startsWith('-')) {
     throw new GitWriteValidationError(
-      `Invalid branch name "${name}": branch names must not start with "-".`
+      `Invalid branch name "${name}": branch names must not start with "-".`,
     );
   }
   if (
@@ -162,13 +162,15 @@ async function validateStartPoint(repoRoot: string, rawRef: string): Promise<str
   try {
     await runGit(repoRoot, ['rev-parse', '--verify', `${ref}^{commit}`]);
   } catch {
-    throw new GitWriteValidationError(`Invalid startPoint "${ref}": ref does not resolve to a commit.`);
+    throw new GitWriteValidationError(
+      `Invalid startPoint "${ref}": ref does not resolve to a commit.`,
+    );
   }
   return ref;
 }
 
 function buildRejectedSnapshot(repoPath?: string): RepoSnapshot {
-  const name = repoPath ? repoPath.split(/[\\/]/).filter(Boolean).pop() ?? 'repo' : 'repo';
+  const name = repoPath ? (repoPath.split(/[\\/]/).filter(Boolean).pop() ?? 'repo') : 'repo';
   return {
     id: name,
     org: 'local',
@@ -189,8 +191,8 @@ function buildRejectedSnapshot(repoPath?: string): RepoSnapshot {
       headRef: 'HEAD',
       author: 'local',
       summary: '',
-      comments: []
-    }
+      comments: [],
+    },
   };
 }
 
@@ -199,7 +201,7 @@ function makeRejectedResult(
   params: ActionParams,
   snapshot: RepoSnapshot,
   errorMessage: string,
-  secretReport: SecretScanReport = EMPTY_SECRET_REPORT
+  secretReport: SecretScanReport = EMPTY_SECRET_REPORT,
 ): WriteActionResult {
   if (action === 'stage' || action === 'unstage') {
     return {
@@ -210,7 +212,7 @@ function makeRejectedResult(
       stagedFiles: snapshot.workingTree.filter((w) => w.status === 'staged'),
       workingTree: snapshot.workingTree,
       message: errorMessage,
-      error: errorMessage
+      error: errorMessage,
     } satisfies StageActionResult;
   }
 
@@ -222,7 +224,7 @@ function makeRejectedResult(
       commitMessage: (params.message ?? '').trim(),
       secretReport,
       message: errorMessage,
-      error: errorMessage
+      error: errorMessage,
     } satisfies CommitActionResult;
   }
 
@@ -236,13 +238,13 @@ function makeRejectedResult(
     headSha: snapshot.headSha,
     branches: snapshot.branches,
     message: errorMessage,
-    error: errorMessage
+    error: errorMessage,
   } satisfies BranchActionResult;
 }
 
 async function loadFreshSnapshot(
   repoPath: string | undefined,
-  snapshotLoader?: SnapshotLoader
+  snapshotLoader?: SnapshotLoader,
 ): Promise<RepoSnapshot> {
   if (snapshotLoader) {
     return snapshotLoader.load({ repoPath, demo: false });
@@ -253,7 +255,7 @@ async function loadFreshSnapshot(
 export async function executeGitWriteAction(
   action: HyperWriteActionName,
   params: ActionParams,
-  options: ExecuteWriteActionOptions = {}
+  options: ExecuteWriteActionOptions = {},
 ): Promise<WriteExecutionOutcome> {
   if (options.demo) {
     const demoSnapshot = await loadRepoSnapshot({ demo: true });
@@ -262,7 +264,7 @@ export async function executeGitWriteAction(
     return {
       ok: false,
       mutated: false,
-      actionResult: executeHyperAction(demoSnapshot, action, { ...params, writeResult })
+      actionResult: executeHyperAction(demoSnapshot, action, { ...params, writeResult }),
     };
   }
 
@@ -276,7 +278,7 @@ export async function executeGitWriteAction(
     return {
       ok: false,
       mutated: false,
-      actionResult: executeHyperAction(fallbackSnapshot, action, { ...params, writeResult })
+      actionResult: executeHyperAction(fallbackSnapshot, action, { ...params, writeResult }),
     };
   }
 
@@ -301,12 +303,12 @@ export async function executeGitWriteAction(
         workingTree: snapshot.workingTree,
         message: params.all
           ? `Staged all changes (${stagedFiles.length} staged file(s)).`
-          : `Staged ${paths.length} path(s) (${stagedFiles.length} staged file(s) total).`
+          : `Staged ${paths.length} path(s) (${stagedFiles.length} staged file(s) total).`,
       };
       return {
         ok: true,
         mutated: true,
-        actionResult: executeHyperAction(snapshot, 'stage', { ...params, writeResult })
+        actionResult: executeHyperAction(snapshot, 'stage', { ...params, writeResult }),
       };
     }
 
@@ -340,12 +342,12 @@ export async function executeGitWriteAction(
         workingTree: snapshot.workingTree,
         message: params.all
           ? `Unstaged all changes (${stagedFiles.length} staged file(s) remaining).`
-          : `Unstaged ${paths.length} path(s) (${stagedFiles.length} staged file(s) remaining).`
+          : `Unstaged ${paths.length} path(s) (${stagedFiles.length} staged file(s) remaining).`,
       };
       return {
         ok: true,
         mutated: true,
-        actionResult: executeHyperAction(snapshot, 'unstage', { ...params, writeResult })
+        actionResult: executeHyperAction(snapshot, 'unstage', { ...params, writeResult }),
       };
     }
 
@@ -364,7 +366,7 @@ export async function executeGitWriteAction(
         return {
           ok: false,
           mutated: false,
-          actionResult: executeHyperAction(snapshot, 'commit', { ...params, writeResult })
+          actionResult: executeHyperAction(snapshot, 'commit', { ...params, writeResult }),
         };
       }
 
@@ -372,7 +374,7 @@ export async function executeGitWriteAction(
       const rawStagedDiff = await runGitStreaming(
         repoRoot,
         ['diff', '--cached', '--unified=3', '--no-color', '--no-ext-diff'],
-        maxDiffBytes
+        maxDiffBytes,
       );
       const stagedDiffFiles = parseUnifiedDiff(rawStagedDiff);
       const secretReport = analyzeSecretRisk(stagedDiffFiles);
@@ -384,7 +386,7 @@ export async function executeGitWriteAction(
         return {
           ok: false,
           mutated: false,
-          actionResult: executeHyperAction(snapshot, 'commit', { ...params, writeResult })
+          actionResult: executeHyperAction(snapshot, 'commit', { ...params, writeResult }),
         };
       }
 
@@ -400,12 +402,12 @@ export async function executeGitWriteAction(
         branch: snapshot.headBranch,
         commitMessage,
         secretReport,
-        message: `Created commit ${snapshot.headSha.slice(0, 7)} on ${snapshot.headBranch}.`
+        message: `Created commit ${snapshot.headSha.slice(0, 7)} on ${snapshot.headBranch}.`,
       };
       return {
         ok: true,
         mutated: true,
-        actionResult: executeHyperAction(snapshot, 'commit', { ...params, writeResult })
+        actionResult: executeHyperAction(snapshot, 'commit', { ...params, writeResult }),
       };
     }
 
@@ -421,7 +423,7 @@ export async function executeGitWriteAction(
         headBranch: snapshot.headBranch,
         headSha: snapshot.headSha,
         branches: snapshot.branches,
-        message: `Listed ${snapshot.branches.length} local branch(es).`
+        message: `Listed ${snapshot.branches.length} local branch(es).`,
       };
       return {
         ok: true,
@@ -429,8 +431,8 @@ export async function executeGitWriteAction(
         actionResult: executeHyperAction(snapshot, 'branch', {
           ...params,
           branchOperation: 'list',
-          writeResult
-        })
+          writeResult,
+        }),
       };
     }
 
@@ -481,7 +483,7 @@ export async function executeGitWriteAction(
       headBranch: snapshot.headBranch,
       headSha: snapshot.headSha,
       branches: snapshot.branches,
-      message: actionVerb
+      message: actionVerb,
     };
     return {
       ok: true,
@@ -490,19 +492,19 @@ export async function executeGitWriteAction(
         ...params,
         branchOperation: operation,
         branchName,
-        writeResult
-      })
+        writeResult,
+      }),
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader).catch(() =>
-      buildRejectedSnapshot(repoRoot)
+      buildRejectedSnapshot(repoRoot),
     );
     const writeResult = makeRejectedResult(action, params, snapshot, message);
     return {
       ok: false,
       mutated: false,
-      actionResult: executeHyperAction(snapshot, action, { ...params, writeResult })
+      actionResult: executeHyperAction(snapshot, action, { ...params, writeResult }),
     };
   }
 }

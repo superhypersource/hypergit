@@ -10,7 +10,7 @@ const ITERATIONS = 5;
 const repo = buildLargeUnchangedTreeFixture({
   unchangedDirCount: UNCHANGED_DIRS,
   filesPerDir: FILES_PER_DIR,
-  commitCount: COMMIT_COUNT
+  commitCount: COMMIT_COUNT,
 });
 
 let lastStats;
@@ -37,7 +37,7 @@ console.log(
         unchangedDirs: UNCHANGED_DIRS,
         filesPerDir: FILES_PER_DIR,
         commitCount: COMMIT_COUNT,
-        totalGitFiles: repo.files.size
+        totalGitFiles: repo.files.size,
       },
       iterations: ITERATIONS,
       totalReadBytesCalls: lastStats.totalReadBytesCalls,
@@ -45,9 +45,10 @@ console.log(
       avgWallClockMs: Number(avgMs.toFixed(2)),
       minWallClockMs: Number(minMs.toFixed(2)),
       commitsReturned: lastSnapshot.commits.length,
-      newestCommitChangedFiles: lastSnapshot.commits[0]?.files.map((f) => `${f.status}:${f.path}`) ?? []
+      newestCommitChangedFiles:
+        lastSnapshot.commits[0]?.files.map((f) => `${f.status}:${f.path}`) ?? [],
     },
     null,
-    2
-  )
+    2,
+  ),
 );

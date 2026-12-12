@@ -36,8 +36,7 @@ function fallbackCopyText(text: string): boolean {
   document.body.appendChild(textarea);
 
   const selection = document.getSelection();
-  const previousRange =
-    selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+  const previousRange = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
 
   textarea.focus();
   textarea.select();
@@ -75,12 +74,13 @@ export function CopyCodeBlock({
   variant = 'block',
   maxHeight,
   fontSize,
-  copyLabel = 'Copy'
+  copyLabel = 'Copy',
 }: CopyCodeBlockProps) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    void text;
     setStatus('idle');
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
@@ -127,10 +127,7 @@ export function CopyCodeBlock({
   if (variant === 'inline') {
     return (
       <div className="hg-copy-inline">
-        <code
-          className="hg-copy-inline-code mono"
-          style={fontSize ? { fontSize } : undefined}
-        >
+        <code className="hg-copy-inline-code mono" style={fontSize ? { fontSize } : undefined}>
           {text}
         </code>
         {copyButton}
@@ -148,7 +145,7 @@ export function CopyCodeBlock({
         className="hg-pre-terminal hg-copy-block-pre"
         style={{
           ...(maxHeight ? { maxHeight } : {}),
-          ...(fontSize ? { fontSize } : {})
+          ...(fontSize ? { fontSize } : {}),
         }}
       >
         {text}

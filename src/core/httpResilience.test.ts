@@ -29,8 +29,8 @@ describe('hypergit fetchWithResilience', () => {
         random: () => 0.5,
         sleep: async (ms) => {
           delays.push(ms);
-        }
-      }
+        },
+      },
     );
 
     assert.equal(res.status, 200);
@@ -52,8 +52,8 @@ describe('hypergit fetchWithResilience', () => {
         {
           fetchImpl: mockFetch,
           maxRetries: 3,
-          sleep: async () => {}
-        }
+          sleep: async () => {},
+        },
       );
 
       assert.equal(res.status, status);
@@ -72,7 +72,7 @@ describe('hypergit fetchWithResilience', () => {
       if (attempts === 1) {
         return new Response('Too Many Requests', {
           status: 429,
-          headers: { 'retry-after': '1' }
+          headers: { 'retry-after': '1' },
         });
       }
       return new Response('ok', { status: 200 });
@@ -86,8 +86,8 @@ describe('hypergit fetchWithResilience', () => {
         maxRetries: 2,
         sleep: async (ms) => {
           delays.push(ms);
-        }
-      }
+        },
+      },
     );
     assert.equal(res.status, 200);
     assert.deepEqual(delays, [1000]);
@@ -107,9 +107,9 @@ describe('hypergit fetchWithResilience', () => {
         fetchWithResilience(
           'https://api.github.com/stalled',
           {},
-          { fetchImpl: stalledFetch, timeoutMs: 40, maxRetries: 2 }
+          { fetchImpl: stalledFetch, timeoutMs: 40, maxRetries: 2 },
         ),
-      (err: Error) => err.name === 'TimeoutError' || err.name === 'AbortError'
+      (err: Error) => err.name === 'TimeoutError' || err.name === 'AbortError',
     );
   });
 });

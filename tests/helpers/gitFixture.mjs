@@ -68,10 +68,20 @@ export class SyntheticGitRepoBuilder {
     for (const [name, value] of Object.entries(spec)) {
       if (typeof value === 'string') {
         entries.push({ mode: '100644', name, sha: this.writeBlob(value) });
-      } else if (value && typeof value === 'object' && 'sha' in value && typeof value.sha === 'string') {
+      } else if (
+        value &&
+        typeof value === 'object' &&
+        'sha' in value &&
+        typeof value.sha === 'string'
+      ) {
         const mode = 'mode' in value && typeof value.mode === 'string' ? value.mode : '100644';
         entries.push({ mode, name, sha: value.sha });
-      } else if (value && typeof value === 'object' && 'content' in value && typeof value.content === 'string') {
+      } else if (
+        value &&
+        typeof value === 'object' &&
+        'content' in value &&
+        typeof value.content === 'string'
+      ) {
         const mode = 'mode' in value && typeof value.mode === 'string' ? value.mode : '100644';
         entries.push({ mode, name, sha: this.writeBlob(value.content) });
       } else if (value && typeof value === 'object') {
@@ -101,7 +111,7 @@ export class SyntheticGitRepoBuilder {
     authorName = 'Test Author',
     authorEmail = 'test@example.com',
     timestampSec,
-    message
+    message,
   }) {
     const lines = [`tree ${tree}`];
     for (const parent of parents) {
@@ -151,7 +161,7 @@ export class SyntheticGitRepoBuilder {
         }
         readsByPath.set(path, (readsByPath.get(path) ?? 0) + 1);
         return bytes;
-      }
+      },
     }));
 
     return {
@@ -163,8 +173,8 @@ export class SyntheticGitRepoBuilder {
         get objectReadBytesCalls() {
           return objectReadBytesCalls;
         },
-        readsByPath
-      }
+        readsByPath,
+      },
     };
   }
 }
@@ -179,7 +189,7 @@ export class SyntheticGitRepoBuilder {
 export function buildLargeUnchangedTreeFixture({
   unchangedDirCount = 300,
   filesPerDir = 4,
-  commitCount = 7
+  commitCount = 7,
 } = {}) {
   const repo = new SyntheticGitRepoBuilder();
 
@@ -200,17 +210,19 @@ export function buildLargeUnchangedTreeFixture({
   let parentSha;
   const baseTimestamp = 1700000000;
   for (let c = 0; c < commitCount; c++) {
-    const targetBlob = repo.writeBlob(`export const revision = ${c};\nexport const status = "rev-${c}";\n`);
+    const targetBlob = repo.writeBlob(
+      `export const revision = ${c};\nexport const status = "rev-${c}";\n`,
+    );
     const activeTree = repo.writeTree([{ mode: '100644', name: 'target.ts', sha: targetBlob }]);
     const rootTree = repo.writeTree([
       ...unchangedDirEntries,
-      { mode: '40000', name: 'active', sha: activeTree }
+      { mode: '40000', name: 'active', sha: activeTree },
     ]);
     parentSha = repo.writeCommit({
       tree: rootTree,
       parents: parentSha ? [parentSha] : [],
       timestampSec: baseTimestamp + c * 60,
-      message: `Commit ${c}: update active/target.ts`
+      message: `Commit ${c}: update active/target.ts`,
     });
   }
 

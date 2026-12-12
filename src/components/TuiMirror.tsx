@@ -15,7 +15,7 @@ const TUI_TABS: { key: string; action: HyperActionName; cmd: string }[] = [
   { key: '2', action: 'visual_diff', cmd: ':diff' },
   { key: '3', action: 'inspect_repo', cmd: ':inspect' },
   { key: '4', action: 'pr_review', cmd: ':pr' },
-  { key: '5', action: 'secret_check', cmd: ':secret' }
+  { key: '5', action: 'secret_check', cmd: ':secret' },
 ];
 
 export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
@@ -25,13 +25,10 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
 
   const result = useMemo(
     () => executeHyperAction(repo, action, { rev: selectedSha.slice(0, 7) }),
-    [repo, action, selectedSha]
+    [repo, action, selectedSha],
   );
 
-  const publicCliCommand = useMemo(
-    () => formatCliCommand(result.cliCommand),
-    [result.cliCommand]
-  );
+  const publicCliCommand = useMemo(() => formatCliCommand(result.cliCommand), [result.cliCommand]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -73,7 +70,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
     }
 
     const matched = TUI_TABS.find(
-      (t) => t.cmd === raw || t.cmd.slice(1) === raw || t.key === raw || t.action === raw
+      (t) => t.cmd === raw || t.cmd.slice(1) === raw || t.key === raw || t.action === raw,
     );
     if (matched) {
       setAction(matched.action);
@@ -83,7 +80,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
     }
 
     setPromptError(
-      `Unknown command "${trimmed}". Try :graph, :diff, :inspect, :pr, :secret, or :gui`
+      `Unknown command "${trimmed}". Try :graph, :diff, :inspect, :pr, :secret, or :gui`,
     );
     setPromptInput('');
   };
@@ -97,7 +94,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
         flexDirection: 'column',
         background: '#030406',
         padding: 12,
-        gap: 10
+        gap: 10,
       }}
     >
       <div
@@ -110,7 +107,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           padding: '8px 10px',
           border: '1px solid var(--hg-border-default)',
           borderRadius: 6,
-          background: 'var(--hg-bg-base)'
+          background: 'var(--hg-bg-base)',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -147,7 +144,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           overflow: 'auto',
           fontSize: 12.5,
           lineHeight: 1.55,
-          color: '#dbeafe'
+          color: '#dbeafe',
         }}
       >
         {result.tuiText}
@@ -169,7 +166,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           padding: '6px 10px',
           borderRadius: 6,
           border: '1px solid var(--hg-border-default)',
-          background: 'var(--hg-bg-base)'
+          background: 'var(--hg-bg-base)',
         }}
       >
         <form
@@ -179,7 +176,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
             display: 'flex',
             alignItems: 'center',
             gap: 8,
-            minWidth: 0
+            minWidth: 0,
           }}
         >
           <span className="mono" style={{ color: 'var(--hg-cyan)', fontWeight: 700 }}>
@@ -199,15 +196,11 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
               background: 'transparent',
               border: 'none',
               outline: 'none',
-              fontSize: 12
+              fontSize: 12,
             }}
           />
         </form>
-        <CopyCodeBlock
-          variant="inline"
-          text={publicCliCommand}
-          label="TUI CLI command"
-        />
+        <CopyCodeBlock variant="inline" text={publicCliCommand} label="TUI CLI command" />
       </div>
     </div>
   );

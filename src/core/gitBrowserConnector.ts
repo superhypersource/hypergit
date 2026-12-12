@@ -1,13 +1,6 @@
 import { detectLanguage, parseUnifiedDiff } from './engine.js';
 import { fetchWithResilience } from './httpResilience.js';
-import type {
-  BranchRef,
-  CommitNode,
-  DiffFile,
-  DiffHunk,
-  DiffLine,
-  RepoSnapshot
-} from './types.js';
+import type { BranchRef, CommitNode, DiffFile, DiffHunk, DiffLine, RepoSnapshot } from './types.js';
 
 function relativeTimeFromIso(iso: string): string {
   const ts = Date.parse(iso);
@@ -29,7 +22,10 @@ function buildHunkFromPatch(patch: string): DiffHunk[] {
 }
 
 export function parseGitHubSlug(raw: string): { owner: string; repo: string } | null {
-  const cleaned = raw.trim().replace(/\.git$/i, '').replace(/\/+$/, '');
+  const cleaned = raw
+    .trim()
+    .replace(/\.git$/i, '')
+    .replace(/\/+$/, '');
   const urlMatch = /github\.com[:/]([^/]+)\/([^/\s]+)/i.exec(cleaned);
   if (urlMatch) {
     return { owner: urlMatch[1], repo: urlMatch[2] };
@@ -108,7 +104,11 @@ let etagStorageHydrated = false;
 
 function getSessionStorageSafe(): Storage | null {
   try {
-    if (typeof globalThis !== 'undefined' && 'sessionStorage' in globalThis && globalThis.sessionStorage) {
+    if (
+      typeof globalThis !== 'undefined' &&
+      'sessionStorage' in globalThis &&
+      globalThis.sessionStorage
+    ) {
       return globalThis.sessionStorage;
     }
   } catch {
@@ -214,7 +214,7 @@ async function fetchJson<T>(url: string, token?: string): Promise<T> {
   const cached = readETagCache(cacheKey);
 
   const headers: Record<string, string> = {
-    Accept: 'application/vnd.github+json'
+    Accept: 'application/vnd.github+json',
   };
   if (cleanToken) {
     headers.Authorization = `Bearer ${cleanToken}`;
@@ -281,7 +281,7 @@ function parseGhCommitFiles(detail?: GhCommitDetail): CommitDetailResult {
     added: 'added',
     removed: 'deleted',
     renamed: 'renamed',
-    modified: 'modified'
+    modified: 'modified',
   };
   const files: DiffFile[] = (detail?.files ?? []).map((f) => ({
     path: f.filename,
@@ -290,14 +290,17 @@ function parseGhCommitFiles(detail?: GhCommitDetail): CommitDetailResult {
     language: detectLanguage(f.filename),
     additions: f.additions,
     deletions: f.deletions,
-    hunks: buildHunkFromPatch(f.patch ?? '')
+    hunks: buildHunkFromPatch(f.patch ?? ''),
   }));
   const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
   const totalDeletions = files.reduce((s, f) => s + f.deletions, 0);
   return { files, totalAdditions, totalDeletions };
 }
 
-function createUnloadedOrgRepoSnapshot(orgFallback: string, item: Partial<GhRepoMeta> & { full_name: string }): RepoSnapshot {
+function createUnloadedOrgRepoSnapshot(
+  orgFallback: string,
+  item: Partial<GhRepoMeta> & { full_name: string },
+): RepoSnapshot {
   const parsed = parseGitHubSlug(item.full_name);
   const owner = item.owner?.login ?? parsed?.owner ?? orgFallback;
   const name = item.name ?? parsed?.repo ?? item.full_name;
@@ -325,8 +328,8 @@ function createUnloadedOrgRepoSnapshot(orgFallback: string, item: Partial<GhRepo
       headRef: defaultBranch,
       author: owner,
       summary: `Select ${fullName} to load live branches, commits, and diffs from GitHub.`,
-      comments: []
-    }
+      comments: [],
+    },
   };
 }
 
@@ -337,7 +340,7 @@ function createUnloadedOrgRepoSnapshot(orgFallback: string, item: Partial<GhRepo
 export async function fetchGitHubCommitDetail(
   repoFullName: string,
   sha: string,
-  token?: string
+  token?: string,
 ): Promise<CommitDetailResult> {
   const slug = parseGitHubSlug(repoFullName);
   if (!slug || !sha) {
@@ -382,7 +385,7 @@ export async function connectGitHubOrg(orgInput: string, token?: string): Promis
   }
   const list = await fetchJson<(Partial<GhRepoMeta> & { full_name: string })[]>(
     `https://api.github.com/users/${encodeURIComponent(org)}/repos?per_page=8&sort=updated`,
-    token
+    token,
   );
   if (!Array.isArray(list) || list.length === 0) {
     throw new Error(`No public repositories found for "${org}".`);
@@ -429,7 +432,7 @@ export async function connectGitHubRepo(input: string, token?: string): Promise<
       fetchJson<GhRepoMeta>(base, token),
       fetchJson<GhBranch[]>(`${base}/branches?per_page=15`, token),
       fetchJson<GhCommitListItem[]>(`${base}/commits?per_page=14`, token),
-      fetchJson<GhPull[]>(`${base}/pulls?state=open&per_page=5`, token).catch(() => [] as GhPull[])
+      fetchJson<GhPull[]>(`${base}/pulls?state=open&per_page=5`, token).catch(() => [] as GhPull[]),
     ]);
 
     const branchRefsBySha = new Map<string, string[]>();
@@ -442,7 +445,7 @@ export async function connectGitHubRepo(input: string, token?: string): Promise<
         name: b.name,
         sha: b.commit.sha,
         isHead: b.name === defaultBranch,
-        laneColorIndex: idx % 6
+        laneColorIndex: idx % 6,
       };
     });
 
@@ -454,13 +457,13 @@ export async function connectGitHubRepo(input: string, token?: string): Promise<
           const detail = await fetchGitHubCommitDetail(
             repoMeta.full_name || `${slug.owner}/${slug.repo}`,
             c.sha,
-            token
+            token,
           );
           detailMap.set(c.sha, detail);
         } catch {
           // Non-fatal if HEAD commit detail fails
         }
-      })
+      }),
     );
 
     const commits: CommitNode[] = ghCommits.map((c) => {
@@ -489,7 +492,7 @@ export async function connectGitHubRepo(input: string, token?: string): Promise<
         files,
         totalAdditions,
         totalDeletions,
-        detailsLoaded: detail !== undefined
+        detailsLoaded: detail !== undefined,
       };
     });
 
@@ -518,7 +521,7 @@ export async function connectGitHubRepo(input: string, token?: string): Promise<
             headRef: activePr.head.ref,
             author: activePr.user?.login ?? 'contributor',
             summary: activePr.body?.slice(0, 280) || 'Live GitHub Pull Request.',
-            comments: []
+            comments: [],
           }
         : {
             number: 0,
@@ -527,8 +530,8 @@ export async function connectGitHubRepo(input: string, token?: string): Promise<
             headRef: defaultBranch,
             author: commits[0]?.author ?? slug.owner,
             summary: `Connected live to github.com/${repoMeta.full_name} via hypergit GitHub connector.`,
-            comments: []
-          }
+            comments: [],
+          },
     };
 
     repoSnapshotCache.set(cacheKey, snapshot);
@@ -664,11 +667,14 @@ function parseCommitBody(sha: string, bytes: Uint8Array): ParsedCommitObj {
     timestampIso,
     subject: msgLines[0] || '(no message)',
     body: msgLines.slice(1).join('\n').trim() || undefined,
-    signed
+    signed,
   };
 }
 
-function computeLineDiff(oldText: string, newText: string): {
+function computeLineDiff(
+  oldText: string,
+  newText: string,
+): {
   additions: number;
   deletions: number;
   hunks: DiffHunk[];
@@ -741,7 +747,7 @@ function computeLineDiff(oldText: string, newText: string): {
     oldCount: aSlice.length,
     newStart: 1,
     newCount: bSlice.length,
-    lines: compact
+    lines: compact,
   };
 
   return { additions, deletions, hunks: [hunk] };
@@ -752,7 +758,7 @@ function computeLineDiff(oldText: string, newText: string): {
  */
 export async function connectLocalGitFiles(
   entries: LocalFileEntry[],
-  folderName: string
+  folderName: string,
 ): Promise<RepoSnapshot> {
   const byPath = new Map<string, LocalFileEntry>();
   for (const entry of entries) {
@@ -818,7 +824,7 @@ export async function connectLocalGitFiles(
     name,
     sha,
     isHead: name === headBranch,
-    laneColorIndex: idx % 6
+    laneColorIndex: idx % 6,
   }));
 
   const objectCache = new Map<string, ParsedGitObject | null>();
@@ -885,13 +891,13 @@ export async function connectLocalGitFiles(
     oldTreeSha: string | undefined,
     prefix: string,
     out: ChangedTreeFile[],
-    limit = 8
+    limit = 8,
   ): Promise<void> => {
     if (out.length >= limit || newTreeSha === oldTreeSha) return;
 
     const [newItems, oldItems] = await Promise.all([
       loadTreeEntries(newTreeSha),
-      loadTreeEntries(oldTreeSha)
+      loadTreeEntries(oldTreeSha),
     ]);
 
     const newByName = new Map<string, GitTreeItem>();
@@ -931,7 +937,7 @@ export async function connectLocalGitFiles(
         out.push({
           path: fullPath,
           newBlob: newItem?.sha,
-          oldBlob: oldItem?.sha
+          oldBlob: oldItem?.sha,
         });
       }
     }
@@ -951,7 +957,7 @@ export async function connectLocalGitFiles(
   }
 
   const orderedParsed = Array.from(commitMap.values()).sort((a, b) =>
-    b.timestampIso.localeCompare(a.timestampIso)
+    b.timestampIso.localeCompare(a.timestampIso),
   );
 
   const commits: CommitNode[] = [];
@@ -974,7 +980,7 @@ export async function connectLocalGitFiles(
           language: detectLanguage(path),
           additions: diff.additions,
           deletions: diff.deletions,
-          hunks: diff.hunks
+          hunks: diff.hunks,
         });
       }
     }
@@ -993,7 +999,7 @@ export async function connectLocalGitFiles(
       signed: c.signed,
       files,
       totalAdditions: files.reduce((s, f) => s + f.additions, 0),
-      totalDeletions: files.reduce((s, f) => s + f.deletions, 0)
+      totalDeletions: files.reduce((s, f) => s + f.deletions, 0),
     });
   }
 
@@ -1022,7 +1028,7 @@ export async function connectLocalGitFiles(
           signed: false,
           files: [],
           totalAdditions: 0,
-          totalDeletions: 0
+          totalDeletions: 0,
         });
       });
     }
@@ -1042,7 +1048,7 @@ export async function connectLocalGitFiles(
       signed: false,
       files: [],
       totalAdditions: 0,
-      totalDeletions: 0
+      totalDeletions: 0,
     });
   }
 
@@ -1068,13 +1074,13 @@ export async function connectLocalGitFiles(
       headRef: headBranch,
       author: commits[0]?.author ?? 'local',
       summary: `Connected directly to local .git folder "${folderName}" in-browser.`,
-      comments: []
-    }
+      comments: [],
+    },
   };
 }
 
 export async function readDirectoryPickerGitEntries(
-  dirHandle: FileSystemDirectoryHandle
+  dirHandle: FileSystemDirectoryHandle,
 ): Promise<LocalFileEntry[]> {
   const out: LocalFileEntry[] = [];
   const gitHandle = await dirHandle.getDirectoryHandle('.git').catch(() => null);
@@ -1083,9 +1089,11 @@ export async function readDirectoryPickerGitEntries(
   }
 
   async function walk(handle: FileSystemDirectoryHandle, prefix: string): Promise<void> {
-    const iter = (handle as unknown as {
-      entries(): AsyncIterableIterator<[string, FileSystemHandle]>;
-    }).entries();
+    const iter = (
+      handle as unknown as {
+        entries(): AsyncIterableIterator<[string, FileSystemHandle]>;
+      }
+    ).entries();
     for await (const [name, child] of iter) {
       const nextPath = `${prefix}/${name}`;
       if (child.kind === 'file') {
@@ -1095,7 +1103,7 @@ export async function readDirectoryPickerGitEntries(
           readBytes: async () => {
             const file = await fileHandle.getFile();
             return new Uint8Array(await file.arrayBuffer());
-          }
+          },
         });
       } else if (child.kind === 'directory') {
         if (name === 'pack' && prefix.endsWith('objects')) continue;
@@ -1108,10 +1116,7 @@ export async function readDirectoryPickerGitEntries(
   return out;
 }
 
-export async function connectLocalBridge(
-  bridgeUrl: string,
-  token?: string
-): Promise<RepoSnapshot> {
+export async function connectLocalBridge(bridgeUrl: string, token?: string): Promise<RepoSnapshot> {
   const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
   const trimmedToken = token?.trim();
   const headers: Record<string, string> = {};
@@ -1121,11 +1126,13 @@ export async function connectLocalBridge(
   const res = await fetchWithResilience(`${cleanUrl}/api/snapshot`, { headers });
   if (!res.ok) {
     if (res.status === 401) {
-      throw new Error('Unauthorized (HTTP 401): paste the bridge bearer token printed by hypergit bridge.');
+      throw new Error(
+        'Unauthorized (HTTP 401): paste the bridge bearer token printed by hypergit bridge.',
+      );
     }
     if (res.status === 403) {
       throw new Error(
-        'Origin rejected (HTTP 403): restart hypergit bridge with --allow-origin for this workbench URL.'
+        'Origin rejected (HTTP 403): restart hypergit bridge with --allow-origin for this workbench URL.',
       );
     }
     throw new Error(`hypergit bridge returned HTTP ${res.status}`);
@@ -1133,6 +1140,6 @@ export async function connectLocalBridge(
   const snapshot = (await res.json()) as RepoSnapshot;
   return {
     ...snapshot,
-    id: `bridge:${snapshot.fullName}`
+    id: `bridge:${snapshot.fullName}`,
   };
 }
