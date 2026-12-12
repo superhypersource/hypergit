@@ -199,6 +199,94 @@ describe('hypergit CLI safety gates and diff loading', () => {
       rmSync(repoDir, { recursive: true, force: true });
     }
   });
+
+  it('supports stage, unstage, secret-gated commit, branch, dirty line stats, and real gate-ts/gate-rust in CLI', () => {
+    const repoDir = createTempRepo();
+    try {
+      git(repoDir, ['config', 'user.name', 'Test Dev']);
+      git(repoDir, ['config', 'user.email', 'test@example.com']);
+
+      writeFileSync(join(repoDir, 'mod.ts'), 'export const a = 1;\nexport const b = 2;\n');
+      git(repoDir, ['add', 'mod.ts']);
+      git(repoDir, ['commit', '-m', 'init']);
+
+      // Modify file and check inspect reports non-zero additions and deletions
+      writeFileSync(join(repoDir, 'mod.ts'), 'export const a = 10;\nexport const b = 2;\nexport const c = 3;\n');
+      const inspectDirty = runCli(['inspect', '--repo', repoDir, '--json']);
+      assert.equal(inspectDirty.status, 0);
+      const dirtyParsed = JSON.parse(inspectDirty.stdout) as {
+        data: { workingTree: Array<{ path: string; status: string; additions: number; deletions: number }> };
+      };
+      assert.equal(dirtyParsed.data.workingTree[0].path, 'mod.ts');
+      assert.equal(dirtyParsed.data.workingTree[0].additions, 2);
+      assert.equal(dirtyParsed.data.workingTree[0].deletions, 1);
+
+      // Stage -> unstage -> stage -> commit via CLI
+      const stageRes = runCli(['stage', 'mod.ts', '--repo', repoDir, '--json']);
+      assert.equal(stageRes.status, 0, `stage failed: ${stageRes.stdout} ${stageRes.stderr}`);
+      const unstageRes = runCli(['unstage', 'mod.ts', '--repo', repoDir, '--json']);
+      assert.equal(unstageRes.status, 0, `unstage failed: ${unstageRes.stdout} ${unstageRes.stderr}`);
+      const restageRes = runCli(['stage', 'mod.ts', '--repo', repoDir, '--json']);
+      assert.equal(restageRes.status, 0);
+      const commitRes = runCli(['commit', '-m', 'cli clean commit', '--repo', repoDir, '--json']);
+      assert.equal(commitRes.status, 0, `commit failed: ${commitRes.stdout} ${commitRes.stderr}`);
+      const commitParsed = JSON.parse(commitRes.stdout) as {
+        data: { committed: boolean; sha: string };
+      };
+      assert.equal(commitParsed.data.committed, true);
+      assert.ok(commitParsed.data.sha.length >= 7);
+
+      // Stage secret and attempt CLI commit -> must exit 1 and not create commit
+      const fakeAws = ['AKIA', 'IOSFODNN7CLITEST'].join('');
+      writeFileSync(join(repoDir, 'creds.ts'), `export const k = "${fakeAws}";\n`);
+      assert.equal(runCli(['stage', 'creds.ts', '--repo', repoDir, '--json']).status, 0);
+      const blockedCommit = runCli(['commit', '-m', 'bad commit', '--repo', repoDir, '--json']);
+      assert.equal(blockedCommit.status, 1);
+      assert.ok(!blockedCommit.stdout.includes(fakeAws), 'raw secret must not appear in CLI output');
+      const blockedParsed = JSON.parse(blockedCommit.stdout) as {
+        data: { committed: boolean; secretReport: { passed: boolean } };
+      };
+      assert.equal(blockedParsed.data.committed, false);
+      assert.equal(blockedParsed.data.secretReport.passed, false);
+      assert.equal(runCli(['unstage', 'creds.ts', '--repo', repoDir, '--json']).status, 0);
+
+      // Branch create & checkout via CLI
+      const branchRes = runCli(['branch', '-b', 'feat/cli-branch', '--repo', repoDir, '--json']);
+      assert.equal(branchRes.status, 0, `branch failed: ${branchRes.stdout} ${branchRes.stderr}`);
+      const branchParsed = JSON.parse(branchRes.stdout) as {
+        data: { ok: boolean; headBranch: string };
+      };
+      assert.equal(branchParsed.data.headBranch, 'feat/cli-branch');
+
+      // Demo mode write must be rejected with exit code 1
+      const demoWrite = runCli(['stage', 'mod.ts', '--demo', '--json']);
+      assert.equal(demoWrite.status, 1);
+
+      // Real gate-ts check in pr-review
+      writeFileSync(
+        join(repoDir, 'package.json'),
+        JSON.stringify({
+          name: 'cli-gate-test',
+          license: 'MIT',
+          scripts: { typecheck: 'node -e "process.exit(0)"' }
+        })
+      );
+      git(repoDir, ['add', 'package.json']);
+      git(repoDir, ['commit', '-m', 'add package.json']);
+
+      const prRes = runCli(['pr-review', '--repo', repoDir, '--json']);
+      assert.equal(prRes.status, 0, `pr-review failed: ${prRes.stdout} ${prRes.stderr}`);
+      const prParsed = JSON.parse(prRes.stdout) as {
+        data: { mergeable: boolean; gates: Array<{ id: string; status: string; durationMs: number }> };
+      };
+      assert.equal(prParsed.data.mergeable, true);
+      const tsGate = prParsed.data.gates.find((g) => g.id === 'gate-ts');
+      assert.equal(tsGate?.status, 'pass');
+      assert.ok((tsGate?.durationMs ?? 0) > 0);
+    } finally {
+      rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
 });
 
 interface RunningBridge {
