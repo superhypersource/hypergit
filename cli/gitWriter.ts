@@ -289,9 +289,7 @@ export async function executeGitWriteAction(
         await runGit(repoRoot, ['add', '--', ...paths]);
       }
 
-      if (options.snapshotLoader) {
-        await options.snapshotLoader.invalidate(repoRoot);
-      }
+      await options.snapshotLoader?.invalidate?.(repoRoot);
       const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader);
       const stagedFiles = snapshot.workingTree.filter((w) => w.status === 'staged');
       const writeResult: StageActionResult = {
@@ -330,9 +328,7 @@ export async function executeGitWriteAction(
         await runGit(repoRoot, ['rm', '--cached', '-r', '--ignore-unmatch', '--', ...paths]);
       }
 
-      if (options.snapshotLoader) {
-        await options.snapshotLoader.invalidate(repoRoot);
-      }
+      await options.snapshotLoader?.invalidate?.(repoRoot);
       const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader);
       const stagedFiles = snapshot.workingTree.filter((w) => w.status === 'staged');
       const writeResult: StageActionResult = {
@@ -394,9 +390,7 @@ export async function executeGitWriteAction(
 
       await runGit(repoRoot, ['commit', '-m', commitMessage]);
 
-      if (options.snapshotLoader) {
-        await options.snapshotLoader.invalidate(repoRoot);
-      }
+      await options.snapshotLoader?.invalidate?.(repoRoot);
       const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader);
       const writeResult: CommitActionResult = {
         ok: true,
@@ -469,9 +463,7 @@ export async function executeGitWriteAction(
       throw new GitWriteValidationError(`Unsupported branch operation: "${String(operation)}".`);
     }
 
-    if (options.snapshotLoader) {
-      await options.snapshotLoader.invalidate(repoRoot);
-    }
+    await options.snapshotLoader?.invalidate?.(repoRoot);
     const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader);
     const actionVerb =
       operation === 'create'

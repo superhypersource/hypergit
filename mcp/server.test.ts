@@ -121,10 +121,10 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
     assert.equal(responses[3].id, 3);
     assert.equal(responses[3].error?.code, -32601);
 
-    // Unknown tool
-    const unknownToolRes = responses[4].result as { isError?: boolean };
+    // Unknown tool (MCP 2025-03-26 invalid params error -32602)
     assert.equal(responses[4].id, 4);
-    assert.equal(unknownToolRes.isError, true);
+    assert.equal(responses[4].error?.code, -32602);
+    assert.equal(responses[4].result, undefined);
   });
 
   it('sets isError: true on failing secret_check and blocked pr_review while preserving structuredContent', async () => {

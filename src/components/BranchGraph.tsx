@@ -1,5 +1,6 @@
+import { memo, useMemo } from 'react';
 import { GRAPH_COLORS, analyzeSecretRisk, computeGraphLanes } from '../core/engine';
-import type { BranchRef, CommitNode } from '../core/types';
+import type { BranchRef, CommitNode, SecretScanReport } from '../core/types';
 import { BranchIcon } from './Icons';
 
 interface BranchGraphProps {
@@ -9,22 +10,43 @@ interface BranchGraphProps {
   selectedSha: string;
   onSelectCommit: (sha: string) => void;
   onRunCliGraph: () => void;
+  loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 const LANE_WIDTH = 16;
 const ROW_HEIGHT = 56;
 
-export function BranchGraph({
+export const BranchGraph = memo(function BranchGraph({
   commits,
   branches,
   headSha,
   selectedSha,
   onSelectCommit,
-  onRunCliGraph
+  onRunCliGraph,
+  loading = false,
+  error = null,
+  onRetry
 }: BranchGraphProps) {
-  const rows = computeGraphLanes(commits);
-  const maxLaneCount = Math.max(2, ...rows.map((r) => r.maxLanes));
-  const svgWidth = maxLaneCount * LANE_WIDTH + 10;
+  const { rows, maxLaneCount, svgWidth } = useMemo(() => {
+    const computedRows = computeGraphLanes(commits);
+    const computedMaxLaneCount = Math.max(2, ...computedRows.map((r) => r.maxLanes));
+    const computedSvgWidth = computedMaxLaneCount * LANE_WIDTH + 10;
+    return {
+      rows: computedRows,
+      maxLaneCount: computedMaxLaneCount,
+      svgWidth: computedSvgWidth
+    };
+  }, [commits]);
+
+  const secretScansBySha = useMemo(() => {
+    const map = new Map<string, SecretScanReport>();
+    for (const commit of commits) {
+      map.set(commit.sha, analyzeSecretRisk(commit.files, { commitSha: commit.shortSha }));
+    }
+    return map;
+  }, [commits]);
 
   return (
     <div className="hg-pane">
@@ -80,11 +102,55 @@ export function BranchGraph({
       </div>
 
       <div className="hg-pane-body">
+        {rows.length === 0 && loading ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mono"
+            style={{
+              padding: 24,
+              color: 'var(--hg-cyan)',
+              textAlign: 'center',
+              fontSize: 12
+            }}
+          >
+            Loading repository commits from GitHub…
+          </div>
+        ) : rows.length === 0 && error ? (
+          <div
+            role="alert"
+            style={{
+              margin: 12,
+              padding: '10px 12px',
+              borderRadius: 6,
+              background: 'var(--hg-rose-soft)',
+              border: '1px solid rgba(251, 113, 133, 0.35)',
+              color: '#fecdd3',
+              fontSize: 12,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10
+            }}
+          >
+            <span>{error}</span>
+            {onRetry && (
+              <button
+                type="button"
+                className="hg-pill-btn danger"
+                style={{ height: 24, fontSize: 11, flexShrink: 0 }}
+                onClick={onRetry}
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        ) : null}
         {rows.map((row) => {
           const isSelected = row.commit.sha === selectedSha;
           const isHead = row.commit.sha === headSha;
           const nodeColor = GRAPH_COLORS[row.colorIndex];
-          const secretScan = analyzeSecretRisk(row.commit.files, { commitSha: row.commit.shortSha });
+          const secretScan = secretScansBySha.get(row.commit.sha);
           const cx = row.lane * LANE_WIDTH + 12;
           const cy = ROW_HEIGHT / 2;
 
@@ -195,7 +261,7 @@ export function BranchGraph({
                   <span className="mono" style={{ color: 'var(--hg-rose)' }}>
                     -{row.commit.totalDeletions}
                   </span>
-                  {!secretScan.passed && (
+                  {secretScan && !secretScan.passed && (
                     <span
                       className="hg-badge-count alert"
                       title={`${secretScan.criticalCount + secretScan.highCount} secret alert(s)`}
@@ -219,4 +285,4 @@ export function BranchGraph({
       </div>
     </div>
   );
-}
+});

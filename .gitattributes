@@ -1,0 +1,14 @@
+# Normalize text files so contributors on Windows and Unix produce the same diff.
+* text=auto eol=lf
+
+# Keep generated/binary assets byte-for-byte.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+
+# Lockfiles are generated; review them but do not merge line-by-line.
+package-lock.json linguist-generated=true
