@@ -1,5 +1,7 @@
 import type {
   ActionParams,
+  BranchActionResult,
+  CommitActionResult,
   CommitNode,
   DiffFile,
   DiffHunk,
@@ -13,8 +15,109 @@ import type {
   RepoSnapshot,
   SecretFinding,
   SecretScanReport,
-  SecretSeverity
+  SecretSeverity,
+  StageActionResult
 } from './types.js';
+
+export type EngineBackendId = 'phase1-ts' | 'phase2-rust';
+
+interface NativeGraphRow {
+  sha: string;
+  row: number;
+  lane: number;
+  maxLanes: number;
+  activeLanes: (string | null)[];
+  edges: GraphEdge[];
+  colorIndex: number;
+}
+
+interface NativeHypergitAddon {
+  backendId?: () => string;
+  parseUnifiedDiff: (rawDiff: string) => DiffFile[];
+  assignLanes: (commits: Array<{ sha: string; parents: string[] }>) => NativeGraphRow[];
+  analyzeSecretRisk: (
+    files: DiffFile[],
+    commitSha?: string | null,
+    rawSnippet?: string | null
+  ) => SecretScanReport;
+  shannonEntropy?: (input: string) => number;
+}
+
+interface NodeProcessLike {
+  versions?: { node?: string };
+  env?: Record<string, string | undefined>;
+  getBuiltinModule?: (id: string) => unknown;
+}
+
+let nativeAddonCache: NativeHypergitAddon | null | undefined = undefined;
+
+function getNodeProcess(): NodeProcessLike | undefined {
+  return (globalThis as { process?: NodeProcessLike }).process;
+}
+
+export function resetNativeEngineCache(): void {
+  nativeAddonCache = undefined;
+}
+
+function loadNativeAddon(): NativeHypergitAddon | null {
+  if (nativeAddonCache !== undefined) {
+    return nativeAddonCache;
+  }
+
+  const nodeProcess = getNodeProcess();
+  if (!nodeProcess?.versions?.node || typeof nodeProcess.getBuiltinModule !== 'function') {
+    nativeAddonCache = null;
+    return null;
+  }
+
+  if (nodeProcess.env?.HYPERGIT_BACKEND === 'phase1-ts') {
+    nativeAddonCache = null;
+    return null;
+  }
+
+  try {
+    const nodeModule = nodeProcess.getBuiltinModule('node:module') as
+      | { createRequire?: (url: string) => (id: string) => unknown }
+      | undefined;
+    const req = nodeModule?.createRequire?.(import.meta.url);
+    if (!req) {
+      nativeAddonCache = null;
+      return null;
+    }
+
+    const candidates: string[] = [];
+    if (nodeProcess.env?.HYPERGIT_NATIVE_PATH) {
+      candidates.push(nodeProcess.env.HYPERGIT_NATIVE_PATH);
+    }
+    candidates.push('../../rust/hypergit_core.node', '../../../rust/hypergit_core.node');
+
+    for (const candidate of candidates) {
+      try {
+        const mod = req(candidate) as Partial<NativeHypergitAddon> | null;
+        if (
+          mod &&
+          typeof mod.parseUnifiedDiff === 'function' &&
+          typeof mod.assignLanes === 'function' &&
+          typeof mod.analyzeSecretRisk === 'function'
+        ) {
+          nativeAddonCache = mod as NativeHypergitAddon;
+          return nativeAddonCache;
+        }
+      } catch {
+        // Try next candidate path.
+      }
+    }
+  } catch {
+    // Fall back silently to phase1-ts.
+  }
+
+  nativeAddonCache = null;
+  return null;
+}
+
+export function getEngineBackendId(): EngineBackendId {
+  return loadNativeAddon() ? 'phase2-rust' : 'phase1-ts';
+}
 
 export const GRAPH_COLORS = [
   '#22d3ee', // cyan (main)
@@ -26,9 +129,9 @@ export const GRAPH_COLORS = [
 ];
 
 /**
- * Computes deterministic topological DAG lanes and parent/merge edges.
+ * Pure TypeScript implementation of deterministic topological DAG lane allocation.
  */
-export function computeGraphLanes(commits: CommitNode[]): GraphRow[] {
+export function computeGraphLanesTs(commits: CommitNode[]): GraphRow[] {
   const commitShas = new Set<string>(commits.map((c) => c.sha));
 
   const activeTips: (string | null)[] = [];
@@ -99,6 +202,27 @@ export function computeGraphLanes(commits: CommitNode[]): GraphRow[] {
   return rows;
 }
 
+/**
+ * Computes deterministic topological DAG lanes and parent/merge edges.
+ * Uses the native `phase2-rust` napi-rs addon when available, falling back to `phase1-ts`.
+ */
+export function computeGraphLanes(commits: CommitNode[]): GraphRow[] {
+  const native = loadNativeAddon();
+  if (native) {
+    const rows = native.assignLanes(commits.map((c) => ({ sha: c.sha, parents: c.parents })));
+    return rows.map((r) => ({
+      commit: commits[r.row],
+      row: r.row,
+      lane: r.lane,
+      maxLanes: r.maxLanes,
+      activeLanes: r.activeLanes,
+      edges: r.edges,
+      colorIndex: r.colorIndex
+    }));
+  }
+  return computeGraphLanesTs(commits);
+}
+
 export function detectLanguage(filePath: string): string {
   const lower = filePath.toLowerCase();
   if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return 'typescript';
@@ -112,9 +236,9 @@ export function detectLanguage(filePath: string): string {
 }
 
 /**
- * Clean-room unified diff parser used by CLI (`git diff`) and browser preview.
+ * Pure TypeScript unified diff parser used as the zero-toolchain fallback.
  */
-export function parseUnifiedDiff(rawDiff: string): DiffFile[] {
+export function parseUnifiedDiffTs(rawDiff: string): DiffFile[] {
   const lines = rawDiff.split(/\r?\n/);
   const files: DiffFile[] = [];
   let currentFile: DiffFile | null = null;
@@ -204,6 +328,26 @@ export function parseUnifiedDiff(rawDiff: string): DiffFile[] {
 
   if (currentFile) files.push(currentFile);
   return files;
+}
+
+/**
+ * Clean-room unified diff parser used by CLI (`git diff`) and browser preview.
+ * Uses the native `phase2-rust` napi-rs addon when available, falling back to `phase1-ts`.
+ */
+export function parseUnifiedDiff(rawDiff: string): DiffFile[] {
+  const native = loadNativeAddon();
+  if (native) {
+    return native.parseUnifiedDiff(rawDiff).map((f) => ({
+      path: f.path,
+      oldPath: f.oldPath,
+      status: f.status,
+      language: f.language,
+      additions: f.additions,
+      deletions: f.deletions,
+      hunks: f.hunks
+    }));
+  }
+  return parseUnifiedDiffTs(rawDiff);
 }
 
 export function shannonEntropy(input: string): number {
@@ -313,7 +457,7 @@ function scanLineForSecrets(
   return hits;
 }
 
-export function analyzeSecretRisk(
+export function analyzeSecretRiskTs(
   files: DiffFile[],
   options?: { commitSha?: string; rawSnippet?: string }
 ): SecretScanReport {
@@ -352,6 +496,41 @@ export function analyzeSecretRisk(
     warnCount,
     findings
   };
+}
+
+export function analyzeSecretRisk(
+  files: DiffFile[],
+  options?: { commitSha?: string; rawSnippet?: string }
+): SecretScanReport {
+  const native = loadNativeAddon();
+  if (native) {
+    const report = native.analyzeSecretRisk(
+      files,
+      options?.commitSha ?? null,
+      options?.rawSnippet ?? null
+    );
+    return {
+      scannedFiles: report.scannedFiles,
+      scannedLines: report.scannedLines,
+      passed: report.passed,
+      criticalCount: report.criticalCount,
+      highCount: report.highCount,
+      warnCount: report.warnCount,
+      findings: report.findings.map((f) => ({
+        id: f.id,
+        ruleId: f.ruleId,
+        title: f.title,
+        severity: f.severity,
+        file: f.file,
+        line: f.line,
+        entropy: f.entropy,
+        redactedPreview: f.redactedPreview,
+        remediation: f.remediation,
+        commitSha: f.commitSha
+      }))
+    };
+  }
+  return analyzeSecretRiskTs(files, options);
 }
 
 export function evaluatePrReview(
@@ -544,6 +723,67 @@ export function renderTuiOutput(
     return lines.join('\n');
   }
 
+  if (action === 'stage' || action === 'unstage') {
+    const res = payload as StageActionResult;
+    const label = action === 'stage' ? 'STAGE' : 'UNSTAGE';
+    const lines = [
+      `┌─ HYPERGIT ${label} :: ${res.ok ? 'OK' : 'REJECTED'} (${repo.fullName}) ─┐`,
+      res.message,
+      divider
+    ];
+    if (res.error) {
+      lines.push(`  ✗ ${res.error}`);
+    } else if (res.stagedFiles.length === 0) {
+      lines.push('  (no staged files)');
+    } else {
+      lines.push('STAGED FILES:');
+      for (const f of res.stagedFiles) {
+        lines.push(`  [STAGED   ] ${f.path.padEnd(34)} +${f.additions} -${f.deletions}`);
+      }
+    }
+    return lines.join('\n');
+  }
+
+  if (action === 'commit') {
+    const res = payload as CommitActionResult;
+    const statusLabel = res.committed ? `CREATED ${res.shortSha ?? ''}`.trim() : 'BLOCKED';
+    const lines = [
+      `┌─ HYPERGIT COMMIT :: ${statusLabel} (${repo.fullName}) ─┐`,
+      `Branch: ${res.branch} | Message: ${res.commitMessage || '(none)'}`,
+      `Secret Gate: ${res.secretReport.passed ? 'PASS' : 'BLOCKED'} (Scanned ${res.secretReport.scannedFiles} file(s), ${res.secretReport.scannedLines} line(s) | Critical: ${res.secretReport.criticalCount} | High: ${res.secretReport.highCount})`,
+      divider
+    ];
+    if (res.committed) {
+      lines.push(`  ✓ Committed ${res.shortSha ?? res.sha ?? ''} on ${res.branch}`);
+    } else {
+      lines.push(`  ✗ ${res.error ?? res.message}`);
+      for (const f of res.secretReport.findings) {
+        lines.push(`  [${f.severity}] ${f.ruleId} ${f.file}:${f.line} -> ${f.redactedPreview} (H=${f.entropy})`);
+        lines.push(`     Fix: ${f.remediation}`);
+      }
+    }
+    return lines.join('\n');
+  }
+
+  if (action === 'branch') {
+    const res = payload as BranchActionResult;
+    const lines = [
+      `┌─ HYPERGIT BRANCH (${res.operation.toUpperCase()}) :: ${res.ok ? 'OK' : 'REJECTED'} (${repo.fullName}) ─┐`,
+      `HEAD: ${res.headBranch} @ ${res.headSha.slice(0, 7)}`,
+      res.message,
+      divider
+    ];
+    if (res.error) {
+      lines.push(`  ✗ ${res.error}`);
+    } else {
+      lines.push('BRANCHES:');
+      for (const b of res.branches) {
+        lines.push(`  ${b.isHead ? '*' : ' '} ${b.name.padEnd(24)} ${b.sha.slice(0, 7)}`);
+      }
+    }
+    return lines.join('\n');
+  }
+
   // pr_review
   const pr = payload as PrReviewReport;
   const gateLines = pr.gates.map(
@@ -565,7 +805,12 @@ export function executeHyperAction(
   params: ActionParams = {}
 ): HyperActionResult {
   const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const requestedSha =
+    params.rev && repo.requestedRev && repo.requestedRev.rev === params.rev
+      ? repo.requestedRev.sha
+      : undefined;
   const targetCommit =
+    (requestedSha ? repo.commits.find((c) => c.sha === requestedSha) : undefined) ??
     repo.commits.find((c) => params.rev && (c.sha.startsWith(params.rev) || c.refs.includes(params.rev))) ??
     repo.commits[0];
 
@@ -649,6 +894,83 @@ export function executeHyperAction(
       cliCommand = `hypergit pr-review --base ${baseRef} --head ${headRef} --json`;
       mcpTool = 'hypergit_pr_review';
       data = prReport;
+      break;
+    }
+    case 'stage':
+    case 'unstage': {
+      const paths = params.paths ?? [];
+      const targetDesc = params.all ? '--all' : paths.join(' ');
+      cliCommand = `hypergit ${action}${targetDesc ? ` ${targetDesc}` : ''} --json`;
+      mcpTool = action === 'stage' ? 'hypergit_stage' : 'hypergit_unstage';
+      if (params.writeResult) {
+        data = params.writeResult;
+      } else {
+        const stagedFiles = repo.workingTree.filter((w) => w.status === 'staged');
+        data = {
+          ok: false,
+          operation: action,
+          paths,
+          all: params.all,
+          stagedFiles,
+          workingTree: repo.workingTree,
+          message: `Local Git write execution is required to ${action} changes.`,
+          error: `Write action "${action}" requires a local Git repository runtime.`
+        } satisfies StageActionResult;
+      }
+      break;
+    }
+    case 'commit': {
+      const commitMessage = (params.message ?? '').trim();
+      cliCommand = `hypergit commit -m ${JSON.stringify(commitMessage)} --json`;
+      mcpTool = 'hypergit_commit';
+      if (params.writeResult) {
+        data = params.writeResult;
+      } else {
+        const stagedDiff = repo.stagedFiles ?? [];
+        const secretReport = analyzeSecretRisk(stagedDiff);
+        const error = !commitMessage
+          ? 'Commit message is required.'
+          : !secretReport.passed
+            ? `Commit blocked by secret gate: ${secretReport.criticalCount} critical, ${secretReport.highCount} high-severity finding(s).`
+            : 'Write action "commit" requires a local Git repository runtime.';
+        data = {
+          ok: false,
+          committed: false,
+          branch: repo.headBranch,
+          commitMessage,
+          secretReport,
+          message: error,
+          error
+        } satisfies CommitActionResult;
+      }
+      break;
+    }
+    case 'branch': {
+      const operation = params.branchOperation ?? (params.branchName ? 'create' : 'list');
+      cliCommand =
+        operation === 'list'
+          ? 'hypergit branch --json'
+          : `hypergit branch --${operation} ${params.branchName ?? ''} --json`.replace(/\s+/g, ' ');
+      mcpTool = 'hypergit_branch';
+      if (params.writeResult) {
+        data = params.writeResult;
+      } else {
+        const isList = operation === 'list';
+        data = {
+          ok: isList,
+          operation,
+          branch: params.branchName,
+          headBranch: repo.headBranch,
+          headSha: repo.headSha,
+          branches: repo.branches,
+          message: isList
+            ? `Found ${repo.branches.length} local branch(es).`
+            : `Write action "branch:${operation}" requires a local Git repository runtime.`,
+          error: isList
+            ? undefined
+            : `Write action "branch:${operation}" requires a local Git repository runtime.`
+        } satisfies BranchActionResult;
+      }
       break;
     }
   }

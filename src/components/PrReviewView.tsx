@@ -1,11 +1,18 @@
-import { useId, useMemo, useState } from 'react';
-import { analyzeSecretRisk, evaluatePrReview } from '../core/engine';
-import type { CommitNode, PrReviewComment, RepoSnapshot } from '../core/types';
+import { useId, useState } from 'react';
+import type {
+  CommitNode,
+  PrReviewComment,
+  PrReviewReport,
+  RepoSnapshot,
+  SecretScanReport
+} from '../core/types';
 import { PrIcon, ShieldIcon } from './Icons';
 
 interface PrReviewViewProps {
   repo: RepoSnapshot;
   headCommit: CommitNode;
+  secretReport: SecretScanReport;
+  report: PrReviewReport;
   secretRemediated: boolean;
   onToggleSecretRemediation: () => void;
   onRunCliPrReview: () => void;
@@ -14,6 +21,8 @@ interface PrReviewViewProps {
 export function PrReviewView({
   repo,
   headCommit,
+  secretReport,
+  report,
   secretRemediated,
   onToggleSecretRemediation,
   onRunCliPrReview
@@ -24,30 +33,6 @@ export function PrReviewView({
   const [decision, setDecision] = useState<'pending' | 'approved'>('pending');
   const fileSelectId = useId();
   const commentTextareaId = useId();
-
-  const effectiveCommit = useMemo(() => {
-    if (!secretRemediated) return headCommit;
-    return {
-      ...headCommit,
-      files: headCommit.files.map((f) => ({
-        ...f,
-        hunks: f.hunks.map((h) => ({
-          ...h,
-          lines: h.lines.filter((l) => !l.content.includes('DEV_RELAY_TOKEN'))
-        }))
-      }))
-    };
-  }, [headCommit, secretRemediated]);
-
-  const secretReport = useMemo(
-    () => analyzeSecretRisk(effectiveCommit.files, { commitSha: effectiveCommit.shortSha }),
-    [effectiveCommit]
-  );
-
-  const report = useMemo(
-    () => evaluatePrReview(repo, effectiveCommit, secretReport),
-    [repo, effectiveCommit, secretReport]
-  );
 
   const submitComment = () => {
     const body = draftBody.trim();

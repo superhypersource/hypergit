@@ -255,9 +255,14 @@ export function App() {
     [effectiveSelectedCommit]
   );
 
+  const headSecretReport = useMemo(
+    () => analyzeSecretRisk(headCommit.files, { commitSha: headCommit.shortSha }),
+    [headCommit]
+  );
+
   const prReviewReport = useMemo(
-    () => evaluatePrReview(repo, headCommit, analyzeSecretRisk(headCommit.files, { commitSha: headCommit.shortSha })),
-    [repo, headCommit]
+    () => evaluatePrReview(repo, headCommit, headSecretReport),
+    [repo, headCommit, headSecretReport]
   );
 
   const prReadinessScore = Math.max(0, Math.min(100, 100 - prReviewReport.riskScore));
@@ -271,6 +276,17 @@ export function App() {
     setTuiMode(false);
     setView('mcp');
   }, []);
+
+  const handleSelectCommit = useCallback((sha: string) => {
+    setSelectedSha(sha);
+    setSelectedFile(null);
+    setHydrationError(null);
+    setMobilePane('diff');
+  }, []);
+
+  const handleRunCliGraph = useCallback(() => {
+    openActionInMcp('branch_graph');
+  }, [openActionInMcp]);
 
   const stepCommit = useCallback(
     (delta: number) => {
@@ -778,13 +794,8 @@ export function App() {
                 branches={repo.branches}
                 headSha={repo.headSha}
                 selectedSha={effectiveSelectedCommit.sha}
-                onSelectCommit={(sha) => {
-                  setSelectedSha(sha);
-                  setSelectedFile(null);
-                  setHydrationError(null);
-                  setMobilePane('diff');
-                }}
-                onRunCliGraph={() => openActionInMcp('branch_graph')}
+                onSelectCommit={handleSelectCommit}
+                onRunCliGraph={handleRunCliGraph}
                 loading={isRepoHydrating}
                 error={activeRepoError}
                 onRetry={handleRetryHydration}
@@ -817,6 +828,8 @@ export function App() {
           <PrReviewView
             repo={repo}
             headCommit={headCommit}
+            secretReport={headSecretReport}
+            report={prReviewReport}
             secretRemediated={secretRemediated}
             onToggleSecretRemediation={() => setSecretRemediated((v) => !v)}
             onRunCliPrReview={() => openActionInMcp('pr_review')}
