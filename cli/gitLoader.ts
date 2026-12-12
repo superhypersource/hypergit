@@ -37,6 +37,27 @@ export class DiffLoadError extends Error {
   }
 }
 
+export type GitLoadErrorCode =
+  | 'INVALID_REPO_PATH'
+  | 'NOT_A_GIT_REPO'
+  | 'UNBORN_HEAD'
+  | 'GIT_NOT_FOUND'
+  | 'GIT_COMMAND_FAILED';
+
+export class GitLoadError extends Error {
+  readonly code: GitLoadErrorCode;
+  readonly httpStatus: number;
+
+  constructor(code: GitLoadErrorCode, message: string, httpStatus?: number) {
+    super(message);
+    this.name = 'GitLoadError';
+    this.code = code;
+    this.httpStatus =
+      httpStatus ??
+      (code === 'GIT_NOT_FOUND' || code === 'GIT_COMMAND_FAILED' ? 500 : 400);
+  }
+}
+
 export interface LoadRepoSnapshotOptions {
   repoPath?: string;
   demo?: boolean;
@@ -60,7 +81,7 @@ export interface SnapshotLoaderOptions {
 export interface SnapshotLoader {
   load: (options: LoadRepoSnapshotOptions) => Promise<RepoSnapshot>;
   invalidate?: (repoPath?: string) => Promise<void>;
-  clear?: () => void;
+  clear: () => void;
 }
 
 interface SnapshotCacheKey {
@@ -1070,15 +1091,52 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
   const maxDiffBytes = resolveMaxDiffBytes(options.maxDiffBytes);
   const checkTimeoutMs = resolveCheckTimeoutMs(options.checkTimeoutMs);
 
+  try {
+    const dirStat = await stat(targetDir);
+    if (!dirStat.isDirectory()) {
+      throw new GitLoadError(
+        'INVALID_REPO_PATH',
+        `Repository path is not a directory: ${targetDir}. Verify --repo <path> or pass --demo to load sample data.`,
+        400
+      );
+    }
+  } catch (err: unknown) {
+    if (err instanceof GitLoadError) {
+      throw err;
+    }
+    throw new GitLoadError(
+      'INVALID_REPO_PATH',
+      `Repository path does not exist or is inaccessible: ${targetDir}. Verify --repo <path> or pass --demo to load sample data.`,
+      400
+    );
+  }
+
   let root: string;
   try {
     root = await runGit(targetDir, ['rev-parse', '--show-toplevel'], signal);
-  } catch (err) {
+  } catch (err: unknown) {
     if (signal?.aborted) throw createAbortError(signal);
-    if (!options.repoPath && !options.stagedOnly && !options.base && !options.head) {
-      return DEMO_REPOS[0];
+    const nodeErr = err as NodeJS.ErrnoException & { stderr?: string };
+    if (nodeErr?.code === 'ENOENT') {
+      throw new GitLoadError(
+        'GIT_NOT_FOUND',
+        'Git binary was not found on PATH. Install Git and ensure `git` is available, or pass --demo to load sample data.',
+        500
+      );
     }
-    throw new DiffLoadError(`Not a Git repository: ${targetDir}`);
+    const detail = `${nodeErr?.stderr ?? ''} ${nodeErr?.message ?? ''}`.toLowerCase();
+    if (detail.includes('not a git repository') || nodeErr?.code === '128' || Number(nodeErr?.code) === 128) {
+      throw new GitLoadError(
+        'NOT_A_GIT_REPO',
+        `Directory is not a Git repository: ${targetDir}. Run \`git init\`, point --repo to a valid Git repository, or pass --demo.`,
+        400
+      );
+    }
+    throw new GitLoadError(
+      'GIT_COMMAND_FAILED',
+      `Failed to inspect Git repository at ${targetDir}: ${nodeErr?.message ?? String(err)}`,
+      500
+    );
   }
 
   const repoName = basename(root);
@@ -1112,6 +1170,14 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
   const hasHeadCommit = headShaRaw.length > 0;
   const headBranch = headBranchRaw || 'HEAD';
   const headSha = hasHeadCommit ? headShaRaw : '0000000000000000000000000000000000000000';
+
+  if (!hasHeadCommit) {
+    throw new GitLoadError(
+      'UNBORN_HEAD',
+      `Repository "${repoName}" at ${root} has no commits yet (unborn HEAD on "${headBranch}"). Create an initial commit first, or pass --demo to load sample data.`,
+      400
+    );
+  }
 
   const unstagedStats = parseNumstatOutput(unstagedNumstatOut);
   const stagedStats = parseNumstatOutput(stagedNumstatOut);
@@ -1191,6 +1257,14 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
       })
     : [];
 
+  if (commits.length === 0) {
+    throw new GitLoadError(
+      'UNBORN_HEAD',
+      `Repository "${repoName}" at ${root} has no commits yet (unborn HEAD on "${headBranch}"). Create an initial commit first, or pass --demo to load sample data.`,
+      400
+    );
+  }
+
   let requestedRev: { rev: string; sha: string } | undefined;
   if (options.rev && hasHeadCommit && needCommitPatches) {
     let resolvedSha: string;
@@ -1232,22 +1306,6 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
     }
   }
 
-  const fallbackCommit: CommitNode = {
-    sha: headSha,
-    shortSha: headSha.slice(0, 7),
-    parents: [],
-    author: 'local',
-    authorHandle: '@local',
-    timestamp: new Date().toISOString(),
-    relativeTime: 'unborn',
-    subject: '(unborn HEAD)',
-    refs: [headBranch],
-    signed: false,
-    files: [],
-    totalAdditions: 0,
-    totalDeletions: 0
-  };
-
   const resolvedBaseRef = options.base ?? defaultBranch;
   const resolvedHeadRef = options.head ?? headBranch;
 
@@ -1264,7 +1322,7 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
     dirtyCount: workingTree.length,
     workingTree,
     branches,
-    commits: commits.length > 0 ? commits : [fallbackCommit],
+    commits,
     pr: {
       number: 1,
       title: `Working comparison: ${resolvedHeadRef} -> ${resolvedBaseRef}`,
@@ -1377,7 +1435,6 @@ export function createSnapshotLoader(config: SnapshotLoaderOptions = {}): Snapsh
         }
       }
     },
-
     clear(): void {
       cache.clear();
       inFlight.clear();

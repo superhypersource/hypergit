@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type {
   CommitNode,
   PrReviewComment,
@@ -32,6 +32,17 @@ export function PrReviewView({
   const [draftFile, setDraftFile] = useState(headCommit.files[0]?.path ?? 'src/core/engine.ts');
   const [decision, setDecision] = useState<'pending' | 'approved'>('pending');
 
+  useEffect(() => {
+    setComments(repo.pr.comments);
+  }, [repo.id, repo.pr.comments]);
+
+  useEffect(() => {
+    const nextFile = headCommit.files[0]?.path ?? '';
+    setDraftFile((prev) =>
+      headCommit.files.some((f) => f.path === prev) ? prev : nextFile
+    );
+    setDecision('pending');
+  }, [repo.id, headCommit.sha, headCommit.files]);
   const submitComment = () => {
     const body = draftBody.trim();
     if (!body) return;

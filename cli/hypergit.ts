@@ -12,7 +12,12 @@ import type {
   RepoSnapshot
 } from '../src/core/types.js';
 import { startMcpServer } from '../mcp/server.js';
-import { createSnapshotLoader, loadRepoSnapshot } from './gitLoader.js';
+import {
+  createSnapshotLoader,
+  DiffLoadError,
+  GitLoadError,
+  loadRepoSnapshot
+} from './gitLoader.js';
 import { executeGitWriteAction } from './gitWriter.js';
 import {
   DEFAULT_MAX_BODY_BYTES,
@@ -51,7 +56,7 @@ Commands:
   bridge        Start local HTTP bridge for browser workbench live Git access
 
 Options:
-  --repo <path>          Target local Git repository (defaults to cwd or demo fallback)
+  --repo <path>          Target local Git repository (defaults to cwd)
   --port <n>             Port for bridge server (default: 7420)
   --allow-origin <url>   Additional allowed browser origin for bridge CORS (repeatable)
   --demo                 Force clean-room superhypersource/hypergit demo repository
@@ -79,6 +84,28 @@ function getFlagValue(args: string[], ...flags: string[]): string | undefined {
     }
   }
   return undefined;
+}
+
+function mapErrorResponse(err: unknown): { status: number; body: { error: string; code: string } } {
+  if (err instanceof GitLoadError) {
+    return {
+      status: err.httpStatus,
+      body: { error: err.message, code: err.code }
+    };
+  }
+  if (err instanceof DiffLoadError) {
+    return {
+      status: 400,
+      body: { error: err.message, code: 'DIFF_LOAD_ERROR' }
+    };
+  }
+  return {
+    status: 500,
+    body: {
+      error: err instanceof Error ? err.message : String(err),
+      code: 'INTERNAL_ERROR'
+    }
+  };
 }
 
 const VALUE_FLAGS = new Set([
@@ -189,6 +216,7 @@ export interface BridgeServerOptions {
   port?: number;
   allowOrigins?: string[];
   bridgeToken?: string;
+  cacheTtlMs?: number;
   maxBodyBytes?: number;
   shutdownTimeoutMs?: number | string;
   isDraining?: () => boolean;
@@ -197,7 +225,9 @@ export interface BridgeServerOptions {
 export function createBridgeServer(options: BridgeServerOptions = {}): Server {
   const allowedOrigins = buildAllowedOrigins(options.allowOrigins);
   const bridgeToken = options.bridgeToken ?? randomBytes(32).toString('hex');
-  const snapshotLoader = createSnapshotLoader();
+  const snapshotLoader = createSnapshotLoader(
+    options.cacheTtlMs !== undefined ? { ttlMs: options.cacheTtlMs } : undefined
+  );
   const serializedSnapshots = new WeakMap<RepoSnapshot, string>();
   const maxBodyBytes = resolvePositiveInt(
     options.maxBodyBytes ?? process.env.HYPERGIT_MAX_BODY_BYTES,
@@ -226,7 +256,8 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
       return;
     }
 
-    const urlPath = (req.url ?? '/').split('?')[0];
+    const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const urlPath = parsedUrl.pathname;
     if (req.method === 'GET' && urlPath === '/health') {
       const draining = Boolean(isDraining());
       const headers: Record<string, string> = {
@@ -255,8 +286,11 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
       res.end(JSON.stringify({ error: 'Unauthorized: missing or invalid bearer token' }));
       return;
     }
-
     if (req.method === 'GET' && urlPath === '/api/snapshot') {
+      const refreshParam = parsedUrl.searchParams.get('refresh');
+      if (refreshParam === '1' || refreshParam === 'true') {
+        snapshotLoader.clear();
+      }
       void snapshotLoader
         .load({ repoPath: options.repoPath, demo: options.demo })
         .then((snapshot) => {
@@ -269,8 +303,9 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
           res.end(payload);
         })
         .catch((err: unknown) => {
-          res.writeHead(500, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: (err as Error).message }));
+          const mapped = mapErrorResponse(err);
+          res.writeHead(mapped.status, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(mapped.body));
         });
       return;
     }
@@ -317,7 +352,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
           const result = executeHyperAction(snapshot, action, params);
           res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify(result));
-        } catch (err) {
+        } catch (err: unknown) {
           if (err instanceof PayloadTooLargeError) {
             res.writeHead(413, {
               'Content-Type': 'application/json; charset=utf-8',
@@ -328,15 +363,19 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
             });
             return;
           }
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: (err as Error).message }));
+          const mapped =
+            err instanceof SyntaxError
+              ? { status: 400, body: { error: err.message, code: 'INVALID_JSON' } }
+              : mapErrorResponse(err);
+          res.writeHead(mapped.status, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(mapped.body));
         }
       })();
       return;
     }
 
-    res.writeHead(404, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Not found' }));
+    res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'Not found', code: 'NOT_FOUND' }));
   });
 }
 
@@ -573,8 +612,12 @@ function isMainModule(): boolean {
 
 if (isMainModule()) {
   void main().catch((err: unknown) => {
-    const message = err instanceof Error ? err.message : String(err);
-    process.stderr.write(`hypergit error: ${message}\n`);
+    if (err instanceof GitLoadError) {
+      process.stderr.write(`hypergit error [${err.code}]: ${err.message}\n`);
+    } else {
+      const message = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`hypergit error: ${message}\n`);
+    }
     process.exitCode = 1;
   });
 }

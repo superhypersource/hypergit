@@ -1108,27 +1108,70 @@ export async function readDirectoryPickerGitEntries(
   return out;
 }
 
+export type RepoConnectionSource =
+  | { kind: 'demo' }
+  | { kind: 'github'; target: string; isOrg: boolean; token?: string }
+  | { kind: 'local'; folderName: string }
+  | { kind: 'bridge'; bridgeUrl: string; token?: string };
+
+export class BridgeConnectionError extends Error {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'BridgeConnectionError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
 export async function connectLocalBridge(
   bridgeUrl: string,
-  token?: string
+  tokenOrOptions?: string | { token?: string; refresh?: boolean },
+  options?: { refresh?: boolean }
 ): Promise<RepoSnapshot> {
   const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
+  const token = typeof tokenOrOptions === 'string' ? tokenOrOptions : tokenOrOptions?.token;
+  const refresh =
+    typeof tokenOrOptions === 'string' ? options?.refresh : tokenOrOptions?.refresh;
   const trimmedToken = token?.trim();
   const headers: Record<string, string> = {};
   if (trimmedToken) {
     headers.Authorization = `Bearer ${trimmedToken}`;
   }
-  const res = await fetchWithResilience(`${cleanUrl}/api/snapshot`, { headers });
+  const endpoint = refresh
+    ? `${cleanUrl}/api/snapshot?refresh=1`
+    : `${cleanUrl}/api/snapshot`;
+  const res = await fetchWithResilience(endpoint, { headers });
   if (!res.ok) {
+    const payload = (await res.json().catch(() => null)) as {
+      error?: unknown;
+      code?: unknown;
+    } | null;
+    const errorCode =
+      typeof payload?.code === 'string' && payload.code.trim().length > 0
+        ? payload.code.trim()
+        : undefined;
     if (res.status === 401) {
-      throw new Error('Unauthorized (HTTP 401): paste the bridge bearer token printed by hypergit bridge.');
-    }
-    if (res.status === 403) {
-      throw new Error(
-        'Origin rejected (HTTP 403): restart hypergit bridge with --allow-origin for this workbench URL.'
+      throw new BridgeConnectionError(
+        'Unauthorized (HTTP 401): paste the bridge bearer token printed by hypergit bridge.',
+        401,
+        errorCode ?? 'UNAUTHORIZED'
       );
     }
-    throw new Error(`hypergit bridge returned HTTP ${res.status}`);
+    if (res.status === 403) {
+      throw new BridgeConnectionError(
+        'Origin rejected (HTTP 403): restart hypergit bridge with --allow-origin for this workbench URL.',
+        403,
+        errorCode ?? 'FORBIDDEN'
+      );
+    }
+    const errorMessage =
+      typeof payload?.error === 'string' && payload.error.trim().length > 0
+        ? payload.error.trim()
+        : `hypergit bridge returned HTTP ${res.status}`;
+    throw new BridgeConnectionError(errorMessage, res.status, errorCode);
   }
   const snapshot = (await res.json()) as RepoSnapshot;
   return {
