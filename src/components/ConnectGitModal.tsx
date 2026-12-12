@@ -16,7 +16,10 @@ import { BranchIcon } from './Icons';
 interface ConnectGitModalProps {
   open: boolean;
   onClose: () => void;
-  onConnected: (repos: RepoSnapshot[], token?: string) => void;
+  onConnected: (
+    repos: RepoSnapshot[],
+    meta?: { bridgeUrl?: string; bridgeToken?: string; token?: string }
+  ) => void;
 }
 
 type ConnectTab = 'github' | 'local' | 'bridge';
@@ -42,10 +45,10 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
     try {
       if (parseGitHubSlug(target)) {
         const snapshot = await connectGitHubRepo(target, token);
-        onConnected([snapshot], token);
+        onConnected([snapshot], { token });
       } else if (parseGitHubOrg(target)) {
         const snapshots = await connectGitHubOrg(target, token);
-        onConnected(snapshots, token);
+        onConnected(snapshots, { token });
       } else {
         throw new Error('Enter a GitHub org URL (e.g. https://github.com/superhypersource) or owner/repo.');
       }
@@ -117,8 +120,10 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
     setError(null);
     setLoading(true);
     try {
-      const snapshot = await connectLocalBridge(bridgeUrl, bridgeToken);
-      onConnected([snapshot]);
+      const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
+      const cleanBridgeToken = bridgeToken.trim() || undefined;
+      const snapshot = await connectLocalBridge(cleanUrl, cleanBridgeToken);
+      onConnected([snapshot], { bridgeUrl: cleanUrl, bridgeToken: cleanBridgeToken });
       onClose();
     } catch (err) {
       setError(

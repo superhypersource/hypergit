@@ -1,7 +1,8 @@
 #!/usr/bin/env node
+import { realpathSync } from 'node:fs';
 import type { Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { executeHyperAction } from '../src/core/engine.js';
 import type {
   ActionParams,
@@ -615,10 +616,18 @@ export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<vo
   });
 }
 
-const isDirectEntry =
-  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+function isDirectEntry(): boolean {
+  if (typeof process.argv[1] !== 'string' || process.argv[1].length === 0) {
+    return false;
+  }
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+  } catch {
+    return false;
+  }
+}
 
-if (isDirectEntry) {
+if (isDirectEntry()) {
   const demo = process.argv.includes('--demo');
   const repoIdx = process.argv.indexOf('--repo');
   const repoPath = repoIdx !== -1 ? process.argv[repoIdx + 1] : undefined;

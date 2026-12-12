@@ -1,7 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEMO_REPOS } from './core/demoRepo';
 import { analyzeSecretRisk, evaluatePrReview } from './core/engine';
-import { connectGitHubRepo, fetchGitHubCommitDetail } from './core/gitBrowserConnector';
+import {
+  connectGitHubRepo,
+  connectLocalBridge,
+  DEFAULT_BRIDGE_URL,
+  fetchGitHubCommitDetail
+} from './core/gitBrowserConnector';
 import type { CommitNode, HyperActionName, RepoSnapshot } from './core/types';
 import { BranchGraph } from './components/BranchGraph';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
@@ -16,12 +21,16 @@ import {
   ShieldIcon,
   TerminalIcon
 } from './components/Icons';
-import { McpConsoleView } from './components/McpConsoleView';
+import { McpConsoleView, type BridgeConnectionStatus } from './components/McpConsoleView';
 import { PrReviewView } from './components/PrReviewView';
 import { SecretCheckView } from './components/SecretCheckView';
 import { TuiMirror } from './components/TuiMirror';
 
 type PrimaryView = 'workbench' | 'pr' | 'secrets' | 'mcp';
+
+const BRIDGE_POLL_INTERVAL_MS = 3000;
+const BRIDGE_BACKOFF_BASE_MS = 2000;
+const BRIDGE_BACKOFF_MAX_MS = 15000;
 
 const EMPTY_COMMIT_PLACEHOLDER: CommitNode = {
   sha: '',
@@ -66,6 +75,20 @@ export function App() {
   const [retryNonce, setRetryNonce] = useState(0);
   const [ghToken, setGhToken] = useState<string | undefined>(undefined);
 
+  const [bridgeUrl, setBridgeUrl] = useState(DEFAULT_BRIDGE_URL);
+  const [bridgeToken, setBridgeToken] = useState<string | undefined>(undefined);
+  const [bridgeStatus, setBridgeStatus] = useState<BridgeConnectionStatus>('probing');
+  const [bridgeError, setBridgeError] = useState<string | null>(null);
+  const [demoMode, setDemoMode] = useState(false);
+  const [bridgeRetryNonce, setBridgeRetryNonce] = useState(0);
+
+  const repoIdRef = useRef(repoId);
+  repoIdRef.current = repoId;
+  const demoModeRef = useRef(demoMode);
+  demoModeRef.current = demoMode;
+  const selectedShaRef = useRef(selectedSha);
+  selectedShaRef.current = selectedSha;
+
   const handleSelectRepo = useCallback(
     (nextId: string) => {
       const found = allRepos.find((r) => r.id === nextId) ?? allRepos[0];
@@ -73,29 +96,156 @@ export function App() {
       setSelectedSha(found.commits[0]?.sha ?? '');
       setSelectedFile(null);
       setSecretRemediated(false);
+      if (found.id.startsWith('bridge:')) {
+        setDemoMode(false);
+      }
       setHydrationError(null);
     },
     [allRepos]
   );
 
-  const handleRepoConnected = useCallback((connectedList: RepoSnapshot[], token?: string) => {
-    if (connectedList.length === 0) return;
-    if (connectedList[0].id.startsWith('gh:')) {
-      setGhToken(token);
-    }
-    const ids = new Set(connectedList.map((r) => r.id));
-    setCustomRepos((prev) => [...connectedList, ...prev.filter((r) => !ids.has(r.id))]);
-    const primary = connectedList[0];
-    setRepoId(primary.id);
-    setSelectedSha(primary.commits[0]?.sha ?? '');
-    setSelectedFile(null);
-    setSecretRemediated(false);
-    setHydratingRepoId(null);
-    setLoadingCommitKey(null);
-    setHydrationError(null);
-    setTuiMode(false);
-    setView('workbench');
+  const handleRepoConnected = useCallback(
+    (
+      connectedList: RepoSnapshot[],
+      meta?: { bridgeUrl?: string; bridgeToken?: string; token?: string }
+    ) => {
+      if (connectedList.length === 0) return;
+      if (connectedList[0].id.startsWith('gh:')) {
+        setGhToken(meta?.token);
+      }
+      const ids = new Set(connectedList.map((r) => r.id));
+      setCustomRepos((prev) => [...connectedList, ...prev.filter((r) => !ids.has(r.id))]);
+      const primary = connectedList[0];
+      setRepoId(primary.id);
+      setSelectedSha(primary.commits[0]?.sha ?? '');
+      setSelectedFile(null);
+      setSecretRemediated(false);
+      setHydratingRepoId(null);
+      setLoadingCommitKey(null);
+      setHydrationError(null);
+      setTuiMode(false);
+      setView('workbench');
+      if (meta?.bridgeUrl) {
+        setBridgeUrl(meta.bridgeUrl);
+        setBridgeToken(meta.bridgeToken);
+        setBridgeStatus('connected');
+        setBridgeError(null);
+        setDemoMode(false);
+      }
+    },
+    []
+  );
+
+  const handleRetryBridge = useCallback(() => {
+    setDemoMode(false);
+    setBridgeStatus('probing');
+    setBridgeError(null);
+    setBridgeRetryNonce((n) => n + 1);
   }, []);
+
+  const handleToggleDemoMode = useCallback(() => {
+    setDemoMode((prev) => {
+      const next = !prev;
+      if (next) {
+        const defaultDemo = DEMO_REPOS[0];
+        setRepoId(defaultDemo.id);
+        setSelectedSha(defaultDemo.commits[0]?.sha ?? '');
+        setSelectedFile(null);
+      } else {
+        setBridgeStatus('probing');
+        setBridgeRetryNonce((n) => n + 1);
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (demoMode) return;
+
+    let cancelled = false;
+    let timerId: number | null = null;
+    let activeController: AbortController | null = null;
+    let failureCount = 0;
+
+    const clearTimer = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const scheduleNext = (delayMs: number) => {
+      clearTimer();
+      if (cancelled || document.visibilityState === 'hidden') return;
+      timerId = window.setTimeout(() => {
+        void pollOnce();
+      }, delayMs);
+    };
+
+    const pollOnce = async () => {
+      if (cancelled || document.visibilityState === 'hidden') return;
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+
+      try {
+        const snapshot = await connectLocalBridge(bridgeUrl, bridgeToken, controller.signal);
+        if (cancelled || controller.signal.aborted) return;
+
+        failureCount = 0;
+        setBridgeStatus('connected');
+        setBridgeError(null);
+
+        setCustomRepos((prev) => [snapshot, ...prev.filter((r) => !r.id.startsWith('bridge:'))]);
+
+        const currentRepoId = repoIdRef.current;
+        const isOnDemoOrBridge =
+          currentRepoId.startsWith('bridge:') ||
+          DEMO_REPOS.some((d) => d.id === currentRepoId);
+
+        if (!demoModeRef.current && isOnDemoOrBridge) {
+          setRepoId(snapshot.id);
+          const currentSha = selectedShaRef.current;
+          const hasCurrentSha = snapshot.commits.some((c) => c.sha === currentSha);
+          if (!hasCurrentSha) {
+            setSelectedSha(snapshot.commits[0]?.sha ?? '');
+            setSelectedFile(null);
+          }
+        }
+
+        scheduleNext(BRIDGE_POLL_INTERVAL_MS);
+      } catch (err) {
+        if (cancelled || controller.signal.aborted) return;
+        failureCount += 1;
+        setBridgeStatus('offline');
+        setBridgeError(err instanceof Error ? err.message : String(err));
+        const backoffMs = Math.min(
+          BRIDGE_BACKOFF_MAX_MS,
+          BRIDGE_BACKOFF_BASE_MS * Math.pow(2, failureCount - 1)
+        );
+        scheduleNext(backoffMs);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        clearTimer();
+        activeController?.abort();
+      } else if (!cancelled) {
+        void pollOnce();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    void pollOnce();
+
+    return () => {
+      cancelled = true;
+      clearTimer();
+      activeController?.abort();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [bridgeUrl, bridgeToken, demoMode, bridgeRetryNonce]);
 
   const selectedCommit = useMemo(
     () => repo.commits.find((c) => c.sha === selectedSha) ?? repo.commits[0] ?? EMPTY_COMMIT_PLACEHOLDER,
@@ -428,6 +578,13 @@ export function App() {
         hint: 'Load real commits, branches, diffs, and secret checks',
         run: () => setConnectOpen(true)
       },
+      {
+        id: 'toggle-demo-mode',
+        category: 'Git',
+        label: demoMode ? 'Exit Demo Mode & Reconnect Local Bridge' : 'Switch to Offline Demo Mode',
+        hint: demoMode ? `Probe ${bridgeUrl}` : 'Use built-in static demo dataset',
+        run: handleToggleDemoMode
+      },
       ...allRepos.filter((r) => r.id !== repo.id).map((other) => ({
         id: `repo-${other.id}`,
         category: 'Repo',
@@ -452,9 +609,12 @@ export function App() {
     return base;
   }, [
     allRepos,
+    bridgeUrl,
+    demoMode,
     diffMode,
     effectiveSelectedCommit.shortSha,
     handleSelectRepo,
+    handleToggleDemoMode,
     openActionInMcp,
     repo,
     tuiMode
@@ -624,10 +784,54 @@ export function App() {
           <span>·</span>
           <span>dirty:{repo.dirtyCount}</span>
           <span>·</span>
-          <span className="hg-mcp-ready-pill">
+          <button
+            type="button"
+            className={`hg-mcp-ready-pill ${
+              demoMode
+                ? 'demo'
+                : bridgeStatus === 'connected'
+                  ? 'live'
+                  : bridgeStatus === 'probing'
+                    ? 'probing'
+                    : 'offline'
+            }`}
+            onClick={() => {
+              if (demoMode) {
+                handleToggleDemoMode();
+              } else if (bridgeStatus === 'offline') {
+                handleRetryBridge();
+              } else {
+                setConnectOpen(true);
+              }
+            }}
+            title={
+              demoMode
+                ? 'Demo Mode active (click to reconnect local bridge)'
+                : bridgeStatus === 'connected'
+                  ? `Connected to live bridge at ${bridgeUrl}`
+                  : bridgeStatus === 'probing'
+                    ? `Probing local bridge at ${bridgeUrl}…`
+                    : `Bridge offline (${bridgeError ?? 'unreachable'}). Click to retry.`
+            }
+          >
             <span className="hg-mcp-dot" aria-hidden="true" />
-            MCP:ready
-          </span>
+            {demoMode
+              ? 'Demo Mode'
+              : bridgeStatus === 'connected'
+                ? 'Bridge:live'
+                : bridgeStatus === 'probing'
+                  ? 'Bridge:probing'
+                  : 'Bridge:offline'}
+          </button>
+          <button
+            type="button"
+            className={`hg-pill-btn ${demoMode ? 'active' : ''}`}
+            style={{ height: 22, padding: '0 7px', fontSize: 11 }}
+            onClick={handleToggleDemoMode}
+            title="Toggle explicit offline Demo Mode"
+          >
+            {demoMode ? 'Exit Demo' : 'Demo Mode'}
+          </button>
         </div>
       </nav>
 
@@ -829,6 +1033,17 @@ export function App() {
             selectedAction={mcpAction}
             onSelectAction={setMcpAction}
             selectedSha={effectiveSelectedCommit.sha}
+            bridgeUrl={bridgeUrl}
+            bridgeToken={bridgeToken}
+            bridgeStatus={bridgeStatus}
+            bridgeError={bridgeError}
+            demoMode={demoMode}
+            onEnableDemoMode={() => setDemoMode(true)}
+            onRetryBridge={handleRetryBridge}
+            onBridgeError={(msg) => {
+              setBridgeStatus('offline');
+              setBridgeError(msg);
+            }}
           />
         )}
       </main>

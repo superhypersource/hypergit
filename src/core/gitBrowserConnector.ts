@@ -1,11 +1,14 @@
 import { detectLanguage, parseUnifiedDiff } from './engine.js';
 import { fetchWithResilience } from './httpResilience.js';
 import type {
+  ActionParams,
   BranchRef,
   CommitNode,
   DiffFile,
   DiffHunk,
   DiffLine,
+  HyperActionName,
+  HyperActionResult,
   RepoSnapshot
 } from './types.js';
 
@@ -1108,9 +1111,12 @@ export async function readDirectoryPickerGitEntries(
   return out;
 }
 
+export const DEFAULT_BRIDGE_URL = 'http://127.0.0.1:7420';
+
 export async function connectLocalBridge(
   bridgeUrl: string,
-  token?: string
+  token?: string,
+  signal?: AbortSignal
 ): Promise<RepoSnapshot> {
   const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
   const trimmedToken = token?.trim();
@@ -1118,7 +1124,7 @@ export async function connectLocalBridge(
   if (trimmedToken) {
     headers.Authorization = `Bearer ${trimmedToken}`;
   }
-  const res = await fetchWithResilience(`${cleanUrl}/api/snapshot`, { headers });
+  const res = await fetchWithResilience(`${cleanUrl}/api/snapshot`, { headers, signal });
   if (!res.ok) {
     if (res.status === 401) {
       throw new Error('Unauthorized (HTTP 401): paste the bridge bearer token printed by hypergit bridge.');
@@ -1135,4 +1141,47 @@ export async function connectLocalBridge(
     ...snapshot,
     id: `bridge:${snapshot.fullName}`
   };
+}
+
+export async function executeBridgeAction(
+  bridgeUrl: string,
+  action: HyperActionName,
+  params: ActionParams = {},
+  optionsOrSignal?: AbortSignal | { token?: string; signal?: AbortSignal }
+): Promise<HyperActionResult> {
+  const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
+  const options =
+    optionsOrSignal && typeof (optionsOrSignal as AbortSignal).aborted === 'boolean'
+      ? { signal: optionsOrSignal as AbortSignal }
+      : ((optionsOrSignal as { token?: string; signal?: AbortSignal } | undefined) ?? {});
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const trimmedToken = options.token?.trim();
+  if (trimmedToken) {
+    headers.Authorization = `Bearer ${trimmedToken}`;
+  }
+  const res = await fetchWithResilience(`${cleanUrl}/api/action`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ action, params }),
+    signal: options.signal
+  });
+  if (!res.ok) {
+    if (res.status === 401) {
+      throw new Error('Unauthorized (HTTP 401): paste the bridge bearer token printed by hypergit bridge.');
+    }
+    if (res.status === 403) {
+      throw new Error(
+        'Origin rejected (HTTP 403): restart hypergit bridge with --allow-origin for this workbench URL.'
+      );
+    }
+    let detail = `HTTP ${res.status}`;
+    try {
+      const body = (await res.json()) as { error?: string };
+      if (body.error) detail = body.error;
+    } catch {
+      // ignore non-JSON error body
+    }
+    throw new Error(`hypergit bridge action failed (${detail})`);
+  }
+  return (await res.json()) as HyperActionResult;
 }
