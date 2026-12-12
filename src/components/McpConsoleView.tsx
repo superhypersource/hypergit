@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { executeHyperAction } from '../core/engine';
 import { executeBridgeAction } from '../core/gitBrowserConnector';
 import type { HyperActionName, HyperActionResult, RepoSnapshot } from '../core/types';
+import { CopyCodeBlock, formatCliCommand } from './CopyCodeBlock';
 import { McpIcon } from './Icons';
 
 export type BridgeConnectionStatus = 'probing' | 'connected' | 'offline';
@@ -201,8 +202,8 @@ export function McpConsoleView({
 
   const agentConfigSnippet = useMemo(() => {
     const serverEntry = {
-      command: 'node',
-      args: ['dist-cli/mcp/server.js', '--repo', '.']
+      command: 'npx',
+      args: ['@superhypersource/hypergit', 'mcp', '--repo', '.']
     };
     if (agentTarget === 'opencode') {
       return JSON.stringify({ mcp: { hypergit: { type: 'local', ...serverEntry } } }, null, 2);
@@ -212,6 +213,11 @@ export function McpConsoleView({
     }
     return JSON.stringify({ mcpServers: { hypergit: serverEntry } }, null, 2);
   }, [agentTarget]);
+
+  const publicCliCommand = useMemo(
+    () => formatCliCommand(result?.cliCommand ?? activeCatalogItem.cli),
+    [activeCatalogItem.cli, result?.cliCommand]
+  );
 
   return (
     <div className="hg-panel-scroll">
@@ -228,9 +234,11 @@ export function McpConsoleView({
               </span>
             </div>
             <div style={{ fontSize: 12, color: 'var(--hg-text-secondary)', marginTop: 4 }}>
-              Every Git action executes through the shared <span className="mono">src/core/engine.ts</span>{' '}
-              runtime—routed via <span className="mono">POST /api/action</span> when the local bridge is live,
-              or via explicit offline Demo Mode for static preview.
+              Every Git action executes through the shared HyperGit engine—routed via{' '}
+              <span className="mono">POST /api/action</span> when the local bridge is live, or via
+              explicit offline Demo Mode for static preview—identical across the Web UI, Node CLI,
+              and stdio MCP server for <span className="mono">opencode</span>,{' '}
+              <span className="mono">REA</span>, and <span className="mono">Gemini CLI</span>.
             </div>
           </div>
 
@@ -404,47 +412,51 @@ export function McpConsoleView({
                   Agent Configs
                 </button>
               </div>
-              <span className="mono" style={{ fontSize: 11, color: 'var(--hg-cyan)' }}>
-                $ {result?.cliCommand ?? activeCatalogItem.cli}
-              </span>
+              <CopyCodeBlock
+                variant="inline"
+                text={publicCliCommand}
+                label="CLI command"
+              />
             </div>
 
             {outputTab === 'tui' && (
-              <pre className="hg-pre-terminal">
-                {liveLoading
-                  ? 'Executing via POST /api/action…'
-                  : result
-                    ? result.tuiText
-                    : liveError
-                      ? `Bridge action error: ${liveError}`
-                      : 'Bridge offline. Start `hypergit bridge --repo .` or enable Demo Mode to run actions.'}
-              </pre>
+              <CopyCodeBlock
+                label="CLI / TUI Output"
+                text={
+                  liveLoading
+                    ? 'Executing via POST /api/action…'
+                    : result
+                      ? result.tuiText
+                      : liveError
+                        ? `Bridge action error: ${liveError}`
+                        : 'Bridge offline. Start `hypergit bridge --repo .` or enable Demo Mode to run actions.'
+                }
+              />
             )}
 
             {outputTab === 'mcp' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div>
-                  <div className="hg-metric-label" style={{ marginBottom: 4 }}>
-                    {isLiveBridge
+                <CopyCodeBlock
+                  label={
+                    isLiveBridge
                       ? `Request (POST ${bridgeUrl}/api/action)`
                       : demoMode
                         ? 'Request (Offline Demo Simulation)'
-                        : 'Request (Bridge Offline)'}
-                  </div>
-                  <pre className="hg-pre-terminal">{mcpRequestJson}</pre>
-                </div>
-                <div>
-                  <div className="hg-metric-label" style={{ marginBottom: 4 }}>
-                    {isLiveBridge
+                        : 'Request (Bridge Offline)'
+                  }
+                  text={mcpRequestJson}
+                />
+                <CopyCodeBlock
+                  label={
+                    isLiveBridge
                       ? 'Response (live bridge structuredContent)'
                       : demoMode
                         ? 'Response (offline demo simulation)'
-                        : 'Response (offline error)'}
-                  </div>
-                  <pre className="hg-pre-terminal" style={{ maxHeight: 280 }}>
-                    {mcpResponseJson}
-                  </pre>
-                </div>
+                        : 'Response (offline error)'
+                  }
+                  text={mcpResponseJson}
+                  maxHeight={280}
+                />
               </div>
             )}
 
@@ -462,7 +474,10 @@ export function McpConsoleView({
                     </button>
                   ))}
                 </div>
-                <pre className="hg-pre-terminal">{agentConfigSnippet}</pre>
+                <CopyCodeBlock
+                  label={`${agentTarget} MCP Config`}
+                  text={agentConfigSnippet}
+                />
               </div>
             )}
           </div>
