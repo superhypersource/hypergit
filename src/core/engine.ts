@@ -29,8 +29,7 @@ export const GRAPH_COLORS = [
  * Computes deterministic topological DAG lanes and parent/merge edges.
  */
 export function computeGraphLanes(commits: CommitNode[]): GraphRow[] {
-  const indexBySha = new Map<string, number>();
-  commits.forEach((c, idx) => indexBySha.set(c.sha, idx));
+  const commitShas = new Set<string>(commits.map((c) => c.sha));
 
   const activeTips: (string | null)[] = [];
   const rows: GraphRow[] = [];
@@ -72,8 +71,7 @@ export function computeGraphLanes(commits: CommitNode[]): GraphRow[] {
 
     const edges: GraphEdge[] = commit.parents
       .map((parentSha, parentIdx) => {
-        const toRow = indexBySha.get(parentSha);
-        if (toRow === undefined) return null;
+        if (!commitShas.has(parentSha)) return null;
         const toLane = activeTips.indexOf(parentSha);
         const resolvedToLane = toLane !== -1 ? toLane : lane;
         return {
@@ -81,7 +79,6 @@ export function computeGraphLanes(commits: CommitNode[]): GraphRow[] {
           toSha: parentSha,
           fromLane: lane,
           toLane: resolvedToLane,
-          toRow,
           colorIndex: (parentIdx === 0 ? lane : resolvedToLane) % GRAPH_COLORS.length,
           isMerge: parentIdx > 0
         } satisfies GraphEdge;
