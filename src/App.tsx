@@ -434,17 +434,13 @@ export function App() {
         setPaletteOpen(false);
         setConnectOpen(false);
         setShortcutsOpen(false);
-      } else if (e.key === '1') {
-        setTuiMode(false);
+      } else if (!tuiMode && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === '1') {
         setView('workbench');
-      } else if (e.key === '2') {
-        setTuiMode(false);
+      } else if (!tuiMode && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === '2') {
         setView('pr');
-      } else if (e.key === '3') {
-        setTuiMode(false);
+      } else if (!tuiMode && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === '3') {
         setView('secrets');
-      } else if (e.key === '4') {
-        setTuiMode(false);
+      } else if (!tuiMode && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === '4') {
         setView('mcp');
       } else if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'R' || e.key === 'r')) {
         e.preventDefault();
@@ -464,7 +460,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleRefreshRepo, stepCommit]);
+  }, [handleRefreshRepo, stepCommit, tuiMode]);
 
   const paletteCommands: PaletteCommand[] = useMemo(() => {
     const base: PaletteCommand[] = [
@@ -765,7 +761,7 @@ export function App() {
             <span>
               Graph<span className="hg-hide-mobile"> &amp; Diff</span>
             </span>
-            <span className="hg-kbd hg-hide-mobile">1</span>
+            <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>1</span>
           </button>
 
           <button
@@ -778,7 +774,7 @@ export function App() {
           >
             <PrIcon size={13} />
             <span>PR #{repo.pr.number}</span>
-            <span className="hg-kbd hg-hide-mobile">2</span>
+            <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>2</span>
           </button>
 
           <button
@@ -796,6 +792,7 @@ export function App() {
             >
               {commitSecretReport.passed ? '0' : commitSecretReport.findings.length}
             </span>
+            <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>3</span>
           </button>
 
           <button
@@ -810,7 +807,7 @@ export function App() {
             <span>
               <span className="hg-hide-mobile">MCP </span>Console
             </span>
-            <span className="hg-kbd hg-hide-mobile">4</span>
+            <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>4</span>
           </button>
         </div>
 
@@ -1049,7 +1046,11 @@ export function App() {
           <span className="hg-hide-tablet">/design CC-BY-SA-4.0</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span className="hg-hide-mobile">⌘K Palette · j/k Commits · R Refresh · d Diff · t TUI</span>
+          <span className="hg-hide-mobile">
+            {tuiMode
+              ? '1-5 TUI Tabs · t Exit TUI · ⌘K Palette'
+              : '⌘K Palette · j/k Commits · R Refresh · d Diff · t TUI'}
+          </span>
           <span style={{ color: commitSecretReport.passed ? 'var(--hg-emerald)' : 'var(--hg-rose)' }}>
             {commitSecretReport.passed ? 'SEC:PASS' : 'SEC:ALERT'}
           </span>
@@ -1097,7 +1098,8 @@ export function App() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
               {[
                 ['⌘K / /', 'Open Command Palette'],
-                ['1 – 4', 'Switch Graph&Diff / PR / Secrets / MCP'],
+                ['1 – 4', 'Switch Graph&Diff / PR / Secrets / MCP (Web)'],
+                ['1 – 5', 'Switch :graph / :diff / :inspect / :pr / :secret (TUI)'],
                 ['j / k', 'Select next / previous commit'],
                 ['R', 'Refresh active repository'],
                 ['d', 'Toggle Split vs Unified diff'],

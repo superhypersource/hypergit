@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": false,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "license": "AGPL-3.0-or-later",
   "description": "Clean-room, Hyper Open-Source, futuristic Git workbench, TUI, CLI, and MCP server for superhypersource.",
   "bin": {
