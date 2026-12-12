@@ -23,10 +23,12 @@
     "build:cli": "tsc -p tsconfig.cli.json",
     "build:native": "node scripts/build-native.mjs",
     "build:all": "npm run build && npm run build:cli",
+    "tokens:sync": "node scripts/sync-tokens.mjs",
+    "tokens:check": "node scripts/sync-tokens.mjs --check",
     "prepack": "npm run build:cli",
     "prepublishOnly": "npm run build:cli",
     "typecheck": "tsc -b --noEmit && tsc -p tsconfig.cli.json --noEmit",
-    "test": "npm run build:cli && node --test dist-cli/src/core/*.test.js dist-cli/cli/*.test.js dist-cli/mcp/*.test.js tests/*.test.mjs",
+    "test": "npm run tokens:check && npm run build:cli && node --test dist-cli/src/core/*.test.js dist-cli/cli/*.test.js dist-cli/mcp/*.test.js tests/*.test.mjs",
     "mcp": "node dist-cli/mcp/server.js --demo"
   },
   "dependencies": {

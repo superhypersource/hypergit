@@ -2,6 +2,7 @@ import { memo, useMemo } from 'react';
 import { GRAPH_COLORS, analyzeSecretRisk, computeGraphLanes } from '../core/engine';
 import type { BranchRef, CommitNode, SecretScanReport } from '../core/types';
 import { BranchIcon } from './Icons';
+import { Badge, Button, Panel } from './ui';
 
 interface BranchGraphProps {
   commits: CommitNode[];
@@ -49,7 +50,7 @@ export const BranchGraph = memo(function BranchGraph({
   }, [commits]);
 
   return (
-    <div className="hg-pane">
+    <Panel variant="pane">
       <div className="hg-pane-header">
         <span className="hg-pane-title">
           <BranchIcon size={13} />
@@ -60,15 +61,13 @@ export const BranchGraph = memo(function BranchGraph({
           <span className="mono" style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>
             j/k nav
           </span>
-          <button
-            type="button"
-            className="hg-pill-btn"
-            style={{ height: 22, padding: '0 7px', fontSize: 11 }}
+          <Button
+            size="xs"
             onClick={onRunCliGraph}
             title="Inspect DAG via hypergit graph CLI / MCP"
           >
             CLI/MCP
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -117,15 +116,11 @@ export const BranchGraph = memo(function BranchGraph({
             Loading repository commits from GitHub…
           </div>
         ) : rows.length === 0 && error ? (
-          <div
+          <Panel
+            variant="alert"
             role="alert"
             style={{
               margin: 12,
-              padding: '10px 12px',
-              borderRadius: 6,
-              background: 'var(--hg-rose-soft)',
-              border: '1px solid rgba(251, 113, 133, 0.35)',
-              color: '#fecdd3',
               fontSize: 12,
               display: 'flex',
               alignItems: 'center',
@@ -135,16 +130,16 @@ export const BranchGraph = memo(function BranchGraph({
           >
             <span>{error}</span>
             {onRetry && (
-              <button
-                type="button"
-                className="hg-pill-btn danger"
-                style={{ height: 24, fontSize: 11, flexShrink: 0 }}
+              <Button
+                size="sm"
+                variant="danger"
+                style={{ fontSize: 11, flexShrink: 0 }}
                 onClick={onRetry}
               >
                 Retry
-              </button>
+              </Button>
             )}
-          </div>
+          </Panel>
         ) : null}
         {rows.map((row) => {
           const isSelected = row.commit.sha === selectedSha;
@@ -236,7 +231,7 @@ export const BranchGraph = memo(function BranchGraph({
                     cx={cx}
                     cy={cy}
                     r={isHead ? 4.5 : 3.8}
-                    fill={isSelected || isHead ? nodeColor : '#090b0f'}
+                    fill={isSelected || isHead ? nodeColor : 'var(--hg-bg-base)'}
                     stroke={nodeColor}
                     strokeWidth={2}
                   />
@@ -262,12 +257,14 @@ export const BranchGraph = memo(function BranchGraph({
                     -{row.commit.totalDeletions}
                   </span>
                   {secretScan && !secretScan.passed && (
-                    <span
+                    <Badge
+                      variant="rose"
+                      pill
                       className="hg-badge-count alert"
                       title={`${secretScan.criticalCount + secretScan.highCount} secret alert(s)`}
                     >
                       !secret
-                    </span>
+                    </Badge>
                   )}
                   {row.commit.refs.map((refName) => (
                     <span
@@ -283,6 +280,6 @@ export const BranchGraph = memo(function BranchGraph({
           );
         })}
       </div>
-    </div>
+    </Panel>
   );
 });

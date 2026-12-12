@@ -18,6 +18,7 @@ import type {
   SecretSeverity,
   StageActionResult
 } from './types.js';
+import { GRAPH_LANE_COLORS } from './tokens.generated.js';
 
 export type EngineBackendId = 'phase1-ts' | 'phase2-rust';
 
@@ -119,14 +120,7 @@ export function getEngineBackendId(): EngineBackendId {
   return loadNativeAddon() ? 'phase2-rust' : 'phase1-ts';
 }
 
-export const GRAPH_COLORS = [
-  '#22d3ee', // cyan (main)
-  '#a78bfa', // violet (feature)
-  '#34d399', // emerald (fix/verify)
-  '#fbbf24', // amber (rust/core)
-  '#fb7185', // rose (alert/hotfix)
-  '#60a5fa'  // blue (release)
-];
+export const GRAPH_COLORS: readonly string[] = GRAPH_LANE_COLORS;
 
 /**
  * Pure TypeScript implementation of deterministic topological DAG lane allocation.
