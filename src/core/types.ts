@@ -58,6 +58,7 @@ export interface CommitNode {
   files: DiffFile[];
   totalAdditions: number;
   totalDeletions: number;
+  detailsLoaded?: boolean;
 }
 
 export interface GraphEdge {
@@ -170,6 +171,7 @@ export interface RepoSnapshot {
   branches: BranchRef[];
   commits: CommitNode[];
   pr: PullRequestContext;
+  hydrated?: boolean;
   stagedFiles?: DiffFile[];
   prRangeFiles?: DiffFile[];
   checkResults?: Partial<Record<'gate-ts' | 'gate-rust', Omit<PrGateCheck, 'id' | 'label'>>>;
