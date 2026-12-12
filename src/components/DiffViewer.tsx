@@ -16,6 +16,10 @@ interface DiffViewerProps {
   onRunCliDiff: () => void;
   onOpenPrGate?: () => void;
   onLoadCommitDiff?: () => void;
+  loading?: boolean;
+  loadingMessage?: string;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 interface SplitPair {
@@ -68,7 +72,11 @@ export function DiffViewer({
   onInspectSecrets,
   onRunCliDiff,
   onOpenPrGate,
-  onLoadCommitDiff
+  onLoadCommitDiff,
+  loading = false,
+  loadingMessage,
+  error = null,
+  onRetry
 }: DiffViewerProps) {
   const [filterQuery, setFilterQuery] = useState('');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
@@ -78,11 +86,15 @@ export function DiffViewer({
     setFilterQuery('');
   }, [repoId, commit.sha]);
 
-  const diffStatus = commit.diffStatus ?? 'loaded';
+  const rawDiffStatus =
+    commit.diffStatus ?? (commit.detailsLoaded === false ? 'unloaded' : 'loaded');
+  const diffStatus = loading ? 'loading' : error ? 'error' : rawDiffStatus;
+  const effectiveDiffError = error ?? commit.diffError;
+  const effectiveLoadAction = error ? (onRetry ?? onLoadCommitDiff) : (onLoadCommitDiff ?? onRetry);
   const isDiffPendingOrError =
     diffStatus === 'unloaded' || diffStatus === 'loading' || diffStatus === 'error';
   const githubCommitUrl =
-    isGitHubRepo && repoFullName
+    isGitHubRepo && repoFullName && commit.sha
       ? `https://github.com/${repoFullName}/commit/${commit.sha}`
       : null;
 
@@ -260,7 +272,11 @@ export function DiffViewer({
 
       <div className="hg-pane-body">
         {isDiffPendingOrError ? (
-          <div className="hg-diff-state-wrap">
+          <div
+            className="hg-diff-state-wrap"
+            role={diffStatus === 'error' ? 'alert' : diffStatus === 'loading' ? 'status' : undefined}
+            aria-live={diffStatus === 'loading' ? 'polite' : undefined}
+          >
             <div className="hg-diff-state-card">
               <div
                 className={`hg-diff-state-icon ${diffStatus === 'error' ? 'error' : ''}`}
@@ -281,9 +297,9 @@ export function DiffViewer({
               </h3>
               <p className="hg-diff-state-desc">
                 {diffStatus === 'loading'
-                  ? `Fetching changed files and patch hunks for ${commit.shortSha} from GitHub.`
+                  ? (loadingMessage ?? `Fetching changed files and patch hunks for ${commit.shortSha} from GitHub.`)
                   : diffStatus === 'error'
-                    ? commit.diffError || 'Failed to fetch commit diff from GitHub.'
+                    ? effectiveDiffError || 'Failed to fetch commit diff from GitHub.'
                     : 'HyperGit loads non-HEAD GitHub commit patches on demand to preserve API quota.'}
               </p>
               <div className="hg-diff-state-actions">
@@ -295,11 +311,11 @@ export function DiffViewer({
                   >
                     Loading diff…
                   </button>
-                ) : onLoadCommitDiff ? (
+                ) : effectiveLoadAction ? (
                   <button
                     type="button"
                     className="hg-btn-primary-cyan"
-                    onClick={onLoadCommitDiff}
+                    onClick={effectiveLoadAction}
                   >
                     {diffStatus === 'error' ? 'Retry' : 'Load commit diff'}
                   </button>

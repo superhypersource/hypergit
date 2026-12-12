@@ -11,7 +11,6 @@ export interface BranchRef {
   name: string;
   sha: string;
   isHead?: boolean;
-  isRemote?: boolean;
   ahead?: number;
   behind?: number;
   laneColorIndex?: number;
@@ -62,6 +61,7 @@ export interface CommitNode {
   totalDeletions: number;
   diffStatus?: CommitDiffStatus;
   diffError?: string;
+  detailsLoaded?: boolean;
 }
 
 export interface GraphEdge {
@@ -69,7 +69,6 @@ export interface GraphEdge {
   toSha: string;
   fromLane: number;
   toLane: number;
-  toRow: number;
   colorIndex: number;
   isMerge: boolean;
 }
@@ -174,6 +173,7 @@ export interface RepoSnapshot {
   branches: BranchRef[];
   commits: CommitNode[];
   pr: PullRequestContext;
+  hydrated?: boolean;
   stagedFiles?: DiffFile[];
   prRangeFiles?: DiffFile[];
   checkResults?: Partial<Record<'gate-ts' | 'gate-rust', Omit<PrGateCheck, 'id' | 'label'>>>;
