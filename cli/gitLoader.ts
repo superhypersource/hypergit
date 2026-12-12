@@ -1055,7 +1055,8 @@ function parseCommitMetadataLine(line: string, rawPatch: string): CommitNode {
     signed: false,
     files,
     totalAdditions,
-    totalDeletions
+    totalDeletions,
+    diffStatus: 'loaded'
   };
 }
 
@@ -1245,7 +1246,8 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
     signed: false,
     files: [],
     totalAdditions: 0,
-    totalDeletions: 0
+    totalDeletions: 0,
+    diffStatus: 'loaded'
   };
 
   const resolvedBaseRef = options.base ?? defaultBranch;

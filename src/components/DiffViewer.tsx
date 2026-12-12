@@ -1,9 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { analyzeSecretRisk } from '../core/engine';
 import type { CommitNode, DiffFile, DiffHunk, DiffLine } from '../core/types';
-import { DiffIcon, ShieldIcon } from './Icons';
+import { DiffIcon, FileDiffCardIcon, RefreshIcon, ShieldIcon } from './Icons';
 
 interface DiffViewerProps {
+  repoId?: string;
+  repoFullName?: string;
+  isGitHubRepo?: boolean;
   commit: CommitNode;
   diffMode: 'split' | 'unified';
   onToggleDiffMode: () => void;
@@ -12,6 +15,7 @@ interface DiffViewerProps {
   onInspectSecrets: () => void;
   onRunCliDiff: () => void;
   onOpenPrGate?: () => void;
+  onLoadCommitDiff?: () => void;
   loading?: boolean;
   loadingMessage?: string;
   error?: string | null;
@@ -57,6 +61,9 @@ function pairHunkLines(hunk: DiffHunk): SplitPair[] {
 }
 
 export function DiffViewer({
+  repoId,
+  repoFullName,
+  isGitHubRepo,
   commit,
   diffMode,
   onToggleDiffMode,
@@ -65,6 +72,7 @@ export function DiffViewer({
   onInspectSecrets,
   onRunCliDiff,
   onOpenPrGate,
+  onLoadCommitDiff,
   loading = false,
   loadingMessage,
   error = null,
@@ -72,6 +80,23 @@ export function DiffViewer({
 }: DiffViewerProps) {
   const [filterQuery, setFilterQuery] = useState('');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const filterInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setFilterQuery('');
+  }, [repoId, commit.sha]);
+
+  const rawDiffStatus =
+    commit.diffStatus ?? (commit.detailsLoaded === false ? 'unloaded' : 'loaded');
+  const diffStatus = loading ? 'loading' : error ? 'error' : rawDiffStatus;
+  const effectiveDiffError = error ?? commit.diffError;
+  const effectiveLoadAction = error ? (onRetry ?? onLoadCommitDiff) : (onLoadCommitDiff ?? onRetry);
+  const isDiffPendingOrError =
+    diffStatus === 'unloaded' || diffStatus === 'loading' || diffStatus === 'error';
+  const githubCommitUrl =
+    isGitHubRepo && repoFullName && commit.sha
+      ? `https://github.com/${repoFullName}/commit/${commit.sha}`
+      : null;
 
   const visibleFiles = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
@@ -102,24 +127,31 @@ export function DiffViewer({
           <span>Diff · {commit.shortSha}</span>
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <input
-            type="search"
-            className="hg-diff-filter-input"
-            aria-label="Filter changed files"
-            placeholder="Filter…"
-            value={filterQuery}
-            onChange={(e) => setFilterQuery(e.target.value)}
-            style={{
-              height: 24,
-              width: 118,
-              padding: '0 8px',
-              borderRadius: 4,
-              background: 'var(--hg-bg-void)',
-              border: '1px solid var(--hg-border-default)',
-              fontSize: 11.5,
-              outline: 'none'
-            }}
-          />
+          <div className="hg-diff-filter-wrap">
+            <input
+              ref={filterInputRef}
+              type="text"
+              className="hg-diff-filter-input"
+              aria-label="Filter changed files"
+              placeholder="Filter…"
+              value={filterQuery}
+              onChange={(e) => setFilterQuery(e.target.value)}
+            />
+            {filterQuery.length > 0 && (
+              <button
+                type="button"
+                className="hg-diff-filter-clear"
+                aria-label="Clear filter"
+                title="Clear filter"
+                onClick={() => {
+                  setFilterQuery('');
+                  filterInputRef.current?.focus();
+                }}
+              >
+                ×
+              </button>
+            )}
+          </div>
           <button
             type="button"
             className={`hg-pill-btn ${diffMode === 'split' ? 'active' : ''}`}
@@ -174,10 +206,20 @@ export function DiffViewer({
             <span>sha:{commit.sha.slice(0, 12)}</span>
             <span>author:{commit.author}</span>
             <span>{commit.signed ? 'gpg:verified' : 'gpg:unsigned'}</span>
-            <span style={{ whiteSpace: 'nowrap' }}>
-              <span style={{ color: 'var(--hg-emerald)' }}>+{commit.totalAdditions}</span>{' '}
-              <span style={{ color: 'var(--hg-rose)' }}>-{commit.totalDeletions}</span>
-            </span>
+            {diffStatus === 'unloaded' ? (
+              <span style={{ fontStyle: 'italic', color: 'var(--hg-text-dim)' }}>
+                diff not loaded yet
+              </span>
+            ) : diffStatus === 'loading' ? (
+              <span style={{ color: 'var(--hg-cyan)' }}>loading diff…</span>
+            ) : diffStatus === 'error' ? (
+              <span style={{ color: 'var(--hg-rose)' }}>diff failed to load</span>
+            ) : (
+              <span style={{ whiteSpace: 'nowrap' }}>
+                <span style={{ color: 'var(--hg-emerald)' }}>+{commit.totalAdditions}</span>{' '}
+                <span style={{ color: 'var(--hg-rose)' }}>-{commit.totalDeletions}</span>
+              </span>
+            )}
           </div>
         </div>
 
@@ -229,52 +271,102 @@ export function DiffViewer({
       </div>
 
       <div className="hg-pane-body">
-        {loading ? (
+        {isDiffPendingOrError ? (
           <div
-            role="status"
-            aria-live="polite"
-            className="mono"
-            style={{
-              padding: 28,
-              color: 'var(--hg-cyan)',
-              textAlign: 'center',
-              fontSize: 12.5
-            }}
+            className="hg-diff-state-wrap"
+            role={diffStatus === 'error' ? 'alert' : diffStatus === 'loading' ? 'status' : undefined}
+            aria-live={diffStatus === 'loading' ? 'polite' : undefined}
           >
-            {loadingMessage ?? `Loading diff for ${commit.shortSha} from GitHub…`}
-          </div>
-        ) : error ? (
-          <div
-            role="alert"
-            style={{
-              margin: 16,
-              padding: '12px 14px',
-              borderRadius: 6,
-              background: 'var(--hg-rose-soft)',
-              border: '1px solid rgba(251, 113, 133, 0.35)',
-              color: '#fecdd3',
-              fontSize: 12.5,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12
-            }}
-          >
-            <span>{error}</span>
-            {onRetry && (
-              <button
-                type="button"
-                className="hg-pill-btn danger"
-                style={{ height: 26, fontSize: 11.5, flexShrink: 0 }}
-                onClick={onRetry}
+            <div className="hg-diff-state-card">
+              <div
+                className={`hg-diff-state-icon ${diffStatus === 'error' ? 'error' : ''}`}
+                aria-hidden="true"
               >
-                Retry
-              </button>
-            )}
+                {diffStatus === 'loading' ? (
+                  <RefreshIcon size={18} className="hg-spin" />
+                ) : (
+                  <FileDiffCardIcon size={19} />
+                )}
+              </div>
+              <h3 className="hg-diff-state-title">
+                {diffStatus === 'loading'
+                  ? 'Loading commit diff…'
+                  : diffStatus === 'error'
+                    ? 'Unable to load commit diff'
+                    : 'Commit diff not loaded yet'}
+              </h3>
+              <p className="hg-diff-state-desc">
+                {diffStatus === 'loading'
+                  ? (loadingMessage ?? `Fetching changed files and patch hunks for ${commit.shortSha} from GitHub.`)
+                  : diffStatus === 'error'
+                    ? effectiveDiffError || 'Failed to fetch commit diff from GitHub.'
+                    : 'HyperGit loads non-HEAD GitHub commit patches on demand to preserve API quota.'}
+              </p>
+              <div className="hg-diff-state-actions">
+                {diffStatus === 'loading' ? (
+                  <button
+                    type="button"
+                    className="hg-btn-primary-cyan"
+                    disabled
+                  >
+                    Loading diff…
+                  </button>
+                ) : effectiveLoadAction ? (
+                  <button
+                    type="button"
+                    className="hg-btn-primary-cyan"
+                    onClick={effectiveLoadAction}
+                  >
+                    {diffStatus === 'error' ? 'Retry' : 'Load commit diff'}
+                  </button>
+                ) : null}
+                {githubCommitUrl && (
+                  <a
+                    href={githubCommitUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="hg-diff-state-link"
+                  >
+                    Open on GitHub
+                  </a>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : commit.files.length === 0 ? (
+          <div className="hg-diff-state-wrap">
+            <div className="hg-diff-state-card">
+              <div className="hg-diff-state-icon muted" aria-hidden="true">
+                <FileDiffCardIcon size={19} />
+              </div>
+              <h3 className="hg-diff-state-title">No file changes in this commit</h3>
+              <p className="hg-diff-state-desc">
+                This commit does not modify any tracked files (for example, an empty or metadata-only commit).
+              </p>
+            </div>
           </div>
         ) : visibleFiles.length === 0 ? (
-          <div style={{ padding: 24, color: 'var(--hg-text-muted)', textAlign: 'center' }}>
-            No changed files match the active filter.
+          <div className="hg-diff-state-wrap">
+            <div className="hg-diff-state-card">
+              <h3 className="hg-diff-state-title">No changed files match the active filter</h3>
+              <p className="hg-diff-state-desc">
+                {filterQuery.trim()
+                  ? `No files in ${commit.shortSha} match "${filterQuery.trim()}".`
+                  : `No files match the current file selection in ${commit.shortSha}.`}
+              </p>
+              <div className="hg-diff-state-actions">
+                <button
+                  type="button"
+                  className="hg-pill-btn active"
+                  onClick={() => {
+                    setFilterQuery('');
+                    onSelectFile(null);
+                  }}
+                >
+                  Clear Filter
+                </button>
+              </div>
+            </div>
           </div>
         ) : (
           visibleFiles.map((file) => {

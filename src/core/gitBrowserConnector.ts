@@ -251,6 +251,8 @@ export interface CommitDetailResult {
   totalDeletions: number;
 }
 
+export type CommitDiffPayload = CommitDetailResult;
+
 const repoSnapshotCache = new Map<string, RepoSnapshot>();
 const inFlightRepoRequests = new Map<string, Promise<RepoSnapshot>>();
 const commitDetailCache = new Map<string, CommitDetailResult>();
@@ -276,14 +278,14 @@ export function clearGitHubConnectorCache(): void {
   inFlightCommitRequests.clear();
 }
 
-function parseGhCommitFiles(detail?: GhCommitDetail): CommitDetailResult {
+function mapGhFilesToDiffFiles(rawFiles?: GhCommitDetail['files']): DiffFile[] {
   const statusMap: Record<string, DiffFile['status']> = {
     added: 'added',
     removed: 'deleted',
     renamed: 'renamed',
     modified: 'modified'
   };
-  const files: DiffFile[] = (detail?.files ?? []).map((f) => ({
+  return (rawFiles ?? []).map((f) => ({
     path: f.filename,
     oldPath: f.previous_filename,
     status: statusMap[f.status] ?? 'modified',
@@ -292,9 +294,37 @@ function parseGhCommitFiles(detail?: GhCommitDetail): CommitDetailResult {
     deletions: f.deletions,
     hunks: buildHunkFromPatch(f.patch ?? '')
   }));
+}
+
+function parseGhCommitFiles(detail?: GhCommitDetail): CommitDetailResult {
+  const files = mapGhFilesToDiffFiles(detail?.files);
   const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
   const totalDeletions = files.reduce((s, f) => s + f.deletions, 0);
   return { files, totalAdditions, totalDeletions };
+}
+
+/**
+ * Fetches changed files and patch hunks for a single GitHub commit on demand
+ * through the ETag-cached fetchJson helper (always revalidating via ETag).
+ */
+export async function fetchGitHubCommitDiff(
+  repoInput: string,
+  sha: string,
+  token?: string
+): Promise<CommitDiffPayload> {
+  const slug = parseGitHubSlug(repoInput);
+  if (!slug) {
+    throw new Error('Invalid GitHub repository slug for commit diff fetch.');
+  }
+  const cleanSha = sha.trim();
+  if (!cleanSha) {
+    throw new Error('Commit SHA is required to fetch diff.');
+  }
+  const url = `https://api.github.com/repos/${encodeURIComponent(slug.owner)}/${encodeURIComponent(slug.repo)}/commits/${encodeURIComponent(cleanSha)}`;
+  const detail = await fetchJson<GhCommitDetail>(url, token);
+  const parsed = parseGhCommitFiles(detail);
+  commitDetailCache.set(normalizeCommitKey(slug.owner, slug.repo, cleanSha, token), parsed);
+  return parsed;
 }
 
 function createUnloadedOrgRepoSnapshot(orgFallback: string, item: Partial<GhRepoMeta> & { full_name: string }): RepoSnapshot {
@@ -329,7 +359,6 @@ function createUnloadedOrgRepoSnapshot(orgFallback: string, item: Partial<GhRepo
     }
   };
 }
-
 /**
  * Fetches detailed file diffs for a single GitHub commit on demand, with caching
  * and in-flight deduplication keyed by `owner/repo@sha`.
@@ -406,21 +435,27 @@ export async function connectGitHubOrg(orgInput: string, token?: string): Promis
  * Connects directly to a live public GitHub repository over REST API, hydrating
  * metadata, branches, commits, pull requests, and only the HEAD commit diff.
  */
-export async function connectGitHubRepo(input: string, token?: string): Promise<RepoSnapshot> {
+export async function connectGitHubRepo(
+  input: string,
+  token?: string,
+  options?: { forceRefresh?: boolean }
+): Promise<RepoSnapshot> {
   const slug = parseGitHubSlug(input);
   if (!slug) {
     throw new Error('Enter a valid GitHub slug (e.g. vitejs/vite) or repository URL.');
   }
 
   const cacheKey = normalizeRepoKey(slug.owner, slug.repo, token);
-  const cached = repoSnapshotCache.get(cacheKey);
-  if (cached) {
-    return cached;
-  }
+  if (!options?.forceRefresh) {
+    const cached = repoSnapshotCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
 
-  const inFlight = inFlightRepoRequests.get(cacheKey);
-  if (inFlight) {
-    return inFlight;
+    const inFlight = inFlightRepoRequests.get(cacheKey);
+    if (inFlight) {
+      return inFlight;
+    }
   }
 
   const request = (async (): Promise<RepoSnapshot> => {
@@ -448,29 +483,33 @@ export async function connectGitHubRepo(input: string, token?: string): Promise<
 
     // Fetch detailed file diffs only for the HEAD commit; older commits hydrate on demand
     const detailMap = new Map<string, CommitDetailResult>();
+    const detailErrorMap = new Map<string, string>();
+    const fullName = repoMeta.full_name || `${slug.owner}/${slug.repo}`;
     await Promise.all(
       ghCommits.slice(0, 1).map(async (c) => {
         try {
-          const detail = await fetchGitHubCommitDetail(
-            repoMeta.full_name || `${slug.owner}/${slug.repo}`,
-            c.sha,
-            token
-          );
+          const detail = options?.forceRefresh
+            ? await fetchGitHubCommitDiff(fullName, c.sha, token)
+            : await fetchGitHubCommitDetail(fullName, c.sha, token);
           detailMap.set(c.sha, detail);
-        } catch {
+        } catch (err) {
           // Non-fatal if HEAD commit detail fails
+          detailErrorMap.set(c.sha, (err as Error).message || 'Failed to load commit diff.');
         }
       })
     );
 
-    const commits: CommitNode[] = ghCommits.map((c) => {
+    const commits: CommitNode[] = ghCommits.map((c, idx) => {
       const detail = detailMap.get(c.sha);
+      const detailError = detailErrorMap.get(c.sha);
       const lines = c.commit.message.split(/\r?\n/);
       const subject = lines[0] || '(no commit message)';
       const body = lines.slice(1).join('\n').trim() || undefined;
       const files = detail?.files ?? [];
       const totalAdditions = detail?.totalAdditions ?? 0;
       const totalDeletions = detail?.totalDeletions ?? 0;
+      const diffStatus: CommitNode['diffStatus'] =
+        idx === 0 ? (detail ? 'loaded' : 'error') : 'unloaded';
 
       return {
         sha: c.sha,
@@ -489,6 +528,8 @@ export async function connectGitHubRepo(input: string, token?: string): Promise<
         files,
         totalAdditions,
         totalDeletions,
+        diffStatus,
+        diffError: idx === 0 && !detail ? detailError : undefined,
         detailsLoaded: detail !== undefined
       };
     });
@@ -993,7 +1034,8 @@ export async function connectLocalGitFiles(
       signed: c.signed,
       files,
       totalAdditions: files.reduce((s, f) => s + f.additions, 0),
-      totalDeletions: files.reduce((s, f) => s + f.deletions, 0)
+      totalDeletions: files.reduce((s, f) => s + f.deletions, 0),
+      diffStatus: 'loaded'
     });
   }
 
@@ -1022,7 +1064,8 @@ export async function connectLocalGitFiles(
           signed: false,
           files: [],
           totalAdditions: 0,
-          totalDeletions: 0
+          totalDeletions: 0,
+          diffStatus: 'loaded'
         });
       });
     }
@@ -1042,7 +1085,8 @@ export async function connectLocalGitFiles(
       signed: false,
       files: [],
       totalAdditions: 0,
-      totalDeletions: 0
+      totalDeletions: 0,
+      diffStatus: 'loaded'
     });
   }
 

@@ -50,6 +50,8 @@ export interface DiffFile {
   hunks: DiffHunk[];
 }
 
+export type CommitDiffStatus = 'loaded' | 'unloaded' | 'loading' | 'error';
+
 export interface CommitNode {
   sha: string;
   shortSha: string;
@@ -65,6 +67,8 @@ export interface CommitNode {
   files: DiffFile[];
   totalAdditions: number;
   totalDeletions: number;
+  diffStatus?: CommitDiffStatus;
+  diffError?: string;
   detailsLoaded?: boolean;
 }
 
