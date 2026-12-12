@@ -1,42 +1,64 @@
-/* hypergit Obsidian Design Tokens — CC-BY-SA 4.0 (superhypersource) */
+/* hypergit GitHub Design Language Tokens — CC-BY-SA 4.0 (superhypersource) */
 :root {
-  --hg-bg-void: #050608;
-  --hg-bg-base: #090b0f;
-  --hg-bg-elevated: #0e1218;
-  --hg-bg-interactive: #131922;
-  --hg-bg-overlay: rgba(5, 6, 8, 0.86);
-  --hg-bg-glass: rgba(14, 18, 24, 0.82);
+  /* Pure black dark theme surfaces */
+  --hg-bg-void: #000000;
+  --hg-bg-base: #000000;
+  --hg-bg-elevated: #0f1511;
+  --hg-bg-control: #1f1f1f;
+  --hg-bg-interactive: #1f1f1f;
+  --hg-bg-interactive-hover: #282e2a;
+  --hg-bg-overlay: rgba(0, 0, 0, 0.84);
+  --hg-bg-glass: #0f1511;
 
-  --hg-border-subtle: #5c6a80;
-  --hg-border-default: #6c7c94;
-  --hg-border-hover: #8896ab;
-  --hg-border-focus: #22d3ee;
+  /* Flat 1px hairlines */
+  --hg-border-subtle: #191f1b;
+  --hg-border-default: #353d37;
+  --hg-border-hover: #4b564e;
+  --hg-border-focus: #5fed83;
 
-  --hg-glow-cyan: 0 0 14px rgba(34, 211, 238, 0.25);
-  --hg-glow-violet: 0 0 12px rgba(167, 139, 250, 0.22);
-  --hg-glow-emerald: 0 0 10px rgba(52, 211, 153, 0.22);
+  /* Flat elevation — no drop shadows */
+  --hg-glow-cyan: none;
+  --hg-glow-violet: none;
+  --hg-glow-emerald: none;
 
-  --hg-text-primary: #e6edf3;
-  --hg-text-secondary: #b4c0d2;
-  --hg-text-muted: #8896ab;
-  --hg-text-dim: #7c8aa0;
+  /* Inverse dark text hierarchy */
+  --hg-text-strong: #ffffff;
+  --hg-text-primary: #f0f6fc;
+  --hg-text-secondary: #a4aea6;
+  --hg-text-muted: #a4aea6;
+  --hg-text-dim: #7b867e;
 
-  --hg-cyan: #22d3ee;
-  --hg-cyan-soft: rgba(34, 211, 238, 0.13);
-  --hg-emerald: #34d399;
-  --hg-emerald-soft: rgba(52, 211, 153, 0.11);
-  --hg-rose: #fb7185;
-  --hg-rose-soft: rgba(251, 113, 133, 0.11);
-  --hg-amber: #fbbf24;
-  --hg-amber-soft: rgba(251, 191, 36, 0.12);
-  --hg-violet: #a78bfa;
-  --hg-violet-soft: rgba(167, 139, 250, 0.13);
+  /* Brand & semantic accents */
+  --hg-cta-bg: #08872b;
+  --hg-cta-hover: #0a9b32;
+  --hg-cta-text: #ffffff;
+  --hg-accent-bright: #5fed83;
+  --hg-accent-deep: #0d6731;
+  --hg-green-wash: #0d3024;
+  --hg-link: #a2daff;
 
-  --hg-font-sans: 'Inter', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --hg-font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Semantic aliases */
+  --hg-cyan: #5fed83;
+  --hg-cyan-soft: #0d3024;
+  --hg-emerald: #5fed83;
+  --hg-emerald-soft: #0d3024;
+  --hg-rose: #ff7b72;
+  --hg-rose-text: #ffa198;
+  --hg-rose-soft: rgba(255, 123, 114, 0.14);
+  --hg-amber: #f0b429;
+  --hg-amber-soft: rgba(240, 180, 41, 0.14);
+  --hg-violet: #d2a8ff;
+  --hg-violet-soft: rgba(210, 168, 255, 0.14);
 
-  --hg-radius-xs: 3px;
-  --hg-radius-sm: 5px;
+  /* Typography */
+  --hg-font-sans: 'Mona Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --hg-font-mono: 'Mona Sans Mono', 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Radii */
+  --hg-radius-none: 0px;
+  --hg-radius-xs: 4px;
+  --hg-radius-sm: 6px;
   --hg-radius-md: 8px;
   --hg-radius-lg: 12px;
+  --hg-radius-pill: 9999px;
 }

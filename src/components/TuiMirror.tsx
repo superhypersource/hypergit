@@ -95,7 +95,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
         minHeight: 0,
         display: 'flex',
         flexDirection: 'column',
-        background: '#030406',
+        background: 'var(--hg-bg-void)',
         padding: 12,
         gap: 10
       }}
@@ -109,13 +109,13 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           gap: 8,
           padding: '8px 10px',
           border: '1px solid var(--hg-border-default)',
-          borderRadius: 6,
-          background: 'var(--hg-bg-base)'
+          borderRadius: 8,
+          background: 'var(--hg-bg-elevated)'
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <TerminalIcon size={14} />
-          <span className="mono" style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}>
+          <span className="mono" style={{ fontWeight: 500, color: 'var(--hg-accent-bright)' }}>
             TUI MIRROR
           </span>
           {TUI_TABS.map((tab) => (
@@ -147,7 +147,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           overflow: 'auto',
           fontSize: 12.5,
           lineHeight: 1.55,
-          color: '#dbeafe'
+          color: 'var(--hg-text-primary)'
         }}
       >
         {result.tuiText}
@@ -167,9 +167,9 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           flexWrap: 'wrap',
           gap: 8,
           padding: '6px 10px',
-          borderRadius: 6,
+          borderRadius: 8,
           border: '1px solid var(--hg-border-default)',
-          background: 'var(--hg-bg-base)'
+          background: 'var(--hg-bg-elevated)'
         }}
       >
         <form
@@ -182,7 +182,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
             minWidth: 0
           }}
         >
-          <span className="mono" style={{ color: 'var(--hg-cyan)', fontWeight: 700 }}>
+          <span className="mono" style={{ color: 'var(--hg-accent-bright)', fontWeight: 500 }}>
             hypergit&gt;
           </span>
           <input

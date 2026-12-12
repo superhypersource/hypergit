@@ -87,9 +87,8 @@ export const BranchGraph = memo(function BranchGraph({
                 style={{
                   width: 7,
                   height: 7,
-                  borderRadius: '50%',
-                  background: color,
-                  boxShadow: b.isHead ? `0 0 8px ${color}` : undefined
+                  borderRadius: '9999px',
+                  background: color
                 }}
               />
               <span>{b.name}</span>
@@ -122,10 +121,10 @@ export const BranchGraph = memo(function BranchGraph({
             style={{
               margin: 12,
               padding: '10px 12px',
-              borderRadius: 6,
+              borderRadius: 8,
               background: 'var(--hg-rose-soft)',
-              border: '1px solid rgba(251, 113, 133, 0.35)',
-              color: '#fecdd3',
+              border: '1px solid rgba(255, 123, 114, 0.4)',
+              color: 'var(--hg-rose-text)',
               fontSize: 12,
               display: 'flex',
               alignItems: 'center',
@@ -236,7 +235,7 @@ export const BranchGraph = memo(function BranchGraph({
                     cx={cx}
                     cy={cy}
                     r={isHead ? 4.5 : 3.8}
-                    fill={isSelected || isHead ? nodeColor : '#090b0f'}
+                    fill={isSelected || isHead ? nodeColor : '#000000'}
                     stroke={nodeColor}
                     strokeWidth={2}
                   />

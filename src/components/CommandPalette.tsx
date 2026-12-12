@@ -113,9 +113,9 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
                       style={{
                         fontSize: 10,
                         padding: '1px 5px',
-                        borderRadius: 3,
+                        borderRadius: 4,
                         background: 'var(--hg-bg-void)',
-                        color: 'var(--hg-cyan)',
+                        color: 'var(--hg-accent-bright)',
                         border: '1px solid var(--hg-border-subtle)'
                       }}
                     >
