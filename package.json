@@ -21,6 +21,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:cli": "tsc -p tsconfig.cli.json",
+    "build:native": "node scripts/build-native.mjs",
     "build:all": "npm run build && npm run build:cli",
     "prepack": "npm run build:cli",
     "prepublishOnly": "npm run build:cli",
