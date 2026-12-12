@@ -7,6 +7,7 @@ import type {
   BranchRef,
   CommitNode,
   DiffFile,
+  DiffLine,
   PrGateCheck,
   RepoSnapshot,
   WorkingTreeEntry
@@ -60,7 +61,7 @@ export interface SnapshotLoaderOptions {
 export interface SnapshotLoader {
   load: (options: LoadRepoSnapshotOptions) => Promise<RepoSnapshot>;
   invalidate?: (repoPath?: string) => Promise<void>;
-  clear?: () => void;
+  clear: () => void;
 }
 
 interface SnapshotCacheKey {
@@ -729,6 +730,133 @@ async function loadBranchRangeDiff(
   }
 }
 
+function detectFileLanguage(path: string): string {
+  const ext = path.split('.').pop()?.toLowerCase() ?? '';
+  const map: Record<string, string> = {
+    ts: 'typescript',
+    tsx: 'typescript',
+    js: 'javascript',
+    jsx: 'javascript',
+    rs: 'rust',
+    py: 'python',
+    go: 'go',
+    json: 'json',
+    md: 'markdown',
+    css: 'css',
+    html: 'html',
+    yml: 'yaml',
+    yaml: 'yaml',
+    toml: 'toml',
+    sh: 'bash'
+  };
+  return map[ext] ?? 'text';
+}
+
+const MAX_UNTRACKED_PREVIEW_BYTES = 512 * 1024;
+
+async function buildUntrackedDiffFile(root: string, filePath: string): Promise<DiffFile> {
+  const fullPath = join(root, filePath);
+  const language = detectFileLanguage(filePath);
+  try {
+    const fileStat = await stat(fullPath);
+    if (!fileStat.isFile()) {
+      return {
+        path: filePath,
+        status: 'added',
+        language,
+        additions: 0,
+        deletions: 0,
+        hunks: []
+      };
+    }
+
+    const buf = await readFile(fullPath);
+    const slice = buf.length > MAX_UNTRACKED_PREVIEW_BYTES ? buf.subarray(0, MAX_UNTRACKED_PREVIEW_BYTES) : buf;
+    // Detect binary files by checking for NUL bytes in the first 8 KiB.
+    const probeLen = Math.min(slice.length, 8192);
+    for (let i = 0; i < probeLen; i++) {
+      if (slice[i] === 0) {
+        return {
+          path: filePath,
+          status: 'added',
+          language,
+          additions: 0,
+          deletions: 0,
+          hunks: []
+        };
+      }
+    }
+
+    if (slice.length === 0) {
+      return {
+        path: filePath,
+        status: 'added',
+        language,
+        additions: 0,
+        deletions: 0,
+        hunks: []
+      };
+    }
+
+    const text = slice.toString('utf8');
+    const rawLines = text.split(/\r?\n/);
+    if (rawLines.length > 0 && rawLines[rawLines.length - 1] === '') {
+      rawLines.pop();
+    }
+    const lines: DiffLine[] = rawLines.map((content, idx) => ({
+      type: 'add',
+      oldLine: null,
+      newLine: idx + 1,
+      content
+    }));
+    if (buf.length > MAX_UNTRACKED_PREVIEW_BYTES) {
+      lines.push({
+        type: 'context' as const,
+        oldLine: null,
+        newLine: null,
+        content: `… (truncated untracked file preview at ${MAX_UNTRACKED_PREVIEW_BYTES} bytes)`
+      });
+    }
+
+    return {
+      path: filePath,
+      status: 'added',
+      language,
+      additions: rawLines.length,
+      deletions: 0,
+      hunks:
+        lines.length > 0
+          ? [
+              {
+                header: `@@ -0,0 +1,${rawLines.length} @@`,
+                oldStart: 0,
+                oldCount: 0,
+                newStart: 1,
+                newCount: rawLines.length,
+                lines
+              }
+            ]
+          : []
+    };
+  } catch {
+    return {
+      path: filePath,
+      status: 'added',
+      language,
+      additions: 0,
+      deletions: 0,
+      hunks: []
+    };
+  }
+}
+
+function unquoteGitPath(raw: string): string {
+  if (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2) {
+    return raw.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+  }
+  return raw;
+}
+
 function normalizeNumstatPath(rawPath: string): string {
   const braceRename = rawPath.replace(/\{[^{}]* => ([^{}]*)\}/g, '$1');
   if (braceRename !== rawPath) {
@@ -1101,7 +1229,7 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
       runGit(root, ['symbolic-ref', '--short', 'HEAD'], signal).catch(() => 'HEAD')
     ),
     runGit(root, ['rev-parse', 'HEAD'], signal).catch(() => ''),
-    runGit(root, ['--no-optional-locks', 'status', '--porcelain'], signal),
+    runGit(root, ['-c', 'core.quotepath=false', '--no-optional-locks', 'status', '--porcelain', '-uall'], signal),
     runGit(root, ['--no-optional-locks', 'diff', '--numstat'], signal).catch(() => ''),
     runGit(root, ['--no-optional-locks', 'diff', '--cached', '--numstat'], signal).catch(() => ''),
     runGit(root, ['for-each-ref', '--format=%(refname:short)|%(objectname)|%(HEAD)', 'refs/heads'], signal),
@@ -1116,20 +1244,35 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
   const unstagedStats = parseNumstatOutput(unstagedNumstatOut);
   const stagedStats = parseNumstatOutput(stagedNumstatOut);
 
-  const workingTree: WorkingTreeEntry[] = statusOut
+  const rawWorkingTree = statusOut
     ? statusOut.split(/\r?\n/).filter(Boolean).map((line) => {
-        const code = line.slice(0, 2);
-        const rawFilePath = line.slice(3).trim();
-        const filePath = rawFilePath.includes(' -> ')
-          ? rawFilePath.split(' -> ').pop()!.trim()
-          : rawFilePath.replace(/^"|"$/g, '');
-        const status: WorkingTreeEntry['status'] =
-          code.startsWith('?') ? 'untracked' : code[0] !== ' ' ? 'staged' : 'modified';
-        const stagedStat = stagedStats.get(filePath);
-        const unstagedStat = unstagedStats.get(filePath);
-        const additions = (stagedStat?.additions ?? 0) + (unstagedStat?.additions ?? 0);
-        const deletions = (stagedStat?.deletions ?? 0) + (unstagedStat?.deletions ?? 0);
-        return { path: filePath, status, additions, deletions };
+        const indexStatus = line[0] ?? ' ';
+        const worktreeStatus = line[1] ?? ' ';
+        const rawPath = line.slice(3).trim();
+        let filePath = unquoteGitPath(rawPath);
+        let oldPath: string | undefined;
+        if ((indexStatus === 'R' || indexStatus === 'C') && rawPath.includes(' -> ')) {
+          const [fromRaw, toRaw] = rawPath.split(' -> ');
+          oldPath = unquoteGitPath(fromRaw.trim());
+          filePath = unquoteGitPath(toRaw.trim());
+        }
+        const isUntracked = indexStatus === '?' && worktreeStatus === '?';
+        const staged = !isUntracked && indexStatus !== ' ';
+        const unstaged = isUntracked || worktreeStatus !== ' ';
+        const status: WorkingTreeEntry['status'] = isUntracked
+          ? 'untracked'
+          : staged
+            ? 'staged'
+            : 'modified';
+        return {
+          path: filePath,
+          oldPath,
+          status,
+          indexStatus,
+          worktreeStatus,
+          staged,
+          unstaged
+        };
       })
     : [];
 
@@ -1152,12 +1295,24 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
       : headBranch;
 
   const needCommitPatches = hasHeadCommit && !options.stagedOnly && !options.base && !options.head;
+  const hasStaged = rawWorkingTree.some((e) => e.staged);
+  const hasUnstagedTracked = rawWorkingTree.some((e) => e.unstaged && e.status !== 'untracked');
+  const untrackedEntries = rawWorkingTree.filter((e) => e.status === 'untracked');
+  const loadWorkingDiffs = !options.stagedOnly && !options.base && !options.head;
 
   if (options.rev && options.rev.startsWith('-')) {
     throw new DiffLoadError(`Invalid revision "${options.rev}": revisions must not start with "-"`);
   }
 
-  const [logOut, batchedPatchesOut, stagedFiles, prRangeFiles, checkResults] = await Promise.all([
+  const [
+    logOut,
+    batchedPatchesOut,
+    stagedFiles,
+    unstagedTrackedFiles,
+    untrackedDiffFiles,
+    prRangeFiles,
+    checkResults
+  ] = await Promise.all([
     hasHeadCommit ? runGit(root, ['log', '-n', String(logLimit), `--format=${logFormat}`], signal) : Promise.resolve(''),
     needCommitPatches
       ? runGitStreaming(
@@ -1167,20 +1322,61 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
           signal
         )
       : Promise.resolve(''),
-    options.stagedOnly
+    options.stagedOnly || (loadWorkingDiffs && hasStaged)
       ? runGitStreaming(
           root,
           ['diff', '--cached', '--unified=3', '--no-color', '--no-ext-diff'],
           maxDiffBytes,
           signal
         ).then((raw) => parseUnifiedDiff(raw))
-      : Promise.resolve(undefined),
+      : Promise.resolve([] as DiffFile[]),
+    loadWorkingDiffs && hasUnstagedTracked
+      ? runGitStreaming(
+          root,
+          ['diff', '--unified=3', '--no-color', '--no-ext-diff'],
+          maxDiffBytes,
+          signal
+        ).then((raw) => parseUnifiedDiff(raw))
+      : Promise.resolve([] as DiffFile[]),
+    loadWorkingDiffs && untrackedEntries.length > 0
+      ? Promise.all(untrackedEntries.map((entry) => buildUntrackedDiffFile(root, entry.path)))
+      : Promise.resolve([] as DiffFile[]),
     options.base || options.head
       ? loadBranchRangeDiff(root, options.base ?? defaultBranch, options.head ?? 'HEAD', maxDiffBytes, signal)
       : Promise.resolve(undefined),
     options.runChecks ? runPrGateChecks(root, checkTimeoutMs) : Promise.resolve(undefined)
   ]);
   throwIfAborted(signal);
+
+  const unstagedFiles: DiffFile[] = [...unstagedTrackedFiles, ...untrackedDiffFiles];
+  const stagedByPath = new Map(stagedFiles.map((f) => [f.path, f]));
+  const unstagedByPath = new Map(unstagedFiles.map((f) => [f.path, f]));
+
+  const workingTree: WorkingTreeEntry[] = rawWorkingTree.map((entry) => {
+    const stagedDiff = stagedByPath.get(entry.path);
+    const unstagedDiff = unstagedByPath.get(entry.path);
+    const stagedStat = stagedStats.get(entry.path);
+    const unstagedStat = unstagedStats.get(entry.path);
+    const stagedAdditions = stagedDiff?.additions ?? stagedStat?.additions ?? 0;
+    const stagedDeletions = stagedDiff?.deletions ?? stagedStat?.deletions ?? 0;
+    const unstagedAdditions = unstagedDiff?.additions ?? unstagedStat?.additions ?? 0;
+    const unstagedDeletions = unstagedDiff?.deletions ?? unstagedStat?.deletions ?? 0;
+    return {
+      path: entry.path,
+      oldPath: entry.oldPath,
+      status: entry.status,
+      indexStatus: entry.indexStatus,
+      worktreeStatus: entry.worktreeStatus,
+      staged: entry.staged,
+      unstaged: entry.unstaged,
+      stagedAdditions,
+      stagedDeletions,
+      unstagedAdditions,
+      unstagedDeletions,
+      additions: stagedAdditions + unstagedAdditions,
+      deletions: stagedDeletions + unstagedDeletions
+    };
+  });
 
   const patchBySha = splitBatchedCommitPatches(batchedPatchesOut);
   const commits: CommitNode[] = logOut
@@ -1275,6 +1471,7 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
       comments: []
     },
     stagedFiles,
+    unstagedFiles,
     prRangeFiles,
     requestedRev,
     checkResults
@@ -1377,7 +1574,6 @@ export function createSnapshotLoader(config: SnapshotLoaderOptions = {}): Snapsh
         }
       }
     },
-
     clear(): void {
       cache.clear();
       inFlight.clear();

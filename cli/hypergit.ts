@@ -13,6 +13,13 @@ import type {
 } from '../src/core/types.js';
 import { startMcpServer } from '../mcp/server.js';
 import { createSnapshotLoader, loadRepoSnapshot } from './gitLoader.js';
+import {
+  commitChanges,
+  discardFile,
+  GitMutationError,
+  stageFiles,
+  unstageFiles
+} from './gitMutations.js';
 import { executeGitWriteAction } from './gitWriter.js';
 import {
   DEFAULT_MAX_BODY_BYTES,
@@ -43,8 +50,8 @@ Commands:
   graph         Render DAG branch/commit graph
   pr-review     Run PR risk analysis and automated gates
   secret-check  Run secret & Shannon entropy check on changes
-  stage         Stage file paths into the local Git index
-  unstage       Unstage file paths from the local Git index
+  stage         Stage file paths or all changes (--all) into the local Git index
+  unstage       Unstage file paths or all staged changes (--all) from the local Git index
   commit        Run pre-commit secret scan and create a local Git commit
   branch        List, create, checkout, or safely delete (-d) local branches
   mcp           Start stdio JSON-RPC 2.0 MCP server
@@ -62,6 +69,7 @@ Options:
   --staged               Check staged delta only
   --all, -A              Stage or unstage all changes
   --message, -m <m>      Commit message for hypergit commit
+  --body <text>          Optional commit body text
   --checkout, -b         Switch to branch (or create & checkout with branch <name>)
   --delete, -d <n>       Safely delete a merged local branch
   --from <ref>           Start point ref when creating a branch
@@ -91,6 +99,7 @@ const VALUE_FLAGS = new Set([
   '--head',
   '--message',
   '-m',
+  '--body',
   '--from',
   '--start-point',
   '--delete',
@@ -217,7 +226,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
       }
       res.setHeader('Access-Control-Allow-Origin', originHeader);
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Hypergit-Token');
     }
 
     if (req.method === 'OPTIONS') {
@@ -226,7 +235,9 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
       return;
     }
 
-    const urlPath = (req.url ?? '/').split('?')[0];
+    const rawUrl = req.url ?? '/';
+    const [urlPath, queryString] = rawUrl.split('?');
+    const query = new URLSearchParams(queryString ?? '');
     if (req.method === 'GET' && urlPath === '/health') {
       const draining = Boolean(isDraining());
       const headers: Record<string, string> = {
@@ -257,6 +268,9 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
     }
 
     if (req.method === 'GET' && urlPath === '/api/snapshot') {
+      if (query.get('fresh') === '1') {
+        snapshotLoader.clear();
+      }
       void snapshotLoader
         .load({ repoPath: options.repoPath, demo: options.demo })
         .then((snapshot) => {
@@ -329,6 +343,83 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
             return;
           }
           res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: (err as Error).message }));
+        }
+      })();
+      return;
+    }
+
+    const isMutationRoute =
+      req.method === 'POST' &&
+      (urlPath === '/api/stage' ||
+        urlPath === '/api/unstage' ||
+        urlPath === '/api/discard' ||
+        urlPath === '/api/commit');
+
+    if (isMutationRoute) {
+      if (options.demo) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'Mutations are disabled in demo mode' }));
+        return;
+      }
+
+      void (async () => {
+        try {
+          const body = await readLimitedBody(req, maxBodyBytes);
+          const parsed = JSON.parse(body || '{}') as Record<string, unknown>;
+          let extra: Record<string, unknown> = {};
+
+          if (urlPath === '/api/stage') {
+            extra = await stageFiles({
+              repoPath: options.repoPath,
+              paths: Array.isArray(parsed.paths) ? parsed.paths.map(String) : undefined,
+              all: parsed.all === true
+            });
+          } else if (urlPath === '/api/unstage') {
+            extra = await unstageFiles({
+              repoPath: options.repoPath,
+              paths: Array.isArray(parsed.paths) ? parsed.paths.map(String) : undefined,
+              all: parsed.all === true
+            });
+          } else if (urlPath === '/api/discard') {
+            const targetPath = typeof parsed.path === 'string' ? parsed.path : '';
+            extra = await discardFile({
+              repoPath: options.repoPath,
+              path: targetPath
+            });
+          } else if (urlPath === '/api/commit') {
+            const subject = typeof parsed.subject === 'string' ? parsed.subject : '';
+            const commitBody = typeof parsed.body === 'string' ? parsed.body : undefined;
+            const amend = parsed.amend === true;
+            extra = await commitChanges({
+              repoPath: options.repoPath,
+              subject,
+              body: commitBody,
+              amend
+            });
+          }
+
+          await snapshotLoader.invalidate?.(options.repoPath);
+          snapshotLoader.clear();
+          const snapshot = await snapshotLoader.load({
+            repoPath: options.repoPath,
+            demo: options.demo
+          });
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, ...extra, snapshot }));
+        } catch (err) {
+          if (err instanceof PayloadTooLargeError) {
+            res.writeHead(413, {
+              'Content-Type': 'application/json; charset=utf-8',
+              Connection: 'close'
+            });
+            res.end(JSON.stringify({ error: err.message }), () => {
+              req.destroy();
+            });
+            return;
+          }
+          const statusCode = err instanceof GitMutationError || err instanceof SyntaxError ? 400 : 500;
+          res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ error: (err as Error).message }));
         }
       })();
@@ -481,7 +572,11 @@ async function main(): Promise<void> {
       const paths = extractPositionalArgs(restArgs, stageValueFlags);
       params = { paths, all };
     } else if (writeAction === 'commit') {
-      params = { message: getFlagValue(restArgs, '--message', '-m') };
+      const subject = getFlagValue(restArgs, '--message', '-m');
+      const body = getFlagValue(restArgs, '--body')?.trim();
+      params = {
+        message: subject && body ? `${subject}\n\n${body}` : subject
+      };
     } else if (writeAction === 'branch') {
       params = parseBranchCliParams(restArgs);
     }

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { createBridgeServer, isLoopbackOrigin } from './bridgeServer.js';
+import { loadRepoSnapshot } from './gitLoader.js';
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const cliEntry = resolve(currentDir, 'hypergit.js');
@@ -514,6 +516,257 @@ describe('hypergit bridge CORS allowlist and bearer token authentication', () =>
       assert.equal(stillBlocked.headers.get('access-control-allow-origin'), null);
     } finally {
       await bridge?.stop();
+      rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('hypergit working tree diffs, local bridge mutations, and CLI write commands', () => {
+  function configureGitIdentity(repoDir: string) {
+    git(repoDir, ['config', 'user.name', 'Test Dev']);
+    git(repoDir, ['config', 'user.email', 'test@example.com']);
+  }
+
+  it('loads real non-zero additions/deletions and diffs for staged, unstaged, untracked, and partially staged files', async () => {
+    const repoDir = createTempRepo();
+    try {
+      configureGitIdentity(repoDir);
+      writeFileSync(join(repoDir, 'app.ts'), 'export const a = 1;\nexport const b = 2;\n');
+      writeFileSync(join(repoDir, 'partial.ts'), 'line1\nline2\nline3\n');
+      git(repoDir, ['add', 'app.ts', 'partial.ts']);
+      git(repoDir, ['commit', '-m', 'init']);
+
+      // Unstaged modification on app.ts
+      writeFileSync(join(repoDir, 'app.ts'), 'export const a = 10;\nexport const b = 2;\nexport const c = 3;\n');
+
+      // Partially staged file: stage one change, then add another unstaged edit
+      writeFileSync(join(repoDir, 'partial.ts'), 'line1-staged\nline2\nline3\n');
+      git(repoDir, ['add', 'partial.ts']);
+      writeFileSync(join(repoDir, 'partial.ts'), 'line1-staged\nline2\nline3-unstaged\nline4-unstaged\n');
+
+      // Untracked file
+      writeFileSync(join(repoDir, 'notes.md'), '# Notes\nhello world\n');
+
+      const snapshot = await loadRepoSnapshot({ repoPath: repoDir });
+      assert.equal(snapshot.dirtyCount, 3);
+
+      const appEntry = snapshot.workingTree.find((w) => w.path === 'app.ts');
+      assert.ok(appEntry);
+      assert.equal(appEntry.staged, false);
+      assert.equal(appEntry.unstaged, true);
+      assert.equal(appEntry.unstagedAdditions, 2);
+      assert.equal(appEntry.unstagedDeletions, 1);
+
+      const partialEntry = snapshot.workingTree.find((w) => w.path === 'partial.ts');
+      assert.ok(partialEntry);
+      assert.equal(partialEntry.staged, true);
+      assert.equal(partialEntry.unstaged, true);
+      assert.ok((partialEntry.stagedAdditions ?? 0) > 0);
+      assert.ok((partialEntry.unstagedAdditions ?? 0) > 0);
+
+      const untrackedEntry = snapshot.workingTree.find((w) => w.path === 'notes.md');
+      assert.ok(untrackedEntry);
+      assert.equal(untrackedEntry.status, 'untracked');
+      assert.equal(untrackedEntry.unstaged, true);
+      assert.equal(untrackedEntry.unstagedAdditions, 2);
+      assert.equal(untrackedEntry.unstagedDeletions, 0);
+
+      assert.ok(snapshot.stagedFiles?.some((f) => f.path === 'partial.ts' && f.hunks.length > 0));
+      assert.ok(snapshot.unstagedFiles?.some((f) => f.path === 'app.ts' && f.hunks.length > 0));
+      assert.ok(snapshot.unstagedFiles?.some((f) => f.path === 'partial.ts' && f.hunks.length > 0));
+      assert.ok(snapshot.unstagedFiles?.some((f) => f.path === 'notes.md' && f.additions === 2));
+    } finally {
+      rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+
+  it('validates loopback origins strictly and rejects missing token or non-loopback Origin with HTTP 403', async () => {
+    assert.equal(isLoopbackOrigin('http://localhost:5173'), true);
+    assert.equal(isLoopbackOrigin('http://127.0.0.1:7420'), true);
+    assert.equal(isLoopbackOrigin('http://[::1]:5173'), true);
+    assert.equal(isLoopbackOrigin('https://evil.example'), false);
+    assert.equal(isLoopbackOrigin('http://127.0.0.1.evil.example'), false);
+    assert.equal(isLoopbackOrigin('http://localhost.evil.example'), false);
+
+    const repoDir = createTempRepo();
+    const bridge = createBridgeServer({ repoPath: repoDir, port: 0, token: 'secret-bridge-token' });
+    try {
+      configureGitIdentity(repoDir);
+      writeFileSync(join(repoDir, 'file.txt'), 'v1\n');
+      git(repoDir, ['add', 'file.txt']);
+      git(repoDir, ['commit', '-m', 'init']);
+      writeFileSync(join(repoDir, 'file.txt'), 'v2\n');
+
+      await new Promise<void>((resolveListen) => {
+        bridge.server.listen(0, '127.0.0.1', () => resolveListen());
+      });
+      const addr = bridge.server.address();
+      assert.ok(addr && typeof addr === 'object');
+      const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+      // Missing token -> 403 and no Git mutation
+      const noTokenRes = await fetch(`${baseUrl}/api/stage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:5173' },
+        body: JSON.stringify({ paths: ['file.txt'] })
+      });
+      assert.equal(noTokenRes.status, 403);
+
+      // Non-loopback Origin even with valid token -> 403 and no Git mutation
+      const badOriginRes = await fetch(`${baseUrl}/api/stage`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://evil.example',
+          'X-Hypergit-Token': bridge.token
+        },
+        body: JSON.stringify({ paths: ['file.txt'] })
+      });
+      assert.equal(badOriginRes.status, 403);
+
+      // Confirm file.txt was NOT staged by rejected requests
+      const statusAfterRejected = execFileSync('git', ['status', '--porcelain'], {
+        cwd: repoDir,
+        encoding: 'utf8'
+      }).trim();
+      assert.equal(statusAfterRejected, 'M file.txt');
+    } finally {
+      await bridge.close();
+      rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+
+  it('executes stage, unstage, discard, commit, and amend through the bridge and invalidates snapshot cache', async () => {
+    const repoDir = createTempRepo();
+    const bridge = createBridgeServer({ repoPath: repoDir, port: 0 });
+    try {
+      configureGitIdentity(repoDir);
+      writeFileSync(join(repoDir, 'a.ts'), 'export const a = 1;\n');
+      writeFileSync(join(repoDir, 'b.ts'), 'export const b = 1;\n');
+      git(repoDir, ['add', 'a.ts', 'b.ts']);
+      git(repoDir, ['commit', '-m', 'initial']);
+
+      writeFileSync(join(repoDir, 'a.ts'), 'export const a = 2;\n');
+      writeFileSync(join(repoDir, 'b.ts'), 'export const b = 2;\n');
+      writeFileSync(join(repoDir, 'scratch.tmp'), 'temporary\n');
+
+      await new Promise<void>((resolveListen) => {
+        bridge.server.listen(0, '127.0.0.1', () => resolveListen());
+      });
+      const addr = bridge.server.address();
+      assert.ok(addr && typeof addr === 'object');
+      const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+      // GET /api/snapshot returns token header and initial dirtyCount=3 (and warms cache)
+      const snapRes = await fetch(`${baseUrl}/api/snapshot`, {
+        headers: { Origin: 'http://localhost:5173' }
+      });
+      assert.equal(snapRes.status, 200);
+      assert.equal(snapRes.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+      const token = snapRes.headers.get('x-hypergit-token');
+      assert.equal(token, bridge.token);
+      const initialSnap = (await snapRes.json()) as { dirtyCount: number; headSha: string };
+      assert.equal(initialSnap.dirtyCount, 3);
+
+      const post = async (path: string, body: Record<string, unknown>) => {
+        const res = await fetch(`${baseUrl}${path}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'http://localhost:5173',
+            'X-Hypergit-Token': token!
+          },
+          body: JSON.stringify(body)
+        });
+        assert.equal(res.status, 200, `${path} failed with ${res.status}`);
+        return (await res.json()) as {
+          ok: boolean;
+          sha?: string;
+          snapshot: {
+            dirtyCount: number;
+            headSha: string;
+            workingTree: Array<{ path: string; staged?: boolean; unstaged?: boolean }>;
+            commits: Array<{ sha: string; subject: string }>;
+          };
+        };
+      };
+
+      // Stage a.ts
+      const afterStage = await post('/api/stage', { paths: ['a.ts'] });
+      assert.equal(afterStage.snapshot.workingTree.find((w) => w.path === 'a.ts')?.staged, true);
+
+      // Unstage a.ts
+      const afterUnstage = await post('/api/unstage', { paths: ['a.ts'] });
+      assert.equal(afterUnstage.snapshot.workingTree.find((w) => w.path === 'a.ts')?.staged, false);
+
+      // Discard tracked b.ts and untracked scratch.tmp
+      const afterDiscardTracked = await post('/api/discard', { path: 'b.ts' });
+      assert.equal(readFileSync(join(repoDir, 'b.ts'), 'utf8'), 'export const b = 1;\n');
+      assert.equal(afterDiscardTracked.snapshot.dirtyCount, 2);
+
+      const afterDiscardUntracked = await post('/api/discard', { path: 'scratch.tmp' });
+      assert.equal(existsSync(join(repoDir, 'scratch.tmp')), false);
+      assert.equal(afterDiscardUntracked.snapshot.dirtyCount, 1);
+
+      // Stage all and commit
+      await post('/api/stage', { all: true });
+      const afterCommit = await post('/api/commit', {
+        subject: 'feat: update a.ts',
+        body: 'Updated via local bridge'
+      });
+      assert.equal(afterCommit.snapshot.dirtyCount, 0);
+      assert.notEqual(afterCommit.snapshot.headSha, initialSnap.headSha);
+      assert.equal(afterCommit.snapshot.commits[0].subject, 'feat: update a.ts');
+
+      // Amend commit subject
+      const afterAmend = await post('/api/commit', {
+        subject: 'feat: update a.ts (amended)',
+        amend: true
+      });
+      assert.equal(afterAmend.snapshot.commits[0].subject, 'feat: update a.ts (amended)');
+    } finally {
+      await bridge.close();
+      rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+
+  it('supports CLI stage, unstage, and commit subcommands', () => {
+    const repoDir = createTempRepo();
+    try {
+      configureGitIdentity(repoDir);
+      writeFileSync(join(repoDir, 'seed.ts'), 'export const v = 1;\n');
+      git(repoDir, ['add', 'seed.ts']);
+      git(repoDir, ['commit', '-m', 'seed']);
+
+      writeFileSync(join(repoDir, 'seed.ts'), 'export const v = 2;\n');
+
+      const stageRes = runCli(['stage', 'seed.ts', '--repo', repoDir, '--json']);
+      assert.equal(stageRes.status, 0, stageRes.stderr);
+      const stagedParsed = JSON.parse(stageRes.stdout) as {
+        data: { ok: boolean; workingTree: Array<{ staged: boolean }> };
+      };
+      assert.equal(stagedParsed.data.ok, true);
+      assert.equal(stagedParsed.data.workingTree[0].staged, true);
+
+      const unstageRes = runCli(['unstage', 'seed.ts', '--repo', repoDir, '--json']);
+      assert.equal(unstageRes.status, 0, unstageRes.stderr);
+      const unstagedParsed = JSON.parse(unstageRes.stdout) as {
+        data: { workingTree: Array<{ staged: boolean }> };
+      };
+      assert.equal(unstagedParsed.data.workingTree[0].staged, false);
+
+      const stageAllRes = runCli(['stage', '--all', '--repo', repoDir, '--json']);
+      assert.equal(stageAllRes.status, 0, stageAllRes.stderr);
+
+      const commitRes = runCli(['commit', '-m', 'feat: cli commit', '--repo', repoDir, '--json']);
+      assert.equal(commitRes.status, 0, commitRes.stderr);
+      const commitParsed = JSON.parse(commitRes.stdout) as {
+        data: { ok: boolean; committed: boolean; commitMessage: string };
+      };
+      assert.equal(commitParsed.data.ok, true);
+      assert.equal(commitParsed.data.committed, true);
+      assert.equal(commitParsed.data.commitMessage, 'feat: cli commit');
+    } finally {
       rmSync(repoDir, { recursive: true, force: true });
     }
   });

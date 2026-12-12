@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
+  bridgeCommitChanges,
+  bridgeDiscardFile,
+  bridgeStageFiles,
+  bridgeUnstageFiles,
   clearGitHubCache,
   clearGitHubConnectorCache,
   connectGitHubOrg,
   connectGitHubRepo,
-  connectLocalBridge
+  connectLocalBridge,
+  getBridgeConnectionUrl,
+  hasBridgeConnection
 } from './gitBrowserConnector.js';
+import { DEMO_REPOS } from './demoRepo.js';
 
 interface RecordedCall {
   url: string;
@@ -305,6 +312,79 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
     await connectGitHubRepo('superhypersource/repo-21');
     const repo21Retry = calls.slice(115);
     assert.ok(repo21Retry.every((c) => Boolean(c.headers['if-none-match'])));
+  });
+
+  it('retains local bridge URL and sends X-Hypergit-Token on stage, unstage, discard, and commit mutations', async () => {
+    const requests: Array<{ url: string; method: string; headers: Record<string, string>; body?: string }> = [];
+    const baseSnapshot = { ...DEMO_REPOS[0], fullName: 'local/bridge-demo' };
+    const sessionToken = 'bridge-test-token-123';
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? 'GET';
+      const headers: Record<string, string> = {};
+      if (init?.headers) {
+        const h = new Headers(init.headers);
+        h.forEach((v, k) => {
+          headers[k.toLowerCase()] = v;
+        });
+      }
+      const body = typeof init?.body === 'string' ? init.body : undefined;
+      requests.push({ url, method, headers, body });
+
+      if (url.endsWith('/api/snapshot')) {
+        return new Response(JSON.stringify(baseSnapshot), {
+          status: 200,
+          headers: {
+            'content-type': 'application/json',
+            'x-hypergit-token': sessionToken
+          }
+        });
+      }
+
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          sha: '1234567890abcdef1234567890abcdef12345678',
+          shortSha: '1234567',
+          snapshot: { ...baseSnapshot, dirtyCount: 0, workingTree: [] }
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const connected = await connectLocalBridge('http://127.0.0.1:7420/');
+    assert.equal(connected.id, 'bridge:local/bridge-demo');
+    assert.equal(connected.bridgeUrl, 'http://127.0.0.1:7420');
+    assert.equal(hasBridgeConnection(connected.id), true);
+    assert.equal(getBridgeConnectionUrl(connected.id), 'http://127.0.0.1:7420');
+
+    const stagedSnap = await bridgeStageFiles(connected.id, { paths: ['src/core/engine.ts'] });
+    assert.equal(stagedSnap.id, 'bridge:local/bridge-demo');
+    assert.equal(stagedSnap.bridgeUrl, 'http://127.0.0.1:7420');
+
+    await bridgeUnstageFiles(connected.id, { all: true });
+    await bridgeDiscardFile(connected.id, 'src/core/engine.ts');
+    const commitRes = await bridgeCommitChanges(connected.id, {
+      subject: 'feat: test bridge commit',
+      body: 'body line'
+    });
+    assert.equal(commitRes.shortSha, '1234567');
+    assert.equal(commitRes.snapshot.dirtyCount, 0);
+
+    const mutationCalls = requests.slice(1);
+    assert.equal(mutationCalls.length, 4);
+    assert.deepEqual(
+      mutationCalls.map((c) => c.url),
+      [
+        'http://127.0.0.1:7420/api/stage',
+        'http://127.0.0.1:7420/api/unstage',
+        'http://127.0.0.1:7420/api/discard',
+        'http://127.0.0.1:7420/api/commit'
+      ]
+    );
+    assert.ok(mutationCalls.every((c) => c.method === 'POST'));
+    assert.ok(mutationCalls.every((c) => c.headers['x-hypergit-token'] === sessionToken));
   });
 });
 
