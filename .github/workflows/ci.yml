@@ -5,21 +5,22 @@ on:
     branches: [main]
   push:
     branches: [main]
+  merge_group:
   schedule:
     - cron: '29 5 * * 1'
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   typescript-and-cli:
     uses: superhypersource/.github/.github/workflows/reusable-node-ci-v1.yml@c1e589bf733a74131b479025a0b428aa5b8f1e78 # v1
     with:
-      node-version: '20'
+      node-version: '22'
       install-command: 'npm ci'
       cache-npm: true
       typecheck-command: 'npm run typecheck'
@@ -32,7 +33,7 @@ jobs:
       run-npm-audit: true
       npm-audit-level: 'high'
 
-  rust-core:
+  rust-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -42,6 +43,19 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run Rust unit and shared secret vector tests
+      - name: Cache Cargo dependencies and build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            rust/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Test Rust core
         working-directory: rust
-        run: cargo test
+        run: cargo test --locked

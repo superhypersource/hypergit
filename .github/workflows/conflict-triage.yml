@@ -1,0 +1,24 @@
+name: Conflict Triage
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: conflict-triage-${{ github.repository }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  triage:
+    uses: superhypersource/.github/.github/workflows/reusable-conflict-triage.yml@main
+    with:
+      base-branch: 'main'
+      test-command: 'npm test'

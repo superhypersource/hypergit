@@ -31,12 +31,13 @@ npm run build:all
 node dist-cli/mcp/server.js --repo .
 ```
 
-## Verification Commands
+## Local Verification (CI Parity)
+Before pushing or opening a pull request, run the same checks enforced in `.github/workflows/ci.yml` and `.github/workflows/pages.yml`:
 ```bash
 npm run typecheck
 npm test
 npm run build:all
-cd rust && cargo test
+(cd rust && cargo test --locked)
 # Manifesto & secret gates (run in CI):
 node ../super-cli/src/cli.ts doctor --path .
 node ../super-cli/src/cli.ts scan --path .

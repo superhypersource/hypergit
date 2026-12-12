@@ -16,7 +16,7 @@ jobs:
       attestations: write
     uses: superhypersource/.github/.github/workflows/reusable-release-v1.yml@c1e589bf733a74131b479025a0b428aa5b8f1e78 # v1
     with:
-      node-version: '20'
+      node-version: '22'
       install-command: 'npm ci'
       cache-npm: true
       test-command: 'npm run typecheck && npm test'
