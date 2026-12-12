@@ -30,6 +30,7 @@
     "mcp": "node dist-cli/mcp/server.js --demo"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

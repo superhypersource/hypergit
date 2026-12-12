@@ -1075,10 +1075,8 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
     root = await runGit(targetDir, ['rev-parse', '--show-toplevel'], signal);
   } catch (err) {
     if (signal?.aborted) throw createAbortError(signal);
-    if (!options.repoPath && !options.stagedOnly && !options.base && !options.head) {
-      return DEMO_REPOS[0];
-    }
-    throw new DiffLoadError(`Not a Git repository: ${targetDir}`);
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new DiffLoadError(`Failed to load Git repository at "${targetDir}": ${detail}`);
   }
 
   const repoName = basename(root);
