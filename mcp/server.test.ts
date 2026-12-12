@@ -96,8 +96,8 @@ describe('hypergit MCP stdio contract conformance', () => {
       },
       { defaults: { demo: true } }
     );
-    assert.ok(unknownTool && unknownTool.result);
-    assert.equal((unknownTool.result as { isError: boolean }).isError, true);
+    assert.equal(unknownTool?.error?.code, -32602);
+    assert.equal(unknownTool?.result, undefined);
   });
 
   it('processes stdio lines sequentially and returns -32700 on invalid JSON', async () => {

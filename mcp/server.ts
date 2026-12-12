@@ -1,9 +1,10 @@
 #!/usr/bin/env node
+import type { Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { executeHyperAction } from '../src/core/engine.js';
 import type { ActionParams, HyperActionName } from '../src/core/types.js';
-import { createSnapshotLoader } from '../cli/gitLoader.js';
+import { createSnapshotLoader, type SnapshotLoader } from '../cli/gitLoader.js';
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 
@@ -36,7 +37,20 @@ export interface McpServerDefaults {
 
 export interface McpHandlerContext {
   defaults?: McpServerDefaults;
-  snapshotLoader?: ReturnType<typeof createSnapshotLoader>;
+  snapshotLoader?: SnapshotLoader;
+  signal?: AbortSignal;
+  onProgress?: (
+    progressToken: string | number,
+    progress: number,
+    total: number,
+    message: string
+  ) => void;
+}
+
+export interface StartMcpServerOptions extends McpServerDefaults {
+  snapshotLoader?: SnapshotLoader;
+  input?: Readable;
+  output?: Writable;
 }
 
 export const MCP_TOOL_DEFINITIONS = [
@@ -121,8 +135,14 @@ function errorResponse(id: JsonRpcId, code: number, message: string): JsonRpcRes
   return { jsonrpc: '2.0', id, error: { code, message } };
 }
 
-function sendMessage(msg: JsonRpcResponse): void {
-  process.stdout.write(`${JSON.stringify(msg)}\n`);
+function createSendMessage(output: Writable) {
+  return (msg: unknown): void => {
+    output.write(`${JSON.stringify(msg)}\n`);
+  };
+}
+
+function requestKey(id: JsonRpcId): string {
+  return JSON.stringify(id);
 }
 
 /**
@@ -163,7 +183,7 @@ export async function handleMcpMessage(
     case 'initialize':
       return okResponse(id, {
         protocolVersion: MCP_PROTOCOL_VERSION,
-        capabilities: { tools: {} },
+        capabilities: { tools: {}, logging: {} },
         serverInfo: {
           name: 'hypergit-mcp',
           version: '0.1.0',
@@ -173,6 +193,7 @@ export async function handleMcpMessage(
       });
 
     case 'ping':
+    case 'logging/setLevel':
       return okResponse(id, {});
 
     case 'tools/list':
@@ -188,10 +209,7 @@ export async function handleMcpMessage(
       const action = TOOL_TO_ACTION[toolName];
 
       if (!action) {
-        return okResponse(id, {
-          isError: true,
-          content: [{ type: 'text', text: `Unknown MCP tool: ${toolName}` }]
-        });
+        return errorResponse(id, -32602, `Unknown MCP tool: ${toolName}`);
       }
 
       const actionParams: ActionParams = {
@@ -204,8 +222,25 @@ export async function handleMcpMessage(
         snippet: typeof toolArgs.snippet === 'string' ? toolArgs.snippet : undefined
       };
 
+      const meta =
+        typeof params._meta === 'object' && params._meta !== null && !Array.isArray(params._meta)
+          ? (params._meta as Record<string, unknown>)
+          : undefined;
+      const rawToken = meta?.progressToken;
+      const progressToken =
+        typeof rawToken === 'string' || (typeof rawToken === 'number' && Number.isFinite(rawToken))
+          ? rawToken
+          : undefined;
+
+      const emitProgress = (progress: number, total: number, message: string): void => {
+        if (progressToken === undefined || context.signal?.aborted) return;
+        context.onProgress?.(progressToken, progress, total, message);
+      };
+
       const defaults = context.defaults ?? {};
       const snapshotLoader = context.snapshotLoader ?? createSnapshotLoader();
+
+      emitProgress(0, 2, `Loading repository snapshot for ${toolName}`);
 
       try {
         const snapshot = await snapshotLoader.load({
@@ -213,14 +248,26 @@ export async function handleMcpMessage(
           demo: typeof toolArgs.demo === 'boolean' ? toolArgs.demo : defaults.demo,
           stagedOnly: actionParams.stagedOnly,
           base: actionParams.base,
-          head: actionParams.head
+          head: actionParams.head,
+          signal: context.signal
         });
+        if (context.signal?.aborted) {
+          return null;
+        }
+        emitProgress(1, 2, `Executing ${toolName}`);
         const result = executeHyperAction(snapshot, action, actionParams);
+        if (context.signal?.aborted) {
+          return null;
+        }
+        emitProgress(2, 2, `Completed ${toolName}`);
         return okResponse(id, {
           content: [{ type: 'text', text: result.tuiText }],
           structuredContent: result
         });
       } catch (err: unknown) {
+        if (context.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          return null;
+        }
         const message = err instanceof Error ? err.message : String(err);
         return errorResponse(id, -32603, message);
       }
@@ -235,34 +282,108 @@ export async function handleMcpMessage(
  * Starts the newline-delimited JSON-RPC 2.0 MCP stdio server.
  * Diagnostics must go to stderr so stdout remains strictly JSON-RPC frames.
  */
-export async function startMcpServer(defaults: McpServerDefaults = {}): Promise<void> {
-  const snapshotLoader = createSnapshotLoader();
-  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<void> {
+  const snapshotLoader = defaults.snapshotLoader ?? createSnapshotLoader();
+  const input = defaults.input ?? process.stdin;
+  const output = defaults.output ?? process.stdout;
+  const sendMessage = createSendMessage(output);
+  const rl = createInterface({ input, crlfDelay: Infinity });
+  const activeRequests = new Map<string, AbortController>();
+  let dispatchChain: Promise<void> = Promise.resolve();
 
-  for await (const line of rl) {
+  rl.on('line', (line: string) => {
     const trimmed = line.trim();
-    if (!trimmed) continue;
+    if (!trimmed) return;
 
     let parsed: unknown;
     try {
       parsed = JSON.parse(trimmed);
     } catch {
-      sendMessage(errorResponse(null, -32700, 'Parse error: invalid JSON-RPC payload'));
-      continue;
+      dispatchChain = dispatchChain.then(() => {
+        sendMessage(errorResponse(null, -32700, 'Parse error: invalid JSON-RPC payload'));
+      });
+      return;
     }
 
-    let response: JsonRpcResponse | null;
-    try {
-      response = await handleMcpMessage(parsed, { defaults, snapshotLoader });
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      response = errorResponse(null, -32603, message);
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+      const req = parsed as Partial<JsonRpcRequest>;
+      const hasId = Object.prototype.hasOwnProperty.call(req, 'id');
+      if (req.jsonrpc === '2.0' && req.method === 'notifications/cancelled' && !hasId) {
+        const targetId = req.params?.requestId;
+        if (targetId !== undefined && isValidRequestId(targetId)) {
+          const key = requestKey(targetId);
+          const controller = activeRequests.get(key);
+          if (controller) {
+            const reason =
+              typeof req.params?.reason === 'string' ? req.params.reason : 'Request cancelled';
+            controller.abort(reason);
+            activeRequests.delete(key);
+          }
+        }
+        return;
+      }
     }
 
-    if (response !== null) {
-      sendMessage(response);
+    let requestAbortKey: string | undefined;
+    let controller: AbortController | undefined;
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+      const req = parsed as Partial<JsonRpcRequest>;
+      const hasId = Object.prototype.hasOwnProperty.call(req, 'id');
+      if (req.jsonrpc === '2.0' && req.method === 'tools/call' && hasId && isValidRequestId(req.id)) {
+        requestAbortKey = requestKey(req.id ?? null);
+        controller = new AbortController();
+        activeRequests.set(requestAbortKey, controller);
+      }
     }
-  }
+
+    dispatchChain = dispatchChain.then(async () => {
+      try {
+        let response: JsonRpcResponse | null;
+        try {
+          response = await handleMcpMessage(parsed, {
+            defaults,
+            snapshotLoader,
+            signal: controller?.signal,
+            onProgress: (progressToken, progress, total, message) => {
+              sendMessage({
+                jsonrpc: '2.0',
+                method: 'notifications/progress',
+                params: {
+                  progressToken,
+                  progress,
+                  total,
+                  message
+                }
+              });
+            }
+          });
+        } catch (err: unknown) {
+          const message = err instanceof Error ? err.message : String(err);
+          response = errorResponse(null, -32603, message);
+        }
+
+        if (response !== null) {
+          sendMessage(response);
+        }
+      } finally {
+        if (requestAbortKey !== undefined) {
+          activeRequests.delete(requestAbortKey);
+        }
+      }
+    });
+  });
+
+  return new Promise<void>((resolveDone) => {
+    rl.once('close', () => {
+      void dispatchChain.finally(() => {
+        for (const controller of activeRequests.values()) {
+          controller.abort('Transport closed');
+        }
+        activeRequests.clear();
+        resolveDone();
+      });
+    });
+  });
 }
 
 const isDirectEntry =
