@@ -13,6 +13,7 @@ interface McpConsoleViewProps {
   onSelectAction: (action: HyperActionName) => void;
   selectedSha: string;
   bridgeUrl: string;
+  bridgeToken?: string;
   bridgeStatus: BridgeConnectionStatus;
   bridgeError: string | null;
   demoMode: boolean;
@@ -60,6 +61,7 @@ export function McpConsoleView({
   onSelectAction,
   selectedSha,
   bridgeUrl,
+  bridgeToken,
   bridgeStatus,
   bridgeError,
   demoMode,
@@ -105,7 +107,10 @@ export function McpConsoleView({
     setLiveLoading(true);
     setLiveError(null);
 
-    void executeBridgeAction(bridgeUrl, selectedAction, actionParams, controller.signal)
+    void executeBridgeAction(bridgeUrl, selectedAction, actionParams, {
+      token: bridgeToken,
+      signal: controller.signal
+    })
       .then((res) => {
         if (!controller.signal.aborted) {
           setLiveResult(res);
@@ -122,7 +127,7 @@ export function McpConsoleView({
       });
 
     return () => controller.abort();
-  }, [isLiveBridge, bridgeUrl, selectedAction, actionParams, runNonce, onBridgeError]);
+  }, [isLiveBridge, bridgeUrl, bridgeToken, selectedAction, actionParams, runNonce, onBridgeError]);
 
   const activeCatalogItem = useMemo(
     () => ACTION_CATALOG.find((item) => item.id === selectedAction) ?? ACTION_CATALOG[0],

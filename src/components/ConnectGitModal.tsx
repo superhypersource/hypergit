@@ -16,7 +16,10 @@ import { BranchIcon } from './Icons';
 interface ConnectGitModalProps {
   open: boolean;
   onClose: () => void;
-  onConnected: (repos: RepoSnapshot[], meta?: { bridgeUrl?: string; token?: string }) => void;
+  onConnected: (
+    repos: RepoSnapshot[],
+    meta?: { bridgeUrl?: string; bridgeToken?: string; token?: string }
+  ) => void;
 }
 
 type ConnectTab = 'github' | 'local' | 'bridge';
@@ -27,6 +30,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
   const [ghToken, setGhToken] = useState('');
   const [showTokenInput, setShowTokenInput] = useState(false);
   const [bridgeUrl, setBridgeUrl] = useState('http://127.0.0.1:7420');
+  const [bridgeToken, setBridgeToken] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -117,12 +121,13 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
     setLoading(true);
     try {
       const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
-      const snapshot = await connectLocalBridge(cleanUrl);
-      onConnected([snapshot], { bridgeUrl: cleanUrl });
+      const cleanBridgeToken = bridgeToken.trim() || undefined;
+      const snapshot = await connectLocalBridge(cleanUrl, cleanBridgeToken);
+      onConnected([snapshot], { bridgeUrl: cleanUrl, bridgeToken: cleanBridgeToken });
       onClose();
     } catch (err) {
       setError(
-        `Could not reach hypergit bridge (${(err as Error).message}). Start it with: npx @superhypersource/hypergit bridge --repo /path/to/your/repo`
+        `Could not reach hypergit bridge (${(err as Error).message}). Start it with: npx @superhypersource/hypergit bridge --repo /path/to/your/repo and paste the printed Bridge token.`
       );
     } finally {
       setLoading(false);
@@ -370,8 +375,12 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
             <div style={{ display: 'flex', gap: 8 }}>
               <input
                 className="mono"
+                aria-label="Bridge URL"
                 value={bridgeUrl}
                 onChange={(e) => setBridgeUrl(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleBridgeConnect();
+                }}
                 style={{
                   flex: 1,
                   height: 34,
@@ -392,6 +401,46 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
               >
                 {loading ? 'Connecting…' : 'Connect Bridge'}
               </button>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                type="password"
+                className="mono"
+                aria-label="Bridge Bearer Token"
+                value={bridgeToken}
+                onChange={(e) => setBridgeToken(e.target.value)}
+                placeholder="Paste Bridge token printed on startup"
+                autoComplete="off"
+                spellCheck={false}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleBridgeConnect();
+                }}
+                style={{
+                  flex: 1,
+                  height: 32,
+                  padding: '0 10px',
+                  borderRadius: 6,
+                  background: 'var(--hg-bg-void)',
+                  border: '1px solid var(--hg-border-default)',
+                  fontSize: 12,
+                  outline: 'none'
+                }}
+              />
+              {bridgeToken && (
+                <button
+                  type="button"
+                  className="hg-pill-btn"
+                  style={{ height: 32, padding: '0 10px', fontSize: 11.5 }}
+                  onClick={() => setBridgeToken('')}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--hg-text-muted)', lineHeight: 1.45 }}>
+              Paste the per-session bearer token printed when <span className="mono">hypergit bridge</span> starts.
+              If serving this workbench from a custom origin, pass{' '}
+              <span className="mono">--allow-origin &lt;origin&gt;</span>.
             </div>
           </div>
         )}

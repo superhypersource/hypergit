@@ -76,6 +76,7 @@ export function App() {
   const [ghToken, setGhToken] = useState<string | undefined>(undefined);
 
   const [bridgeUrl, setBridgeUrl] = useState(DEFAULT_BRIDGE_URL);
+  const [bridgeToken, setBridgeToken] = useState<string | undefined>(undefined);
   const [bridgeStatus, setBridgeStatus] = useState<BridgeConnectionStatus>('probing');
   const [bridgeError, setBridgeError] = useState<string | null>(null);
   const [demoMode, setDemoMode] = useState(false);
@@ -104,7 +105,10 @@ export function App() {
   );
 
   const handleRepoConnected = useCallback(
-    (connectedList: RepoSnapshot[], meta?: { bridgeUrl?: string; token?: string }) => {
+    (
+      connectedList: RepoSnapshot[],
+      meta?: { bridgeUrl?: string; bridgeToken?: string; token?: string }
+    ) => {
       if (connectedList.length === 0) return;
       if (connectedList[0].id.startsWith('gh:')) {
         setGhToken(meta?.token);
@@ -123,6 +127,7 @@ export function App() {
       setView('workbench');
       if (meta?.bridgeUrl) {
         setBridgeUrl(meta.bridgeUrl);
+        setBridgeToken(meta.bridgeToken);
         setBridgeStatus('connected');
         setBridgeError(null);
         setDemoMode(false);
@@ -184,7 +189,7 @@ export function App() {
       activeController = controller;
 
       try {
-        const snapshot = await connectLocalBridge(bridgeUrl, controller.signal);
+        const snapshot = await connectLocalBridge(bridgeUrl, bridgeToken, controller.signal);
         if (cancelled || controller.signal.aborted) return;
 
         failureCount = 0;
@@ -240,7 +245,7 @@ export function App() {
       activeController?.abort();
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [bridgeUrl, demoMode, bridgeRetryNonce]);
+  }, [bridgeUrl, bridgeToken, demoMode, bridgeRetryNonce]);
 
   const selectedCommit = useMemo(
     () => repo.commits.find((c) => c.sha === selectedSha) ?? repo.commits[0] ?? EMPTY_COMMIT_PLACEHOLDER,
@@ -399,9 +404,14 @@ export function App() {
     [effectiveSelectedCommit]
   );
 
+  const headSecretReport = useMemo(
+    () => analyzeSecretRisk(headCommit.files, { commitSha: headCommit.shortSha }),
+    [headCommit]
+  );
+
   const prReviewReport = useMemo(
-    () => evaluatePrReview(repo, headCommit, analyzeSecretRisk(headCommit.files, { commitSha: headCommit.shortSha })),
-    [repo, headCommit]
+    () => evaluatePrReview(repo, headCommit, headSecretReport),
+    [repo, headCommit, headSecretReport]
   );
 
   const prReadinessScore = Math.max(0, Math.min(100, 100 - prReviewReport.riskScore));
@@ -415,6 +425,17 @@ export function App() {
     setTuiMode(false);
     setView('mcp');
   }, []);
+
+  const handleSelectCommit = useCallback((sha: string) => {
+    setSelectedSha(sha);
+    setSelectedFile(null);
+    setHydrationError(null);
+    setMobilePane('diff');
+  }, []);
+
+  const handleRunCliGraph = useCallback(() => {
+    openActionInMcp('branch_graph');
+  }, [openActionInMcp]);
 
   const stepCommit = useCallback(
     (delta: number) => {
@@ -962,13 +983,8 @@ export function App() {
                 branches={repo.branches}
                 headSha={repo.headSha}
                 selectedSha={effectiveSelectedCommit.sha}
-                onSelectCommit={(sha) => {
-                  setSelectedSha(sha);
-                  setSelectedFile(null);
-                  setHydrationError(null);
-                  setMobilePane('diff');
-                }}
-                onRunCliGraph={() => openActionInMcp('branch_graph')}
+                onSelectCommit={handleSelectCommit}
+                onRunCliGraph={handleRunCliGraph}
                 loading={isRepoHydrating}
                 error={activeRepoError}
                 onRetry={handleRetryHydration}
@@ -1000,6 +1016,8 @@ export function App() {
           <PrReviewView
             repo={repo}
             headCommit={headCommit}
+            secretReport={headSecretReport}
+            report={prReviewReport}
             secretRemediated={secretRemediated}
             onToggleSecretRemediation={() => setSecretRemediated((v) => !v)}
             onRunCliPrReview={() => openActionInMcp('pr_review')}
@@ -1016,6 +1034,7 @@ export function App() {
             onSelectAction={setMcpAction}
             selectedSha={effectiveSelectedCommit.sha}
             bridgeUrl={bridgeUrl}
+            bridgeToken={bridgeToken}
             bridgeStatus={bridgeStatus}
             bridgeError={bridgeError}
             demoMode={demoMode}
