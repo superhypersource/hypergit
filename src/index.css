@@ -37,6 +37,13 @@ button {
   padding: 0;
 }
 
+/* Shared SHS focus-visible ring contract (WCAG 2.2 AA) */
+:is(a, button, input, select, textarea, summary, [role="button"], [role="tab"], [tabindex]:not([tabindex="-1"])):focus-visible,
+.shs-focus-ring:focus-visible {
+  outline: 2px solid var(--shs-color-accent-focus);
+  outline-offset: 2px;
+}
+
 .mono {
   font-family: var(--hg-font-mono);
   font-variant-numeric: tabular-nums;
@@ -159,11 +166,12 @@ button {
   font-family: var(--hg-font-mono);
   color: var(--hg-text-primary);
   max-width: 220px;
-  outline: none;
 }
 
-.hg-repo-select:focus {
-  border-color: var(--hg-border-focus);
+.hg-repo-select:focus-visible {
+  border-color: var(--shs-color-accent-focus);
+  outline: 2px solid var(--shs-color-accent-focus);
+  outline-offset: 2px;
 }
 
 .hg-branch-pill {
@@ -259,7 +267,7 @@ button {
   font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
-  transition: all 0.12s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
 }
 
 .hg-pill-btn:hover {
@@ -562,7 +570,7 @@ button {
   font-weight: 500;
   white-space: nowrap;
   border: 1px solid transparent;
-  transition: all 0.12s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
 .hg-nav-tab:hover {
@@ -1130,10 +1138,15 @@ button {
 .hg-palette-input {
   flex: 1;
   border: none;
-  outline: none;
+  border-radius: var(--hg-radius-xs);
   background: transparent;
   font-size: 14px;
   color: var(--hg-text-primary);
+}
+
+.hg-palette-input:focus-visible {
+  outline: 2px solid var(--shs-color-accent-focus);
+  outline-offset: 2px;
 }
 
 .hg-palette-list {

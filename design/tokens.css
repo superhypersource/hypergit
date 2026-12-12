@@ -7,10 +7,12 @@
   --hg-bg-overlay: rgba(5, 6, 8, 0.86);
   --hg-bg-glass: rgba(14, 18, 24, 0.82);
 
+  --shs-color-accent-focus: #22d3ee;
+
   --hg-border-subtle: #5c6a80;
   --hg-border-default: #6c7c94;
   --hg-border-hover: #8896ab;
-  --hg-border-focus: #22d3ee;
+  --hg-border-focus: var(--shs-color-accent-focus);
 
   --hg-glow-cyan: 0 0 14px rgba(34, 211, 238, 0.25);
   --hg-glow-violet: 0 0 12px rgba(167, 139, 250, 0.22);
