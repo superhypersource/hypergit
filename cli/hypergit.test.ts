@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import type { AddressInfo } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { loadCommitDiff, loadRepoSnapshot } from './gitLoader.js';
+import { createBridgeServer } from './hypergit.js';
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const cliEntry = resolve(currentDir, 'hypergit.js');
@@ -195,6 +198,85 @@ describe('hypergit CLI safety gates and diff loading', () => {
       );
       assert.equal(failClosed.status, 1);
       assert.match(failClosed.stderr, /exceeded limit/i);
+    } finally {
+      rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+
+  it('marks commits 6+ as unloaded in loadRepoSnapshot and loads older commit diffs on demand via loadCommitDiff and bridge API', async () => {
+    const repoDir = createTempRepo();
+    try {
+      for (let i = 1; i <= 7; i++) {
+        writeFileSync(join(repoDir, `file-${i}.ts`), `export const step = ${i};\n`);
+        git(repoDir, ['add', `file-${i}.ts`]);
+        git(repoDir, ['commit', '-m', `commit step ${i}`]);
+      }
+
+      const snapshot = await loadRepoSnapshot({ repoPath: repoDir });
+      assert.equal(snapshot.commits.length, 7);
+      for (let i = 0; i < 5; i++) {
+        assert.equal(snapshot.commits[i].diffStatus, 'loaded');
+        assert.equal(snapshot.commits[i].files.length, 1);
+      }
+      for (let i = 5; i < 7; i++) {
+        assert.equal(snapshot.commits[i].diffStatus, 'unloaded');
+        assert.equal(snapshot.commits[i].files.length, 0);
+      }
+
+      // Direct loadCommitDiff for commit #7 (oldest / initial commit)
+      const oldestCommit = snapshot.commits[6];
+      const loadedFiles = await loadCommitDiff({ repoPath: repoDir, sha: oldestCommit.sha });
+      assert.equal(loadedFiles.length, 1);
+      assert.equal(loadedFiles[0].path, 'file-1.ts');
+      assert.equal(loadedFiles[0].additions, 1);
+
+      // Bridge HTTP server GET /api/commit/:sha (protected by bearer token)
+      const bridgeToken = 'test-bridge-token';
+      const authHeaders = { Authorization: `Bearer ${bridgeToken}` };
+      const server = createBridgeServer({ repoPath: repoDir, bridgeToken });
+      await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', () => resolveListen()));
+      try {
+        const { port } = server.address() as AddressInfo;
+        const baseUrl = `http://127.0.0.1:${port}`;
+
+        // Missing bearer token returns 401
+        const unauthRes = await fetch(`${baseUrl}/api/commit/${oldestCommit.sha}`);
+        assert.equal(unauthRes.status, 401);
+
+        const okRes = await fetch(`${baseUrl}/api/commit/${oldestCommit.sha}`, {
+          headers: authHeaders
+        });
+        assert.equal(okRes.status, 200);
+        const okJson = (await okRes.json()) as {
+          sha: string;
+          files: Array<{ path: string; additions: number }>;
+          totalAdditions: number;
+          totalDeletions: number;
+        };
+        assert.equal(okJson.sha, oldestCommit.sha);
+        assert.equal(okJson.files.length, 1);
+        assert.equal(okJson.files[0].path, 'file-1.ts');
+        assert.equal(okJson.totalAdditions, 1);
+        assert.equal(okJson.totalDeletions, 0);
+
+        // Invalid SHA format returns 400
+        const badRes = await fetch(`${baseUrl}/api/commit/--exec=bad`, {
+          headers: authHeaders
+        });
+        assert.equal(badRes.status, 400);
+        const badJson = (await badRes.json()) as { error: string };
+        assert.match(badJson.error, /Invalid commit SHA/i);
+
+        // Non-existent valid hex SHA returns 404
+        const missingRes = await fetch(`${baseUrl}/api/commit/${'f'.repeat(40)}`, {
+          headers: authHeaders
+        });
+        assert.equal(missingRes.status, 404);
+        const missingJson = (await missingRes.json()) as { error: string };
+        assert.match(missingJson.error, /Commit not found/i);
+      } finally {
+        await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+      }
     } finally {
       rmSync(repoDir, { recursive: true, force: true });
     }

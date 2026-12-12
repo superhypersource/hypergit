@@ -12,6 +12,7 @@ interface DiffViewerProps {
   onInspectSecrets: () => void;
   onRunCliDiff: () => void;
   onOpenPrGate?: () => void;
+  onRetryDiff?: () => void;
   loading?: boolean;
   loadingMessage?: string;
   error?: string | null;
@@ -65,6 +66,7 @@ export function DiffViewer({
   onInspectSecrets,
   onRunCliDiff,
   onOpenPrGate,
+  onRetryDiff,
   loading = false,
   loadingMessage,
   error = null,
@@ -72,6 +74,17 @@ export function DiffViewer({
 }: DiffViewerProps) {
   const [filterQuery, setFilterQuery] = useState('');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+
+  const isDiffLoading =
+    loading || commit.diffStatus === 'loading' || commit.diffStatus === 'unloaded';
+  const effectiveError =
+    error ??
+    (commit.diffStatus === 'error'
+      ? commit.diffError || 'Failed to load commit diff.'
+      : null);
+  const isDiffError = !isDiffLoading && Boolean(effectiveError);
+  const handleRetry = onRetryDiff ?? onRetry;
+  const hasActiveFilter = Boolean(filterQuery.trim() || selectedFile);
 
   const visibleFiles = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
@@ -175,8 +188,16 @@ export function DiffViewer({
             <span>author:{commit.author}</span>
             <span>{commit.signed ? 'gpg:verified' : 'gpg:unsigned'}</span>
             <span style={{ whiteSpace: 'nowrap' }}>
-              <span style={{ color: 'var(--hg-emerald)' }}>+{commit.totalAdditions}</span>{' '}
-              <span style={{ color: 'var(--hg-rose)' }}>-{commit.totalDeletions}</span>
+              {isDiffLoading ? (
+                <span style={{ color: 'var(--hg-cyan)' }}>diff:loading…</span>
+              ) : isDiffError ? (
+                <span style={{ color: 'var(--hg-rose)' }}>diff:unavailable</span>
+              ) : (
+                <>
+                  <span style={{ color: 'var(--hg-emerald)' }}>+{commit.totalAdditions}</span>{' '}
+                  <span style={{ color: 'var(--hg-rose)' }}>-{commit.totalDeletions}</span>
+                </>
+              )}
             </span>
           </div>
         </div>
@@ -200,7 +221,7 @@ export function DiffViewer({
           className={`hg-file-tab ${selectedFile === null ? 'active' : ''}`}
           onClick={() => onSelectFile(null)}
         >
-          All files ({commit.files.length})
+          All files ({isDiffLoading ? '…' : commit.files.length})
         </button>
         {commit.files.map((f) => (
           <button
@@ -229,44 +250,56 @@ export function DiffViewer({
       </div>
 
       <div className="hg-pane-body">
-        {loading ? (
+        {isDiffLoading ? (
           <div
             role="status"
             aria-live="polite"
-            className="mono"
             style={{
               padding: 28,
-              color: 'var(--hg-cyan)',
+              color: 'var(--hg-text-secondary)',
               textAlign: 'center',
-              fontSize: 12.5
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 6
             }}
           >
-            {loadingMessage ?? `Loading diff for ${commit.shortSha} from GitHub…`}
+            <span className="mono" style={{ color: 'var(--hg-cyan)', fontSize: 12 }}>
+              {loadingMessage ?? `Loading commit diff for ${commit.shortSha}…`}
+            </span>
+            <span style={{ fontSize: 11.5, color: 'var(--hg-text-muted)' }}>
+              Fetching changed files and hunks on demand
+            </span>
           </div>
-        ) : error ? (
+        ) : isDiffError ? (
           <div
             role="alert"
             style={{
               margin: 16,
-              padding: '12px 14px',
+              padding: 16,
               borderRadius: 6,
               background: 'var(--hg-rose-soft)',
               border: '1px solid rgba(251, 113, 133, 0.35)',
               color: '#fecdd3',
-              fontSize: 12.5,
               display: 'flex',
+              flexDirection: 'column',
               alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12
+              textAlign: 'center',
+              gap: 10
             }}
           >
-            <span>{error}</span>
-            {onRetry && (
+            <div style={{ fontWeight: 600, fontSize: 12.5 }}>
+              Unable to load diff for <span className="mono">{commit.shortSha}</span>
+            </div>
+            <div style={{ fontSize: 12, maxWidth: 520, lineHeight: 1.5 }}>
+              {effectiveError}
+            </div>
+            {handleRetry && (
               <button
                 type="button"
-                className="hg-pill-btn danger"
-                style={{ height: 26, fontSize: 11.5, flexShrink: 0 }}
-                onClick={onRetry}
+                className="hg-pill-btn active"
+                style={{ height: 28, padding: '0 12px', fontSize: 11.5 }}
+                onClick={handleRetry}
               >
                 Retry
               </button>
@@ -274,7 +307,9 @@ export function DiffViewer({
           </div>
         ) : visibleFiles.length === 0 ? (
           <div style={{ padding: 24, color: 'var(--hg-text-muted)', textAlign: 'center' }}>
-            No changed files match the active filter.
+            {hasActiveFilter
+              ? 'No changed files match the active filter.'
+              : 'No changed files in this commit.'}
           </div>
         ) : (
           visibleFiles.map((file) => {

@@ -31,10 +31,21 @@ export interface RunGitOptions {
 }
 
 export class DiffLoadError extends Error {
-  constructor(message: string) {
+  statusCode?: number;
+
+  constructor(message: string, statusCode?: number) {
     super(message);
     this.name = 'DiffLoadError';
+    this.statusCode = statusCode;
   }
+}
+
+export interface LoadCommitDiffOptions {
+  repoPath?: string;
+  demo?: boolean;
+  sha: string;
+  maxDiffBytes?: number;
+  signal?: AbortSignal;
 }
 
 export interface LoadRepoSnapshotOptions {
@@ -729,6 +740,53 @@ async function loadBranchRangeDiff(
   }
 }
 
+const VALID_COMMIT_SHA_RE = /^[0-9a-f]{4,40}$/i;
+
+export async function loadCommitDiff(options: LoadCommitDiffOptions): Promise<DiffFile[]> {
+  const { signal } = options;
+  throwIfAborted(signal);
+  const sha = options.sha.trim();
+  if (!VALID_COMMIT_SHA_RE.test(sha)) {
+    throw new DiffLoadError(`Invalid commit SHA: "${options.sha}"`, 400);
+  }
+
+  if (options.demo) {
+    const commit = DEMO_REPOS[0].commits.find(
+      (c) => c.sha === sha || c.shortSha === sha || c.sha.startsWith(sha)
+    );
+    if (!commit) {
+      throw new DiffLoadError(`Commit not found: ${sha}`, 404);
+    }
+    return commit.files;
+  }
+
+  const targetDir = options.repoPath ?? process.cwd();
+  const maxDiffBytes = resolveMaxDiffBytes(options.maxDiffBytes);
+
+  let root: string;
+  try {
+    root = await runGit(targetDir, ['rev-parse', '--show-toplevel'], signal);
+  } catch (err) {
+    if (signal?.aborted) throw createAbortError(signal);
+    throw new DiffLoadError(`Not a Git repository: ${targetDir}`, 400);
+  }
+
+  try {
+    await runGit(root, ['rev-parse', '--verify', `${sha}^{commit}`], signal);
+  } catch (err) {
+    if (signal?.aborted) throw createAbortError(signal);
+    throw new DiffLoadError(`Commit not found: ${sha}`, 404);
+  }
+
+  const rawPatch = await runGitStreaming(
+    root,
+    ['show', '--cc', '--unified=3', '--no-color', '--no-ext-diff', '--format=', sha],
+    maxDiffBytes,
+    signal
+  );
+  return parseUnifiedDiff(rawPatch);
+}
+
 function normalizeNumstatPath(rawPath: string): string {
   const braceRename = rawPath.replace(/\{[^{}]* => ([^{}]*)\}/g, '$1');
   if (braceRename !== rawPath) {
@@ -1032,7 +1090,11 @@ async function runPrGateChecks(
   return results;
 }
 
-function parseCommitMetadataLine(line: string, rawPatch: string): CommitNode {
+function parseCommitMetadataLine(
+  line: string,
+  rawPatch: string,
+  diffStatus?: CommitNode['diffStatus']
+): CommitNode {
   const [sha, parentsRaw, author, email, timestamp, relativeTime, subject, refsRaw] =
     line.split('\x1f');
   const parents = parentsRaw ? parentsRaw.split(' ').filter(Boolean) : [];
@@ -1055,7 +1117,8 @@ function parseCommitMetadataLine(line: string, rawPatch: string): CommitNode {
     signed: false,
     files,
     totalAdditions,
-    totalDeletions
+    totalDeletions,
+    ...(diffStatus ? { diffStatus } : {})
   };
 }
 
@@ -1186,8 +1249,9 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
   const commits: CommitNode[] = logOut
     ? logOut.split(/\r?\n/).filter(Boolean).map((line, index) => {
         const sha = line.split('\x1f')[0];
-        const rawPatch = index < 5 ? (patchBySha.get(sha) ?? '') : '';
-        return parseCommitMetadataLine(line, rawPatch);
+        const isLoaded = needCommitPatches && index < 5;
+        const rawPatch = isLoaded ? (patchBySha.get(sha) ?? '') : '';
+        return parseCommitMetadataLine(line, rawPatch, isLoaded ? 'loaded' : 'unloaded');
       })
     : [];
 
@@ -1224,10 +1288,11 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
           ...commits[existingIdx],
           files,
           totalAdditions: files.reduce((s, f) => s + f.additions, 0),
-          totalDeletions: files.reduce((s, f) => s + f.deletions, 0)
+          totalDeletions: files.reduce((s, f) => s + f.deletions, 0),
+          diffStatus: 'loaded'
         };
       } else if (metaLine) {
-        commits.push(parseCommitMetadataLine(metaLine, rawPatch));
+        commits.push(parseCommitMetadataLine(metaLine, rawPatch, 'loaded'));
       }
     }
   }
@@ -1245,7 +1310,8 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
     signed: false,
     files: [],
     totalAdditions: 0,
-    totalDeletions: 0
+    totalDeletions: 0,
+    diffStatus: 'loaded'
   };
 
   const resolvedBaseRef = options.base ?? defaultBranch;

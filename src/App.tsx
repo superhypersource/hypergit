@@ -1,7 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEMO_REPOS } from './core/demoRepo';
 import { analyzeSecretRisk, evaluatePrReview } from './core/engine';
-import { connectGitHubRepo, fetchGitHubCommitDetail } from './core/gitBrowserConnector';
+import {
+  connectGitHubRepo,
+  fetchGitHubCommitDiff,
+  type RepoDiffLoader
+} from './core/gitBrowserConnector';
 import type { CommitNode, HyperActionName, RepoSnapshot } from './core/types';
 import { BranchGraph } from './components/BranchGraph';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
@@ -37,6 +41,7 @@ const EMPTY_COMMIT_PLACEHOLDER: CommitNode = {
   files: [],
   totalAdditions: 0,
   totalDeletions: 0,
+  diffStatus: 'loaded',
   detailsLoaded: true
 };
 
@@ -60,8 +65,10 @@ export function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [mcpAction, setMcpAction] = useState<HyperActionName>('inspect_repo');
   const [secretRemediated, setSecretRemediated] = useState(false);
+  const [diffRetryNonce, setDiffRetryNonce] = useState(0);
+  const repoLoadersRef = useRef<Map<string, RepoDiffLoader>>(new Map());
+  const diffRequestIdRef = useRef(0);
   const [hydratingRepoId, setHydratingRepoId] = useState<string | null>(null);
-  const [loadingCommitKey, setLoadingCommitKey] = useState<string | null>(null);
   const [hydrationError, setHydrationError] = useState<{ key: string; message: string } | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [ghToken, setGhToken] = useState<string | undefined>(undefined);
@@ -78,24 +85,50 @@ export function App() {
     [allRepos]
   );
 
-  const handleRepoConnected = useCallback((connectedList: RepoSnapshot[], token?: string) => {
-    if (connectedList.length === 0) return;
-    if (connectedList[0].id.startsWith('gh:')) {
-      setGhToken(token);
-    }
-    const ids = new Set(connectedList.map((r) => r.id));
-    setCustomRepos((prev) => [...connectedList, ...prev.filter((r) => !ids.has(r.id))]);
-    const primary = connectedList[0];
-    setRepoId(primary.id);
-    setSelectedSha(primary.commits[0]?.sha ?? '');
-    setSelectedFile(null);
-    setSecretRemediated(false);
-    setHydratingRepoId(null);
-    setLoadingCommitKey(null);
-    setHydrationError(null);
-    setTuiMode(false);
-    setView('workbench');
-  }, []);
+  const handleRepoConnected = useCallback(
+    (connectedList: RepoSnapshot[], loaders?: Record<string, RepoDiffLoader>, token?: string) => {
+      if (connectedList.length === 0) return;
+      if (connectedList[0].id.startsWith('gh:')) {
+        setGhToken(token);
+      }
+      if (loaders) {
+        for (const [id, loader] of Object.entries(loaders)) {
+          repoLoadersRef.current.set(id, loader);
+        }
+      }
+      const ids = new Set(connectedList.map((r) => r.id));
+      setCustomRepos((prev) => [...connectedList, ...prev.filter((r) => !ids.has(r.id))]);
+      const primary = connectedList[0];
+      setRepoId(primary.id);
+      setSelectedSha(primary.commits[0]?.sha ?? '');
+      setSelectedFile(null);
+      setSecretRemediated(false);
+      setHydratingRepoId(null);
+      setHydrationError(null);
+      setTuiMode(false);
+      setView('workbench');
+    },
+    []
+  );
+
+  const updateCommitInRepo = useCallback(
+    (targetRepoId: string, targetSha: string, updater: (commit: CommitNode) => CommitNode) => {
+      setCustomRepos((prev) =>
+        prev.map((r) => {
+          if (r.id !== targetRepoId) return r;
+          let changed = false;
+          const nextCommits = r.commits.map((c) => {
+            if (c.sha !== targetSha) return c;
+            const updated = updater(c);
+            if (updated !== c) changed = true;
+            return updated;
+          });
+          return changed ? { ...r, commits: nextCommits } : r;
+        })
+      );
+    },
+    []
+  );
 
   const selectedCommit = useMemo(
     () => repo.commits.find((c) => c.sha === selectedSha) ?? repo.commits[0] ?? EMPTY_COMMIT_PLACEHOLDER,
@@ -121,7 +154,6 @@ export function App() {
     selectedCommit.sha === headCommit.sha ? headCommit : selectedCommit;
 
   const repoErrorKey = `repo:${repo.id}`;
-  const activeCommitKey = `commit:${repo.id}@${effectiveSelectedCommit.sha}`;
 
   // Hydrate an unloaded GitHub organization repository on first selection
   useEffect(() => {
@@ -133,6 +165,9 @@ export function App() {
 
     void connectGitHubRepo(repo.fullName, ghToken)
       .then((hydrated) => {
+        repoLoadersRef.current.set(hydrated.id, (sha, signal) =>
+          fetchGitHubCommitDiff(hydrated.fullName, sha, ghToken, signal)
+        );
         setCustomRepos((prev) =>
           prev.map((item) =>
             item.id === repo.id || item.fullName.toLowerCase() === hydrated.fullName.toLowerCase()
@@ -161,71 +196,6 @@ export function App() {
     };
   }, [ghToken, hydrationError?.key, repo.fullName, repo.hydrated, repo.id, repoErrorKey, retryNonce]);
 
-  // Hydrate non-HEAD GitHub commit diffs on demand when selected
-  useEffect(() => {
-    if (!repo.id.startsWith('gh:') || repo.hydrated === false) return;
-    if (!selectedCommit.sha || selectedCommit.detailsLoaded !== false) {
-      setLoadingCommitKey(null);
-      return;
-    }
-    const commitKey = `commit:${repo.id}@${selectedCommit.sha}`;
-    if (hydrationError?.key === commitKey) return;
-
-    let cancelled = false;
-    const targetRepoId = repo.id;
-    const targetSha = selectedCommit.sha;
-    setLoadingCommitKey(commitKey);
-
-    void fetchGitHubCommitDetail(repo.fullName, targetSha, ghToken)
-      .then((detail) => {
-        setCustomRepos((prev) =>
-          prev.map((item) => {
-            if (item.id !== targetRepoId) return item;
-            return {
-              ...item,
-              commits: item.commits.map((c) =>
-                c.sha === targetSha
-                  ? {
-                      ...c,
-                      files: detail.files,
-                      totalAdditions: detail.totalAdditions,
-                      totalDeletions: detail.totalDeletions,
-                      detailsLoaded: true
-                    }
-                  : c
-              )
-            };
-          })
-        );
-        if (!cancelled) {
-          setLoadingCommitKey((curr) => (curr === commitKey ? null : curr));
-          setHydrationError((curr) => (curr?.key === commitKey ? null : curr));
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setLoadingCommitKey((curr) => (curr === commitKey ? null : curr));
-          setHydrationError({
-            key: commitKey,
-            message: (err as Error).message || `Failed to load diff for ${targetSha.slice(0, 7)}.`
-          });
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    ghToken,
-    hydrationError?.key,
-    repo.fullName,
-    repo.hydrated,
-    repo.id,
-    retryNonce,
-    selectedCommit.detailsLoaded,
-    selectedCommit.sha
-  ]);
-
   const handleRetryHydration = useCallback(() => {
     setHydrationError(null);
     setRetryNonce((n) => n + 1);
@@ -235,16 +205,80 @@ export function App() {
     repo.id.startsWith('gh:') &&
     repo.hydrated === false &&
     (hydratingRepoId === repo.id || hydrationError?.key !== repoErrorKey);
-  const isCommitLoading =
-    !isRepoHydrating &&
-    repo.id.startsWith('gh:') &&
-    effectiveSelectedCommit.detailsLoaded === false &&
-    (loadingCommitKey === activeCommitKey || hydrationError?.key !== activeCommitKey);
   const activeRepoError = hydrationError?.key === repoErrorKey ? hydrationError.message : null;
-  const activeDiffError =
-    hydrationError?.key === repoErrorKey || hydrationError?.key === activeCommitKey
-      ? hydrationError.message
-      : null;
+
+  const selectedCommitRef = useRef(effectiveSelectedCommit);
+  selectedCommitRef.current = effectiveSelectedCommit;
+
+  useEffect(() => {
+    const commit = selectedCommitRef.current;
+    if (repo.hydrated === false || !commit.sha || commit.diffStatus !== 'unloaded') return;
+
+    const targetRepoId = repo.id;
+    const targetSha = commit.sha;
+    const loader = repoLoadersRef.current.get(targetRepoId);
+    if (!loader) {
+      updateCommitInRepo(targetRepoId, targetSha, (c) => ({
+        ...c,
+        diffStatus: 'error',
+        diffError: 'No diff loader is available for this repository. Reconnect to fetch diffs.'
+      }));
+      return;
+    }
+
+    const controller = new AbortController();
+    const requestId = ++diffRequestIdRef.current;
+
+    updateCommitInRepo(targetRepoId, targetSha, (c) => ({
+      ...c,
+      diffStatus: 'loading',
+      diffError: undefined
+    }));
+
+    void loader(targetSha, controller.signal)
+      .then((files) => {
+        if (controller.signal.aborted || diffRequestIdRef.current !== requestId) return;
+        const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
+        const totalDeletions = files.reduce((s, f) => s + f.deletions, 0);
+        updateCommitInRepo(targetRepoId, targetSha, (c) => ({
+          ...c,
+          files,
+          totalAdditions,
+          totalDeletions,
+          diffStatus: 'loaded',
+          detailsLoaded: true,
+          diffError: undefined
+        }));
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          return;
+        }
+        if (diffRequestIdRef.current !== requestId) return;
+        const message = err instanceof Error ? err.message : String(err);
+        updateCommitInRepo(targetRepoId, targetSha, (c) => ({
+          ...c,
+          diffStatus: 'error',
+          diffError: message || 'Failed to load commit diff.'
+        }));
+      });
+
+    return () => {
+      controller.abort();
+      updateCommitInRepo(targetRepoId, targetSha, (c) =>
+        c.diffStatus === 'loading' ? { ...c, diffStatus: 'unloaded' } : c
+      );
+    };
+  }, [repo.id, repo.hydrated, effectiveSelectedCommit.sha, diffRetryNonce, updateCommitInRepo]);
+
+  const handleRetryCommitDiff = useCallback(() => {
+    updateCommitInRepo(repo.id, effectiveSelectedCommit.sha, (c) => ({
+      ...c,
+      diffStatus: 'unloaded',
+      diffError: undefined
+    }));
+    setDiffRetryNonce((n) => n + 1);
+  }, [effectiveSelectedCommit.sha, repo.id, updateCommitInRepo]);
 
   const commitSecretReport = useMemo(
     () =>
@@ -797,14 +831,14 @@ export function App() {
                 onInspectSecrets={() => setView('secrets')}
                 onRunCliDiff={() => openActionInMcp('visual_diff')}
                 onOpenPrGate={() => setView('pr')}
-                loading={isRepoHydrating || isCommitLoading}
+                loading={isRepoHydrating}
                 loadingMessage={
                   isRepoHydrating
                     ? `Loading ${repo.fullName} from GitHub…`
-                    : `Loading commit diff for ${effectiveSelectedCommit.shortSha} from GitHub…`
+                    : undefined
                 }
-                error={activeDiffError}
-                onRetry={handleRetryHydration}
+                error={activeRepoError}
+                onRetryDiff={activeRepoError ? handleRetryHydration : handleRetryCommitDiff}
               />
             </div>
           </div>
