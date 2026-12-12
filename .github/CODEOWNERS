@@ -1,0 +1,10 @@
+# Default reviewers by area. Keep this small and current.
+# See https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+* @superhypersource/maintainers
+
+# CI workflows and security-sensitive surfaces require security review.
+/.github/ @superhypersource/maintainers @superhypersource/security
+
+# Open-design assets and tokens.
+/design/ @superhypersource/design

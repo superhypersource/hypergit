@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   verify:
-    uses: superhypersource/.github/.github/workflows/reusable-node-ci-v1.yml@main
+    uses: superhypersource/.github/.github/workflows/reusable-node-ci-v1.yml@c5e7e2ff1748a0e24d6a0954640c892d8ef1eda0 # v1
     with:
       node-version: '22'
       install-command: 'npm ci'
@@ -28,7 +28,7 @@ jobs:
       rust-working-directory: 'rust'
 
   security-hygiene:
-    uses: superhypersource/.github/.github/workflows/reusable-security-hygiene-v1.yml@main
+    uses: superhypersource/.github/.github/workflows/reusable-security-hygiene-v1.yml@c5e7e2ff1748a0e24d6a0954640c892d8ef1eda0 # v1
     with:
       run-npm-audit: true
       npm-audit-level: 'critical'
