@@ -264,7 +264,10 @@ export function createMcpServer(defaults: HypergitMcpDefaults = {}): Server {
 
     const snapshot = await snapshotLoader.load({
       repoPath: effectiveRepoPath,
-      demo: effectiveDemo
+      demo: effectiveDemo,
+      stagedOnly: params.stagedOnly,
+      base: params.base,
+      head: params.head
     });
     const result = executeHyperAction(snapshot, action, params);
 
