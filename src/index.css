@@ -37,6 +37,73 @@ button {
   padding: 0;
 }
 
+/* Global accessible focus-visible rings (WCAG 2.2 SC 2.4.7) */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+summary:focus-visible,
+[tabindex]:not([tabindex='-1']):focus-visible,
+.hg-scroll-region:focus-visible {
+  outline: 2px solid var(--hg-border-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--hg-bg-void), inset 0 0 0 1px var(--hg-bg-void);
+}
+
+.hg-scroll-region:focus-visible,
+.hg-scroll-region[tabindex]:not([tabindex='-1']):focus-visible,
+.hg-graph-row:focus-visible,
+.hg-graph-row[tabindex]:not([tabindex='-1']):focus-visible {
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 3px var(--hg-bg-void);
+}
+
+@supports not selector(:focus-visible) {
+  a:focus,
+  button:focus,
+  input:focus,
+  textarea:focus,
+  select:focus,
+  summary:focus,
+  [tabindex]:not([tabindex='-1']):focus,
+  .hg-scroll-region:focus {
+    outline: 2px solid var(--hg-border-focus);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px var(--hg-bg-void), inset 0 0 0 1px var(--hg-bg-void);
+  }
+
+  .hg-scroll-region:focus,
+  .hg-scroll-region[tabindex]:not([tabindex='-1']):focus,
+  .hg-graph-row:focus,
+  .hg-graph-row[tabindex]:not([tabindex='-1']):focus {
+    outline-offset: -2px;
+    box-shadow: inset 0 0 0 3px var(--hg-bg-void);
+  }
+}
+
+.hg-input {
+  background: var(--hg-bg-void);
+  border: 1px solid var(--hg-border-default);
+  border-radius: var(--hg-radius-sm);
+  color: var(--hg-text-primary);
+  transition: border-color 0.12s ease;
+}
+
+.hg-input:focus-visible {
+  border-color: var(--hg-border-focus);
+}
+
+.hg-input-bare {
+  background: transparent;
+  border: none;
+  border-radius: var(--hg-radius-xs);
+}
+
+.hg-scroll-region {
+  position: relative;
+}
+
 .mono {
   font-family: var(--hg-font-mono);
   font-variant-numeric: tabular-nums;
@@ -159,10 +226,9 @@ button {
   font-family: var(--hg-font-mono);
   color: var(--hg-text-primary);
   max-width: 220px;
-  outline: none;
 }
 
-.hg-repo-select:focus {
+.hg-repo-select:focus-visible {
   border-color: var(--hg-border-focus);
 }
 
@@ -1130,10 +1196,43 @@ button {
 .hg-palette-input {
   flex: 1;
   border: none;
-  outline: none;
+  border-radius: var(--hg-radius-xs);
   background: transparent;
   font-size: 14px;
   color: var(--hg-text-primary);
+}
+
+/* Shortcut Mode Control in Keyboard Map Modal */
+.hg-shortcut-mode-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.hg-shortcut-mode-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: var(--hg-radius-sm);
+  background: var(--hg-bg-void);
+  border: 1px solid var(--hg-border-default);
+  color: var(--hg-text-secondary);
+  text-align: left;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.hg-shortcut-mode-btn:hover {
+  border-color: #36455e;
+  color: var(--hg-text-primary);
+}
+
+.hg-shortcut-mode-btn.active {
+  background: var(--hg-cyan-soft);
+  border-color: var(--hg-cyan);
+  color: var(--hg-cyan);
 }
 
 .hg-palette-list {

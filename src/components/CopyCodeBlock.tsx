@@ -145,7 +145,10 @@ export function CopyCodeBlock({
         {copyButton}
       </div>
       <pre
-        className="hg-pre-terminal hg-copy-block-pre"
+        className="hg-pre-terminal hg-copy-block-pre hg-scroll-region"
+        tabIndex={0}
+        role="region"
+        aria-label={label ?? 'Code block'}
         style={{
           ...(maxHeight ? { maxHeight } : {}),
           ...(fontSize ? { fontSize } : {})
