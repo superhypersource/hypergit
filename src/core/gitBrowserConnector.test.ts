@@ -5,6 +5,7 @@ import {
   clearGitHubConnectorCache,
   connectGitHubOrg,
   connectGitHubRepo,
+  connectLocalBridge,
   connectLocalGitFiles,
   fetchBridgeCommitDiff,
   fetchGitHubCommitDiff
@@ -398,16 +399,23 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
         hunks: []
       }
     ];
-    globalThis.fetch = (async (input) => {
+    const receivedHeaders: Array<Record<string, string>> = [];
+    globalThis.fetch = (async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries((init?.headers ?? {}) as Record<string, string>)) {
+        headers[k.toLowerCase()] = v;
+      }
+      receivedHeaders.push(headers);
       if (url.endsWith('/api/commit/1234abcd')) {
         return new Response(JSON.stringify({ sha: '1234abcd', files: sampleFiles }), { status: 200 });
       }
       return new Response(JSON.stringify({ error: 'Commit not found: badsha' }), { status: 404 });
     }) as typeof fetch;
 
-    const files = await fetchBridgeCommitDiff('http://127.0.0.1:7420/', '1234abcd');
+    const files = await fetchBridgeCommitDiff('http://127.0.0.1:7420/', '1234abcd', undefined, '  my-bridge-token  ');
     assert.deepEqual(files, sampleFiles);
+    assert.equal(receivedHeaders[0]['authorization'], 'Bearer my-bridge-token');
 
     await assert.rejects(
       () => fetchBridgeCommitDiff('http://127.0.0.1:7420', 'badsha'),
@@ -439,5 +447,67 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
     assert.equal(snapshot.commits.length, 1);
     assert.equal(snapshot.commits[0].diffStatus, 'error');
     assert.match(snapshot.commits[0].diffError ?? '', /hypergit bridge/i);
+  });
+});
+
+describe('connectLocalBridge authentication', () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it('sends Authorization Bearer header when token is provided and omits it when empty', async () => {
+    const receivedHeaders: Array<Record<string, string>> = [];
+    globalThis.fetch = (async (_input, init) => {
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries((init?.headers ?? {}) as Record<string, string>)) {
+        headers[k.toLowerCase()] = v;
+      }
+      receivedHeaders.push(headers);
+      return new Response(
+        JSON.stringify({
+          id: 'repo',
+          org: 'local',
+          name: 'demo',
+          fullName: 'local/demo',
+          defaultBranch: 'main',
+          headBranch: 'main',
+          headSha: 'abc1234',
+          license: 'MIT',
+          dirtyCount: 0,
+          workingTree: [],
+          branches: [],
+          commits: [],
+          pr: { number: 1, title: 'Local', baseRef: 'main', headRef: 'main', author: 'dev', summary: '', comments: [] }
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const withToken = await connectLocalBridge('http://127.0.0.1:7420/', '  my-bridge-token  ');
+    assert.equal(withToken.id, 'bridge:local/demo');
+    assert.equal(receivedHeaders[0]['authorization'], 'Bearer my-bridge-token');
+
+    await connectLocalBridge('http://127.0.0.1:7420', '   ');
+    assert.equal(receivedHeaders[1]['authorization'], undefined);
+  });
+
+  it('throws actionable errors on HTTP 401 and HTTP 403 responses', async () => {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 })) as typeof fetch;
+
+    await assert.rejects(
+      () => connectLocalBridge('http://127.0.0.1:7420'),
+      /HTTP 401.*bearer token/i
+    );
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 })) as typeof fetch;
+
+    await assert.rejects(
+      () => connectLocalBridge('http://127.0.0.1:7420', 'my-bridge-token'),
+      /HTTP 403.*--allow-origin/i
+    );
   });
 });

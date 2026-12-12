@@ -3,7 +3,15 @@ export type HyperActionName =
   | 'visual_diff'
   | 'branch_graph'
   | 'pr_review'
-  | 'secret_check';
+  | 'secret_check'
+  | 'stage'
+  | 'unstage'
+  | 'commit'
+  | 'branch';
+
+export type HyperWriteActionName = 'stage' | 'unstage' | 'commit' | 'branch';
+
+export type BranchOperation = 'list' | 'create' | 'checkout' | 'delete';
 
 export type SecretSeverity = 'CRITICAL' | 'HIGH' | 'WARN';
 
@@ -176,8 +184,45 @@ export interface RepoSnapshot {
   hydrated?: boolean;
   stagedFiles?: DiffFile[];
   prRangeFiles?: DiffFile[];
+  requestedRev?: { rev: string; sha: string };
   checkResults?: Partial<Record<'gate-ts' | 'gate-rust', Omit<PrGateCheck, 'id' | 'label'>>>;
 }
+
+export interface StageActionResult {
+  ok: boolean;
+  operation: 'stage' | 'unstage';
+  paths: string[];
+  all?: boolean;
+  stagedFiles: WorkingTreeEntry[];
+  workingTree: WorkingTreeEntry[];
+  message: string;
+  error?: string;
+}
+
+export interface CommitActionResult {
+  ok: boolean;
+  committed: boolean;
+  sha?: string;
+  shortSha?: string;
+  branch: string;
+  commitMessage: string;
+  secretReport: SecretScanReport;
+  message: string;
+  error?: string;
+}
+
+export interface BranchActionResult {
+  ok: boolean;
+  operation: BranchOperation;
+  branch?: string;
+  headBranch: string;
+  headSha: string;
+  branches: BranchRef[];
+  message: string;
+  error?: string;
+}
+
+export type WriteActionResult = StageActionResult | CommitActionResult | BranchActionResult;
 
 export interface ActionParams {
   rev?: string;
@@ -187,6 +232,14 @@ export interface ActionParams {
   head?: string;
   stagedOnly?: boolean;
   snippet?: string;
+  paths?: string[];
+  all?: boolean;
+  message?: string;
+  branchName?: string;
+  branchOperation?: BranchOperation;
+  checkout?: boolean;
+  startPoint?: string;
+  writeResult?: WriteActionResult;
 }
 
 export interface HyperActionResult {
