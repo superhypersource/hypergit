@@ -1,5 +1,6 @@
+import { memo, useMemo } from 'react';
 import { GRAPH_COLORS, analyzeSecretRisk, computeGraphLanes } from '../core/engine';
-import type { BranchRef, CommitNode } from '../core/types';
+import type { BranchRef, CommitNode, SecretScanReport } from '../core/types';
 import { BranchIcon } from './Icons';
 import { Badge, Button, Panel } from './ui';
 
@@ -18,7 +19,7 @@ interface BranchGraphProps {
 const LANE_WIDTH = 16;
 const ROW_HEIGHT = 56;
 
-export function BranchGraph({
+export const BranchGraph = memo(function BranchGraph({
   commits,
   branches,
   headSha,
@@ -29,9 +30,24 @@ export function BranchGraph({
   error = null,
   onRetry
 }: BranchGraphProps) {
-  const rows = computeGraphLanes(commits);
-  const maxLaneCount = Math.max(2, ...rows.map((r) => r.maxLanes));
-  const svgWidth = maxLaneCount * LANE_WIDTH + 10;
+  const { rows, maxLaneCount, svgWidth } = useMemo(() => {
+    const computedRows = computeGraphLanes(commits);
+    const computedMaxLaneCount = Math.max(2, ...computedRows.map((r) => r.maxLanes));
+    const computedSvgWidth = computedMaxLaneCount * LANE_WIDTH + 10;
+    return {
+      rows: computedRows,
+      maxLaneCount: computedMaxLaneCount,
+      svgWidth: computedSvgWidth
+    };
+  }, [commits]);
+
+  const secretScansBySha = useMemo(() => {
+    const map = new Map<string, SecretScanReport>();
+    for (const commit of commits) {
+      map.set(commit.sha, analyzeSecretRisk(commit.files, { commitSha: commit.shortSha }));
+    }
+    return map;
+  }, [commits]);
 
   return (
     <Panel variant="pane">
@@ -129,7 +145,7 @@ export function BranchGraph({
           const isSelected = row.commit.sha === selectedSha;
           const isHead = row.commit.sha === headSha;
           const nodeColor = GRAPH_COLORS[row.colorIndex];
-          const secretScan = analyzeSecretRisk(row.commit.files, { commitSha: row.commit.shortSha });
+          const secretScan = secretScansBySha.get(row.commit.sha);
           const cx = row.lane * LANE_WIDTH + 12;
           const cy = ROW_HEIGHT / 2;
 
@@ -240,10 +256,11 @@ export function BranchGraph({
                   <span className="mono" style={{ color: 'var(--hg-rose)' }}>
                     -{row.commit.totalDeletions}
                   </span>
-                  {!secretScan.passed && (
+                  {secretScan && !secretScan.passed && (
                     <Badge
                       variant="rose"
                       pill
+                      className="hg-badge-count alert"
                       title={`${secretScan.criticalCount + secretScan.highCount} secret alert(s)`}
                     >
                       !secret
@@ -265,4 +282,4 @@ export function BranchGraph({
       </div>
     </Panel>
   );
-}
+});
