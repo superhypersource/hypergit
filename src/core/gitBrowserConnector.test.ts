@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import { deflateSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
   clearGitHubCache,
   clearGitHubConnectorCache,
   connectGitHubOrg,
-  connectGitHubRepo
+  connectGitHubRepo,
+  connectLocalGitFiles,
+  readDirectoryPickerGitEntries,
+  type LocalFileEntry
 } from './gitBrowserConnector.js';
 
 interface RecordedCall {
@@ -304,5 +308,209 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
     await connectGitHubRepo('superhypersource/repo-21');
     const repo21Retry = calls.slice(115);
     assert.ok(repo21Retry.every((c) => Boolean(c.headers['if-none-match'])));
+  });
+});
+
+function makeGitObjectEntry(sha: string, type: 'commit' | 'tree' | 'blob', body: Uint8Array): LocalFileEntry {
+  const header = new TextEncoder().encode(`${type} ${body.length}\0`);
+  const full = new Uint8Array(header.length + body.length);
+  full.set(header, 0);
+  full.set(body, header.length);
+  const compressed = new Uint8Array(deflateSync(full));
+  return {
+    path: `.git/objects/${sha.slice(0, 2)}/${sha.slice(2)}`,
+    readBytes: async () => compressed
+  };
+}
+
+function encodeTreeBody(items: Array<{ mode: string; name: string; sha: string }>): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  const enc = new TextEncoder();
+  for (const item of items) {
+    const prefix = enc.encode(`${item.mode} ${item.name}\0`);
+    const shaBytes = new Uint8Array(20);
+    for (let i = 0; i < 20; i++) {
+      shaBytes[i] = parseInt(item.sha.slice(i * 2, i * 2 + 2), 16);
+    }
+    const entry = new Uint8Array(prefix.length + 20);
+    entry.set(prefix, 0);
+    entry.set(shaBytes, prefix.length);
+    chunks.push(entry);
+  }
+  const totalLen = chunks.reduce((s, c) => s + c.length, 0);
+  const merged = new Uint8Array(totalLen);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return merged;
+}
+
+function makeCommitEntry(commitSha: string, treeSha: string): LocalFileEntry {
+  const body = new TextEncoder().encode(
+    `tree ${treeSha}\nauthor Dev <dev@example.com> 1700000000 +0000\ncommitter Dev <dev@example.com> 1700000000 +0000\n\ntest commit\n`
+  );
+  return makeGitObjectEntry(commitSha, 'commit', body);
+}
+
+function makeHeadEntries(commitSha: string): LocalFileEntry[] {
+  const enc = new TextEncoder();
+  return [
+    { path: '.git/HEAD', readBytes: async () => enc.encode('ref: refs/heads/main\n') },
+    { path: '.git/refs/heads/main', readBytes: async () => enc.encode(`${commitSha}\n`) }
+  ];
+}
+
+function makeMockDirHandle(
+  name: string,
+  children: Record<string, FileSystemHandle>
+): FileSystemDirectoryHandle {
+  return {
+    kind: 'directory',
+    name,
+    async getDirectoryHandle(childName: string) {
+      const found = children[childName];
+      if (!found || found.kind !== 'directory') throw new Error('NotFoundError');
+      return found as FileSystemDirectoryHandle;
+    },
+    async *entries() {
+      for (const [k, v] of Object.entries(children)) {
+        yield [k, v] as [string, FileSystemHandle];
+      }
+    }
+  } as unknown as FileSystemDirectoryHandle;
+}
+
+function makeMockFileHandle(name: string, content = 'x'): FileSystemFileHandle {
+  const bytes = new TextEncoder().encode(content);
+  return {
+    kind: 'file',
+    name,
+    async getFile() {
+      return {
+        async arrayBuffer() {
+          return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        }
+      };
+    }
+  } as unknown as FileSystemFileHandle;
+}
+
+describe('gitBrowserConnector bounded local .git traversals', () => {
+  it('terminates cleanly on cyclic Git tree SHAs and emits a truncation notice', async () => {
+    const commitSha = '1'.repeat(40);
+    const treeASha = 'a'.repeat(40);
+    const treeBSha = 'b'.repeat(40);
+    const blobSha = 'c'.repeat(40);
+
+    const entries: LocalFileEntry[] = [
+      ...makeHeadEntries(commitSha),
+      makeCommitEntry(commitSha, treeASha),
+      makeGitObjectEntry(blobSha, 'blob', new TextEncoder().encode('hello\n')),
+      makeGitObjectEntry(
+        treeASha,
+        'tree',
+        encodeTreeBody([
+          { mode: '100644', name: 'root.txt', sha: blobSha },
+          { mode: '40000', name: 'sub', sha: treeBSha }
+        ])
+      ),
+      makeGitObjectEntry(
+        treeBSha,
+        'tree',
+        encodeTreeBody([{ mode: '40000', name: 'loop', sha: treeASha }])
+      )
+    ];
+
+    let notice = '';
+    const snapshot = await connectLocalGitFiles(entries, 'cyclic-repo', {
+      onTruncated: (msg) => {
+        notice = msg;
+      }
+    });
+
+    assert.equal(snapshot.commits.length, 1);
+    assert.ok(snapshot.truncationNotice);
+    assert.match(snapshot.truncationNotice, /cyclic Git tree SHA/i);
+    assert.equal(notice, snapshot.truncationNotice);
+  });
+
+  it('caps deep Git trees and oversized tree entry counts cleanly', async () => {
+    const commitSha = '2'.repeat(40);
+    const blobSha = 'd'.repeat(40);
+    const depthCount = 12;
+    const treeShas = Array.from({ length: depthCount }, (_, i) =>
+      `${(i + 1).toString(16).padStart(40, '0')}`
+    );
+
+    const entries: LocalFileEntry[] = [
+      ...makeHeadEntries(commitSha),
+      makeCommitEntry(commitSha, treeShas[0]),
+      makeGitObjectEntry(blobSha, 'blob', new TextEncoder().encode('leaf\n'))
+    ];
+
+    for (let i = 0; i < depthCount; i++) {
+      const items =
+        i < depthCount - 1
+          ? [
+              { mode: '100644', name: `f${i}.txt`, sha: blobSha },
+              { mode: '40000', name: `d${i}`, sha: treeShas[i + 1] }
+            ]
+          : [{ mode: '100644', name: 'deepest.txt', sha: blobSha }];
+      entries.push(makeGitObjectEntry(treeShas[i], 'tree', encodeTreeBody(items)));
+    }
+
+    const deepSnap = await connectLocalGitFiles(entries, 'deep-repo', { maxTreeDepth: 4 });
+    assert.ok(deepSnap.truncationNotice);
+    assert.match(deepSnap.truncationNotice, /tree depth limit \(4\)/i);
+
+    const entryCapSnap = await connectLocalGitFiles(entries, 'entry-cap-repo', { maxTreeEntries: 2 });
+    assert.ok(entryCapSnap.truncationNotice);
+    assert.match(entryCapSnap.truncationNotice, /tree entry limit \(2\)/i);
+  });
+
+  it('caps deep and oversized .git directory picker walks cleanly', async () => {
+    // Build a deeply nested .git/d0/d1/.../d10/leaf
+    let currentDir = makeMockDirHandle('d10', { 'leaf.txt': makeMockFileHandle('leaf.txt') });
+    for (let i = 9; i >= 0; i--) {
+      currentDir = makeMockDirHandle(`d${i}`, { [`d${i + 1}`]: currentDir });
+    }
+    const deepRoot = makeMockDirHandle('repo', {
+      '.git': makeMockDirHandle('.git', {
+        HEAD: makeMockFileHandle('HEAD', 'ref: refs/heads/main\n'),
+        d0: currentDir
+      })
+    });
+
+    let deepNotice = '';
+    const deepEntries = await readDirectoryPickerGitEntries(deepRoot, {
+      maxGitWalkDepth: 3,
+      onTruncated: (msg) => {
+        deepNotice = msg;
+      }
+    });
+    assert.ok(deepEntries.some((e) => e.path === '.git/HEAD'));
+    assert.ok(!deepEntries.some((e) => e.path.includes('leaf.txt')));
+    assert.match(deepNotice, /walk depth limit \(3\)/i);
+
+    // Build an oversized .git folder with 25 files, capped at 5
+    const manyFiles: Record<string, FileSystemHandle> = {};
+    for (let i = 0; i < 25; i++) {
+      manyFiles[`file-${i}`] = makeMockFileHandle(`file-${i}`);
+    }
+    const wideRoot = makeMockDirHandle('wide-repo', {
+      '.git': makeMockDirHandle('.git', manyFiles)
+    });
+
+    let wideNotice = '';
+    const wideEntries = await readDirectoryPickerGitEntries(wideRoot, {
+      maxGitFiles: 5,
+      onTruncated: (msg) => {
+        wideNotice = msg;
+      }
+    });
+    assert.equal(wideEntries.length, 5);
+    assert.match(wideNotice, /file count limit \(5\)/i);
   });
 });

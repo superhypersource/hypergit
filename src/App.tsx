@@ -65,6 +65,8 @@ export function App() {
   const [hydrationError, setHydrationError] = useState<{ key: string; message: string } | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [ghToken, setGhToken] = useState<string | undefined>(undefined);
+  const [bridgeUrl, setBridgeUrl] = useState<string | null>(null);
+  const [bridgeStatus, setBridgeStatus] = useState<'disconnected' | 'live' | 'error'>('disconnected');
 
   const handleSelectRepo = useCallback(
     (nextId: string) => {
@@ -78,24 +80,68 @@ export function App() {
     [allRepos]
   );
 
-  const handleRepoConnected = useCallback((connectedList: RepoSnapshot[], token?: string) => {
-    if (connectedList.length === 0) return;
-    if (connectedList[0].id.startsWith('gh:')) {
-      setGhToken(token);
-    }
-    const ids = new Set(connectedList.map((r) => r.id));
-    setCustomRepos((prev) => [...connectedList, ...prev.filter((r) => !ids.has(r.id))]);
-    const primary = connectedList[0];
-    setRepoId(primary.id);
-    setSelectedSha(primary.commits[0]?.sha ?? '');
-    setSelectedFile(null);
-    setSecretRemediated(false);
-    setHydratingRepoId(null);
-    setLoadingCommitKey(null);
-    setHydrationError(null);
-    setTuiMode(false);
-    setView('workbench');
-  }, []);
+  const handleRepoConnected = useCallback(
+    (connectedList: RepoSnapshot[], token?: string, connectedBridgeUrl?: string) => {
+      if (connectedList.length === 0) return;
+      if (connectedList[0].id.startsWith('gh:')) {
+        setGhToken(token);
+      }
+      if (connectedBridgeUrl) {
+        setBridgeUrl(connectedBridgeUrl);
+        setBridgeStatus('live');
+      }
+      const ids = new Set(connectedList.map((r) => r.id));
+      setCustomRepos((prev) => [...connectedList, ...prev.filter((r) => !ids.has(r.id))]);
+      const primary = connectedList[0];
+      setRepoId(primary.id);
+      setSelectedSha(primary.commits[0]?.sha ?? '');
+      setSelectedFile(null);
+      setSecretRemediated(false);
+      setHydratingRepoId(null);
+      setLoadingCommitKey(null);
+      setHydrationError(null);
+      setTuiMode(false);
+      setView('workbench');
+    },
+    []
+  );
+
+  const activeBridgeUrl = bridgeUrl && repo.id.startsWith('bridge:') ? bridgeUrl : null;
+
+  useEffect(() => {
+    if (!activeBridgeUrl) return;
+    let cancelled = false;
+    const probe = async () => {
+      try {
+        const res = await fetch(`${activeBridgeUrl}/api/health`);
+        if (!cancelled) {
+          setBridgeStatus(res.ok ? 'live' : 'error');
+        }
+      } catch {
+        if (!cancelled) {
+          setBridgeStatus('error');
+        }
+      }
+    };
+    void probe();
+    const timer = window.setInterval(() => {
+      void probe();
+    }, 15_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeBridgeUrl]);
+
+  const handleUpdateRepoCheckResults = useCallback(
+    (checkResults: RepoSnapshot['checkResults']) => {
+      if (!checkResults) return;
+      setCustomRepos((prev) =>
+        prev.map((item) => (item.id === repo.id ? { ...item, checkResults } : item))
+      );
+    },
+    [repo.id]
+  );
 
   const selectedCommit = useMemo(
     () => repo.commits.find((c) => c.sha === selectedSha) ?? repo.commits[0] ?? EMPTY_COMMIT_PLACEHOLDER,
@@ -608,9 +654,33 @@ export function App() {
           <span>·</span>
           <span>dirty:{repo.dirtyCount}</span>
           <span>·</span>
-          <span className="hg-mcp-ready-pill">
-            <span className="hg-mcp-dot" aria-hidden="true" />
-            MCP:ready
+          <span
+            className="hg-mcp-ready-pill"
+            title={
+              activeBridgeUrl && bridgeStatus === 'live'
+                ? `Connected to live local bridge at ${activeBridgeUrl}`
+                : activeBridgeUrl && bridgeStatus === 'error'
+                  ? `Bridge unreachable at ${activeBridgeUrl} — using local fallback`
+                  : 'Running local in-browser simulation (connect Local CLI Bridge for live execution)'
+            }
+          >
+            <span
+              className="hg-mcp-dot"
+              aria-hidden="true"
+              style={{
+                background:
+                  activeBridgeUrl && bridgeStatus === 'live'
+                    ? 'var(--hg-emerald)'
+                    : activeBridgeUrl && bridgeStatus === 'error'
+                      ? 'var(--hg-rose)'
+                      : 'var(--hg-text-muted)'
+              }}
+            />
+            {activeBridgeUrl && bridgeStatus === 'live'
+              ? 'Bridge:live'
+              : activeBridgeUrl && bridgeStatus === 'error'
+                ? 'Bridge:error'
+                : 'Local:sim'}
           </span>
         </div>
       </nav>
@@ -804,6 +874,9 @@ export function App() {
             secretRemediated={secretRemediated}
             onToggleSecretRemediation={() => setSecretRemediated((v) => !v)}
             onRunCliPrReview={() => openActionInMcp('pr_review')}
+            bridgeUrl={activeBridgeUrl}
+            onBridgeStatusChange={setBridgeStatus}
+            onUpdateCheckResults={handleUpdateRepoCheckResults}
           />
         ) : view === 'secrets' ? (
           <SecretCheckView
@@ -816,6 +889,8 @@ export function App() {
             selectedAction={mcpAction}
             onSelectAction={setMcpAction}
             selectedSha={effectiveSelectedCommit.sha}
+            bridgeUrl={activeBridgeUrl}
+            onBridgeStatusChange={setBridgeStatus}
           />
         )}
       </main>

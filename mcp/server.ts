@@ -3,7 +3,20 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { executeHyperAction } from '../src/core/engine.js';
 import type { ActionParams, HyperActionName } from '../src/core/types.js';
-import { createSnapshotLoader } from '../cli/gitLoader.js';
+import { createSnapshotLoader, type SnapshotLoader } from '../cli/gitLoader.js';
+
+export const DEFAULT_MCP_MAX_CONCURRENT_CALLS = 4;
+export const DEFAULT_MCP_CALL_TIMEOUT_MS = 15_000;
+
+export interface McpServerOptions {
+  repoPath?: string;
+  demo?: boolean;
+  maxConcurrentCalls?: number;
+  callTimeoutMs?: number;
+  input?: NodeJS.ReadableStream;
+  output?: NodeJS.WritableStream;
+  snapshotLoader?: SnapshotLoader;
+}
 
 interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -52,7 +65,8 @@ export const MCP_TOOL_DEFINITIONS = [
       type: 'object',
       properties: {
         base: { type: 'string', description: 'Base branch ref.' },
-        head: { type: 'string', description: 'Head branch ref.' }
+        head: { type: 'string', description: 'Head branch ref.' },
+        verify: { type: 'boolean', description: 'Run bounded TypeScript and Rust verification gates.' }
       }
     }
   },
@@ -78,13 +92,24 @@ const TOOL_TO_ACTION: Record<string, HyperActionName> = {
   hypergit_secret_check: 'secret_check'
 };
 
-function sendMessage(msg: unknown): void {
-  process.stdout.write(`${JSON.stringify(msg)}\n`);
-}
+export function startMcpServer(defaults: McpServerOptions = {}): void {
+  const snapshotLoader = defaults.snapshotLoader ?? createSnapshotLoader();
+  const maxConcurrentCalls = Math.max(
+    1,
+    Math.floor(defaults.maxConcurrentCalls ?? DEFAULT_MCP_MAX_CONCURRENT_CALLS)
+  );
+  const callTimeoutMs = Math.max(
+    1,
+    Math.floor(defaults.callTimeoutMs ?? DEFAULT_MCP_CALL_TIMEOUT_MS)
+  );
+  const input = defaults.input ?? process.stdin;
+  const output = defaults.output ?? process.stdout;
+  const sendMessage = (msg: unknown): void => {
+    output.write(`${JSON.stringify(msg)}\n`);
+  };
 
-export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } = {}): void {
-  const snapshotLoader = createSnapshotLoader();
-  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  let inFlightCalls = 0;
+  const rl = createInterface({ input, crlfDelay: Infinity });
 
   rl.on('line', (line) => {
     const trimmed = line.trim();
@@ -157,21 +182,59 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
         base: typeof toolArgs.base === 'string' ? toolArgs.base : undefined,
         head: typeof toolArgs.head === 'string' ? toolArgs.head : undefined,
         stagedOnly: typeof toolArgs.stagedOnly === 'boolean' ? toolArgs.stagedOnly : undefined,
-        snippet: typeof toolArgs.snippet === 'string' ? toolArgs.snippet : undefined
+        snippet: typeof toolArgs.snippet === 'string' ? toolArgs.snippet : undefined,
+        verify: typeof toolArgs.verify === 'boolean' ? toolArgs.verify : undefined
       };
 
       const requestId = req.id ?? null;
+
+      if (inFlightCalls >= maxConcurrentCalls) {
+        sendMessage({
+          jsonrpc: '2.0',
+          id: requestId,
+          error: {
+            code: -32001,
+            message: `Server busy: concurrency limit (${maxConcurrentCalls}) reached`
+          }
+        });
+        return;
+      }
+
+      inFlightCalls += 1;
+      let settled = false;
+
+      const finish = (payload: unknown) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        inFlightCalls = Math.max(0, inFlightCalls - 1);
+        sendMessage(payload);
+      };
+
+      const timer = setTimeout(() => {
+        finish({
+          jsonrpc: '2.0',
+          id: requestId,
+          error: {
+            code: -32002,
+            message: `Tool call "${toolName}" timed out after ${callTimeoutMs}ms`
+          }
+        });
+      }, callTimeoutMs);
+
       void snapshotLoader
         .load({
           repoPath: typeof toolArgs.repoPath === 'string' ? toolArgs.repoPath : defaults.repoPath,
           demo: typeof toolArgs.demo === 'boolean' ? toolArgs.demo : defaults.demo,
           stagedOnly: params.stagedOnly,
           base: params.base,
-          head: params.head
+          head: params.head,
+          verify: params.verify
         })
         .then((snapshot) => {
+          if (settled) return;
           const result = executeHyperAction(snapshot, action, params);
-          sendMessage({
+          finish({
             jsonrpc: '2.0',
             id: requestId,
             result: {
@@ -181,7 +244,7 @@ export function startMcpServer(defaults: { repoPath?: string; demo?: boolean } =
           });
         })
         .catch((err: unknown) => {
-          sendMessage({
+          finish({
             jsonrpc: '2.0',
             id: requestId,
             error: { code: -32603, message: (err as Error).message }

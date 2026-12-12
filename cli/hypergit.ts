@@ -1,7 +1,18 @@
 #!/usr/bin/env node
-import { createServer } from 'node:http';
-import { executeHyperAction } from '../src/core/engine.js';
-import type { ActionParams, HyperActionName, RepoSnapshot } from '../src/core/types.js';
+import { createServer, type Server } from 'node:http';
+import { pathToFileURL } from 'node:url';
+import {
+  DEFAULT_AGENT_MAX_ITERATIONS,
+  executeHyperAction,
+  redactSensitiveText,
+  runBoundedAgentReview
+} from '../src/core/engine.js';
+import type {
+  ActionParams,
+  AgentReviewDirectiveRequest,
+  HyperActionName,
+  RepoSnapshot
+} from '../src/core/types.js';
 import { startMcpServer } from '../mcp/server.js';
 import { createSnapshotLoader, loadRepoSnapshot } from './gitLoader.js';
 
@@ -29,6 +40,7 @@ Options:
   --base <ref>    Base Git ref for pr-review diff range
   --head <ref>    Head Git ref for pr-review diff range
   --staged        Check staged delta only
+  --verify        Run bounded TypeScript and Rust verification gates
   --json          Emit structured JSON output
   --tui           Emit TUI terminal view (default)
   --help, -h      Show help
@@ -43,7 +55,12 @@ function getFlagValue(args: string[], flag: string): string | undefined {
   return undefined;
 }
 
-function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: number }): void {
+export function startBridgeServer(options: {
+  repoPath?: string;
+  demo?: boolean;
+  port: number;
+  silent?: boolean;
+}): Server {
   const snapshotLoader = createSnapshotLoader();
   const serializedSnapshots = new WeakMap<RepoSnapshot, string>();
   const server = createServer((req, res) => {
@@ -58,6 +75,21 @@ function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: n
     }
 
     const urlPath = (req.url ?? '/').split('?')[0];
+    if (req.method === 'GET' && urlPath === '/api/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          mode: 'bridge',
+          host: '127.0.0.1',
+          port: options.port,
+          repo: options.repoPath ?? process.cwd(),
+          demo: Boolean(options.demo)
+        })
+      );
+      return;
+    }
+
     if (req.method === 'GET' && urlPath === '/api/snapshot') {
       void snapshotLoader
         .load({ repoPath: options.repoPath, demo: options.demo })
@@ -94,7 +126,8 @@ function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: n
               demo: options.demo,
               stagedOnly: parsed.params?.stagedOnly,
               base: parsed.params?.base,
-              head: parsed.params?.head
+              head: parsed.params?.head,
+              verify: parsed.params?.verify
             });
             const result = executeHyperAction(
               snapshot,
@@ -112,15 +145,72 @@ function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: n
       return;
     }
 
+    if (req.method === 'POST' && urlPath === '/api/agent/review') {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += String(chunk);
+      });
+      req.on('end', () => {
+        void (async () => {
+          try {
+            const parsed = JSON.parse(body || '{}') as Partial<AgentReviewDirectiveRequest>;
+            const rawDirective = typeof parsed.directive === 'string' ? parsed.directive.trim() : '';
+            if (!rawDirective) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'directive is required' }));
+              return;
+            }
+            const preRedaction = redactSensitiveText(rawDirective);
+            const maxIterations = Math.min(
+              DEFAULT_AGENT_MAX_ITERATIONS,
+              Math.max(1, Math.floor(parsed.maxIterations ?? DEFAULT_AGENT_MAX_ITERATIONS))
+            );
+            const snapshot = await snapshotLoader.load({
+              repoPath: options.repoPath,
+              demo: options.demo,
+              base: parsed.base,
+              head: parsed.head,
+              verify: parsed.verify ?? !options.demo
+            });
+            const reviewResponse = runBoundedAgentReview(snapshot, {
+              directive: preRedaction.sanitizedText,
+              file: parsed.file,
+              rev: parsed.rev,
+              base: parsed.base,
+              head: parsed.head,
+              maxIterations,
+              verify: parsed.verify
+            });
+            const totalRedacted = preRedaction.redactedCount + reviewResponse.redactedCount;
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ...reviewResponse,
+                redactedCount: totalRedacted,
+                redactedDirective: preRedaction.sanitizedText
+              })
+            );
+          } catch (err) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: (err as Error).message }));
+          }
+        })();
+      });
+      return;
+    }
+
     res.writeHead(404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'Not found' }));
   });
 
   server.listen(options.port, '127.0.0.1', () => {
-    process.stdout.write(
-      `hypergit bridge listening on http://127.0.0.1:${options.port} (repo: ${options.repoPath ?? process.cwd()})\n`
-    );
+    if (!options.silent) {
+      process.stdout.write(
+        `hypergit bridge listening on http://127.0.0.1:${options.port} (repo: ${options.repoPath ?? process.cwd()})\n`
+      );
+    }
   });
+  return server;
 }
 
 async function main(): Promise<void> {
@@ -170,7 +260,8 @@ async function main(): Promise<void> {
     limit: limitRaw ? Number(limitRaw) : undefined,
     base: getFlagValue(argv, '--base'),
     head: getFlagValue(argv, '--head'),
-    stagedOnly: argv.includes('--staged')
+    stagedOnly: argv.includes('--staged'),
+    verify: argv.includes('--verify')
   };
 
   const snapshot = await loadRepoSnapshot({
@@ -178,7 +269,8 @@ async function main(): Promise<void> {
     demo,
     stagedOnly: params.stagedOnly,
     base: params.base,
-    head: params.head
+    head: params.head,
+    verify: params.verify
   });
   const result = executeHyperAction(snapshot, action, params);
 
@@ -205,8 +297,13 @@ async function main(): Promise<void> {
   }
 }
 
-void main().catch((err: unknown) => {
-  const message = err instanceof Error ? err.message : String(err);
-  process.stderr.write(`hypergit error: ${message}\n`);
-  process.exitCode = 1;
-});
+const isDirectEntry =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (isDirectEntry) {
+  void main().catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`hypergit error: ${message}\n`);
+    process.exitCode = 1;
+  });
+}

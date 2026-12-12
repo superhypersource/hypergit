@@ -1,20 +1,39 @@
 import type {
   ActionParams,
+  AgentReviewDirectiveRequest,
+  AgentReviewDirectiveResponse,
+  AgentReviewTurn,
   CommitNode,
   DiffFile,
   DiffHunk,
   DiffLine,
+  ExecutionSpan,
+  ExecutionTrace,
   GraphEdge,
   GraphRow,
   HyperActionName,
   HyperActionResult,
   PrGateCheck,
+  PrReviewComment,
   PrReviewReport,
+  RedactionResult,
   RepoSnapshot,
   SecretFinding,
   SecretScanReport,
   SecretSeverity
 } from './types.js';
+
+export const DEFAULT_AGENT_MAX_ITERATIONS = 3;
+let traceSequence = 0;
+
+function nowMs(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
+function nextTraceId(prefix = 'tr'): string {
+  traceSequence += 1;
+  return `${prefix}-${Date.now().toString(36)}-${traceSequence.toString(36)}`;
+}
 
 export const GRAPH_COLORS = [
   '#22d3ee', // cyan (main)
@@ -354,11 +373,68 @@ export function analyzeSecretRisk(
   };
 }
 
+/**
+ * Redacts all CRITICAL and HIGH secret matches detected by `analyzeSecretRisk`
+ * before any text or diff snippet leaves the local engine or bridge.
+ */
+export function redactSensitiveText(input: string): RedactionResult {
+  const report = analyzeSecretRisk([], { rawSnippet: input });
+  const blockingFindings = report.findings.filter(
+    (f) => f.severity === 'CRITICAL' || f.severity === 'HIGH'
+  );
+
+  if (blockingFindings.length === 0) {
+    return {
+      sanitizedText: input,
+      redactedCount: 0,
+      blocked: false,
+      findings: report.findings
+    };
+  }
+
+  let sanitizedText = input;
+  let redactedCount = 0;
+
+  for (const rule of SECRET_RULES) {
+    if (rule.severity !== 'CRITICAL' && rule.severity !== 'HIGH') continue;
+    const flags = rule.regex.flags.includes('g') ? rule.regex.flags : `${rule.regex.flags}g`;
+    const matcher = new RegExp(rule.regex.source, flags);
+    sanitizedText = sanitizedText.replace(matcher, (fullMatch, captured?: string) => {
+      const candidate = typeof captured === 'string' ? captured : fullMatch;
+      if (
+        candidate.includes('****') ||
+        candidate.includes('EXAMPLE') ||
+        candidate.includes('PLACEHOLDER')
+      ) {
+        return fullMatch;
+      }
+      redactedCount += 1;
+      if (rule.ruleId === 'HYP-SEC-005') {
+        return `[REDACTED:${rule.ruleId}]`;
+      }
+      return `[REDACTED:${rule.ruleId}:${redactSecret(candidate)}]`;
+    });
+  }
+
+  return {
+    sanitizedText,
+    redactedCount: Math.max(redactedCount, blockingFindings.length),
+    blocked: true,
+    findings: report.findings
+  };
+}
+
 export function evaluatePrReview(
   repo: RepoSnapshot,
   commit: CommitNode,
   secretReport: SecretScanReport,
-  options?: { files?: DiffFile[]; baseRef?: string; headRef?: string; secretDurationMs?: number }
+  options?: {
+    files?: DiffFile[];
+    baseRef?: string;
+    headRef?: string;
+    secretDurationMs?: number;
+    requireVerifiedGates?: boolean;
+  }
 ): PrReviewReport {
   const files = options?.files ?? commit.files;
   const baseRef = options?.baseRef ?? repo.pr.baseRef;
@@ -395,7 +471,8 @@ export function evaluatePrReview(
       detail: secretReport.passed
         ? `0 high/critical secrets across ${secretReport.scannedLines} lines`
         : `${secretReport.criticalCount} critical, ${secretReport.highCount} high-severity secret leak(s) detected`,
-      durationMs: options?.secretDurationMs ?? 0
+      durationMs: options?.secretDurationMs ?? 0,
+      verified: true
     },
     {
       id: 'gate-ts',
@@ -404,7 +481,13 @@ export function evaluatePrReview(
       detail: tsCheck
         ? tsCheck.detail
         : 'Unverified — TypeScript typecheck was not executed in this run',
-      durationMs: tsCheck ? tsCheck.durationMs : 0
+      durationMs: tsCheck ? tsCheck.durationMs : 0,
+      verified: Boolean(tsCheck),
+      skipReason: tsCheck
+        ? tsCheck.status === 'skip'
+          ? (tsCheck.skipReason ?? 'unavailable')
+          : undefined
+        : 'unverified'
     },
     {
       id: 'gate-rust',
@@ -413,7 +496,13 @@ export function evaluatePrReview(
       detail: rustCheck
         ? rustCheck.detail
         : 'Unverified — cargo test was not executed in this run',
-      durationMs: rustCheck ? rustCheck.durationMs : 0
+      durationMs: rustCheck ? rustCheck.durationMs : 0,
+      verified: Boolean(rustCheck),
+      skipReason: rustCheck
+        ? rustCheck.status === 'skip'
+          ? (rustCheck.skipReason ?? 'unavailable')
+          : undefined
+        : 'unverified'
     },
     {
       id: 'gate-oss',
@@ -424,12 +513,17 @@ export function evaluatePrReview(
           ? `Detected ${normalizedLicense} from ${repo.licenseFile}`
           : `Detected ${normalizedLicense} from repository metadata`
         : 'No LICENSE file or SPDX license metadata detected in repository',
-      durationMs: 0
+      durationMs: 0,
+      verified: true
     }
   ];
 
   const hasFailedGate = gates.some((g) => g.status === 'fail');
-  const mergeable = secretReport.passed && !hasFailedGate;
+  const hasUnverifiedGate = gates.some((g) => g.skipReason === 'unverified');
+  const mergeable =
+    secretReport.passed &&
+    !hasFailedGate &&
+    !(options?.requireVerifiedGates === true && hasUnverifiedGate);
   const baseRisk = Math.min(85, Math.round((additions + deletions) * 0.28 + files.length * 4));
   const riskScore = mergeable ? baseRisk : Math.max(92, baseRisk + 35);
   const riskLevel: PrReviewReport['riskLevel'] = !mergeable
@@ -564,10 +658,20 @@ export function executeHyperAction(
   action: HyperActionName,
   params: ActionParams = {}
 ): HyperActionResult {
-  const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const start = nowMs();
+  const traceId = nextTraceId('act');
+  const spans: ExecutionSpan[] = [];
+
+  const resolveStart = nowMs();
   const targetCommit =
     repo.commits.find((c) => params.rev && (c.sha.startsWith(params.rev) || c.refs.includes(params.rev))) ??
     repo.commits[0];
+  spans.push({
+    name: 'snapshot.resolve',
+    status: 'ok',
+    durationMs: Math.max(0, Number((nowMs() - resolveStart).toFixed(2))),
+    detail: `${repo.fullName} @ ${targetCommit?.shortSha ?? repo.headSha.slice(0, 7)}`
+  });
 
   let data: unknown;
   let cliCommand = '';
@@ -575,6 +679,7 @@ export function executeHyperAction(
 
   switch (action) {
     case 'inspect_repo': {
+      const spanStart = nowMs();
       cliCommand = `hypergit inspect --repo ${repo.fullName} --json`;
       mcpTool = 'hypergit_inspect_repo';
       data = {
@@ -586,18 +691,32 @@ export function executeHyperAction(
         branches: repo.branches,
         workingTree: repo.workingTree
       };
+      spans.push({
+        name: 'repo.inspect',
+        status: 'ok',
+        durationMs: Math.max(0, Number((nowMs() - spanStart).toFixed(2))),
+        detail: `${repo.branches.length} branch(es), ${repo.dirtyCount} dirty file(s)`
+      });
       break;
     }
     case 'visual_diff': {
+      const spanStart = nowMs();
       const files = params.file
         ? targetCommit.files.filter((f) => f.path.includes(params.file!))
         : targetCommit.files;
       cliCommand = `hypergit diff ${targetCommit.shortSha}${params.file ? ` --file ${params.file}` : ''} --tui`;
       mcpTool = 'hypergit_visual_diff';
       data = { commit: targetCommit, files };
+      spans.push({
+        name: 'diff.extract',
+        status: 'ok',
+        durationMs: Math.max(0, Number((nowMs() - spanStart).toFixed(2))),
+        detail: `${files.length} file(s) in ${targetCommit.shortSha}`
+      });
       break;
     }
     case 'branch_graph': {
+      const spanStart = nowMs();
       const limit = params.limit ?? repo.commits.length;
       const rows = computeGraphLanes(repo.commits.slice(0, limit));
       cliCommand = `hypergit graph --limit ${limit} --tui`;
@@ -614,9 +733,16 @@ export function executeHyperAction(
           relativeTime: r.commit.relativeTime
         }))
       };
+      spans.push({
+        name: 'graph.layout',
+        status: 'ok',
+        durationMs: Math.max(0, Number((nowMs() - spanStart).toFixed(2))),
+        detail: `${rows.length} commit node(s) across ${repo.branches.length} branch(es)`
+      });
       break;
     }
     case 'secret_check': {
+      const spanStart = nowMs();
       const filesToScan =
         params.stagedOnly && repo.stagedFiles !== undefined ? repo.stagedFiles : targetCommit.files;
       const report = analyzeSecretRisk(filesToScan, {
@@ -626,34 +752,62 @@ export function executeHyperAction(
       cliCommand = `hypergit secret-check${params.stagedOnly ? ' --staged' : ''} --json`;
       mcpTool = 'hypergit_secret_check';
       data = report;
+      spans.push({
+        name: 'secret.scan',
+        status: report.passed ? 'ok' : 'error',
+        durationMs: Math.max(0, Number((nowMs() - spanStart).toFixed(2))),
+        detail: `${report.findings.length} finding(s) across ${report.scannedLines} line(s)`
+      });
       break;
     }
     case 'pr_review': {
       const baseRef = params.base ?? repo.pr.baseRef;
       const headRef = params.head ?? repo.pr.headRef;
       const filesToReview = repo.prRangeFiles !== undefined ? repo.prRangeFiles : targetCommit.files;
-      const secretStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const secretStart = nowMs();
       const secretReport = analyzeSecretRisk(filesToReview, {
         commitSha: repo.prRangeFiles !== undefined ? undefined : targetCommit.shortSha
       });
-      const secretDurationMs = Math.max(
-        0,
-        Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - secretStart)
-      );
+      const secretDurationMs = Math.max(0, Math.round(nowMs() - secretStart));
+      spans.push({
+        name: 'secret.scan',
+        status: secretReport.passed ? 'ok' : 'error',
+        durationMs: Math.max(0, Number((nowMs() - secretStart).toFixed(2))),
+        detail: `${secretReport.findings.length} finding(s) across ${secretReport.scannedLines} line(s)`
+      });
+
+      const gateStart = nowMs();
       const prReport = evaluatePrReview(repo, targetCommit, secretReport, {
         files: filesToReview,
         baseRef,
         headRef,
         secretDurationMs
       });
-      cliCommand = `hypergit pr-review --base ${baseRef} --head ${headRef} --json`;
+      const passedCount = prReport.gates.filter((g) => g.status === 'pass').length;
+      const failedCount = prReport.gates.filter((g) => g.status === 'fail').length;
+      spans.push({
+        name: 'pr.gates',
+        status: failedCount > 0 ? 'error' : 'ok',
+        durationMs: Math.max(0, Number((nowMs() - gateStart).toFixed(2))),
+        detail: `${passedCount}/${prReport.gates.length} gates passed, mergeable=${prReport.mergeable}`
+      });
+
+      cliCommand = `hypergit pr-review --base ${baseRef} --head ${headRef}${params.verify ? ' --verify' : ''} --json`;
       mcpTool = 'hypergit_pr_review';
       data = prReport;
       break;
     }
   }
 
-  const end = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const end = nowMs();
+  const trace: ExecutionTrace = {
+    traceId,
+    iteration: 1,
+    maxIterations: 1,
+    truncated: Boolean(repo.truncationNotice),
+    spans
+  };
+
   return {
     action,
     repo: repo.fullName,
@@ -661,6 +815,265 @@ export function executeHyperAction(
     mcpTool,
     executionMs: Math.max(1, Number((end - start).toFixed(2))),
     tuiText: renderTuiOutput(action, repo, data),
-    data
+    data,
+    trace
+  };
+}
+
+/**
+ * Runs a bounded, secret-redacted multi-turn agent review loop over a repository snapshot.
+ * Enforces a hard cap of DEFAULT_AGENT_MAX_ITERATIONS (3) turns and aborts immediately
+ * when a turn produces no new findings.
+ */
+export function runBoundedAgentReview(
+  repo: RepoSnapshot,
+  request: AgentReviewDirectiveRequest
+): AgentReviewDirectiveResponse {
+  const maxIterations = Math.min(
+    DEFAULT_AGENT_MAX_ITERATIONS,
+    Math.max(1, Math.floor(request.maxIterations ?? DEFAULT_AGENT_MAX_ITERATIONS))
+  );
+  const traceId = nextTraceId('rev');
+  const spans: ExecutionSpan[] = [];
+
+  const resolveStart = nowMs();
+  const targetCommit =
+    repo.commits.find((c) => request.rev && (c.sha.startsWith(request.rev) || c.refs.includes(request.rev))) ??
+    repo.commits[0];
+  const filesToReview = repo.prRangeFiles !== undefined ? repo.prRangeFiles : (targetCommit?.files ?? []);
+  const focusFile =
+    filesToReview.find((f) => f.path === request.file) ??
+    filesToReview[0] ??
+    targetCommit?.files[0];
+  const targetFilePath = request.file || focusFile?.path || 'src/core/engine.ts';
+
+  spans.push({
+    name: 'snapshot.resolve',
+    status: 'ok',
+    durationMs: Math.max(0, Number((nowMs() - resolveStart).toFixed(2))),
+    detail: `${repo.fullName} @ ${targetCommit?.shortSha ?? repo.headSha.slice(0, 7)} (${targetFilePath})`
+  });
+
+  // Pre-egress secret redaction across directive prompt and focus diff snippets
+  const redactStart = nowMs();
+  const directiveRedaction = redactSensitiveText(request.directive);
+  const diffSnippetRaw = focusFile
+    ? focusFile.hunks
+        .flatMap((h) => h.lines.filter((l) => l.type !== 'del').map((l) => l.content))
+        .join('\n')
+    : '';
+  const diffRedaction = redactSensitiveText(diffSnippetRaw);
+  const totalRedacted = directiveRedaction.redactedCount + diffRedaction.redactedCount;
+
+  spans.push({
+    name: 'secret.redact',
+    status: 'ok',
+    durationMs: Math.max(0, Number((nowMs() - redactStart).toFixed(2))),
+    detail:
+      totalRedacted > 0
+        ? `Redacted ${totalRedacted} HIGH/CRITICAL secret match(es) prior to agent dispatch`
+        : '0 blocking secrets in prompt or diff snippet'
+  });
+
+  const secretStart = nowMs();
+  const secretReport = analyzeSecretRisk(filesToReview, {
+    commitSha: repo.prRangeFiles !== undefined ? undefined : targetCommit?.shortSha
+  });
+  const secretDurationMs = Math.max(0, Math.round(nowMs() - secretStart));
+  spans.push({
+    name: 'secret.scan',
+    status: secretReport.passed ? 'ok' : 'error',
+    durationMs: Math.max(0, Number((nowMs() - secretStart).toFixed(2))),
+    detail: `${secretReport.findings.length} finding(s) across ${secretReport.scannedLines} line(s)`
+  });
+
+  const gateStart = nowMs();
+  const prReport = evaluatePrReview(repo, targetCommit, secretReport, {
+    files: filesToReview,
+    baseRef: request.base ?? repo.pr.baseRef,
+    headRef: request.head ?? repo.pr.headRef,
+    secretDurationMs
+  });
+  spans.push({
+    name: 'pr.gates',
+    status: prReport.gates.some((g) => g.status === 'fail') ? 'error' : 'ok',
+    durationMs: Math.max(0, Number((nowMs() - gateStart).toFixed(2))),
+    detail: `mergeable=${prReport.mergeable}, risk=${prReport.riskLevel} (${prReport.riskScore}/100)`
+  });
+
+  const emittedFindingKeys = new Set<string>();
+  const turns: AgentReviewTurn[] = [];
+  const comments: PrReviewComment[] = [];
+  let completedIterations = 0;
+  let truncated = false;
+
+  const redactedDirective = directiveRedaction.sanitizedText.trim();
+  const focusFindings = secretReport.findings.filter((f) => f.file === targetFilePath);
+  const failedGates = prReport.gates.filter((g) => g.status === 'fail');
+  const unverifiedGates = prReport.gates.filter((g) => g.skipReason === 'unverified');
+  const unavailableGates = prReport.gates.filter((g) => g.skipReason === 'unavailable');
+
+  for (let iteration = 1; iteration <= maxIterations; iteration++) {
+    const turnStart = nowMs();
+    const newFindings: string[] = [];
+    let severity: PrReviewComment['severity'] = 'note';
+    let line = 1;
+
+    if (iteration === 1) {
+      // Turn 1: Inspect directive + file diff + secret safety on focused file
+      if (focusFindings.length > 0) {
+        const first = focusFindings[0];
+        line = first.line;
+        severity = 'blocker';
+        const key = `secret:${first.file}:${first.line}:${first.ruleId}`;
+        if (!emittedFindingKeys.has(key)) {
+          emittedFindingKeys.add(key);
+          newFindings.push(
+            `${first.severity} secret (${first.ruleId}) at ${first.file}:${first.line} (${first.redactedPreview}) — ${first.remediation}`
+          );
+        }
+      } else if (totalRedacted > 0) {
+        severity = 'blocker';
+        const key = `redacted:${targetFilePath}`;
+        if (!emittedFindingKeys.has(key)) {
+          emittedFindingKeys.add(key);
+          newFindings.push(
+            `Redacted ${totalRedacted} HIGH/CRITICAL secret pattern(s) before review dispatch; remove hardcoded credentials from prompt/diff.`
+          );
+        }
+      }
+
+      if (focusFile) {
+        const firstAddedLine =
+          focusFile.hunks.flatMap((h) => h.lines).find((l) => l.type === 'add')?.newLine ?? 1;
+        if (line === 1) line = firstAddedLine;
+        const delta = focusFile.additions + focusFile.deletions;
+        const key = `diff:${focusFile.path}:${delta}`;
+        if (!emittedFindingKeys.has(key)) {
+          emittedFindingKeys.add(key);
+          if (severity === 'note' && delta > 0) severity = 'suggestion';
+          newFindings.push(
+            `Reviewed ${focusFile.path} (+${focusFile.additions}/-${focusFile.deletions}, ${focusFile.hunks.length} hunk(s)) for directive "${redactedDirective.slice(0, 120)}".`
+          );
+        }
+      } else if (redactedDirective.length > 0) {
+        const key = `directive:${targetFilePath}`;
+        if (!emittedFindingKeys.has(key)) {
+          emittedFindingKeys.add(key);
+          newFindings.push(
+            `Evaluated directive "${redactedDirective.slice(0, 120)}" against ${targetFilePath} (no diff hunks present in current commit).`
+          );
+        }
+      }
+    } else if (iteration === 2) {
+      // Turn 2: Cross-check verification gates (gate-ts, gate-rust, gate-secret, gate-oss)
+      for (const gate of failedGates) {
+        const key = `gate-fail:${gate.id}`;
+        if (!emittedFindingKeys.has(key)) {
+          emittedFindingKeys.add(key);
+          severity = 'blocker';
+          newFindings.push(`Gate ${gate.id} FAILED (${gate.durationMs}ms): ${gate.detail}`);
+        }
+      }
+      for (const gate of unverifiedGates) {
+        const key = `gate-unverified:${gate.id}`;
+        if (!emittedFindingKeys.has(key)) {
+          emittedFindingKeys.add(key);
+          if (severity === 'note') severity = 'suggestion';
+          newFindings.push(`Gate ${gate.id} is unverified: ${gate.detail}`);
+        }
+      }
+      for (const gate of unavailableGates) {
+        const key = `gate-unavailable:${gate.id}`;
+        if (!emittedFindingKeys.has(key)) {
+          emittedFindingKeys.add(key);
+          newFindings.push(`Gate ${gate.id} skipped (unavailable): ${gate.detail}`);
+        }
+      }
+    } else if (iteration === 3) {
+      // Turn 3: Final synthesis only if merge is blocked or elevated risk warrants a concluding check
+      if (!prReport.mergeable) {
+        const key = `merge-blocked:${prReport.riskScore}`;
+        if (!emittedFindingKeys.has(key)) {
+          emittedFindingKeys.add(key);
+          severity = 'blocker';
+          newFindings.push(
+            `Merge remains BLOCKED (risk ${prReport.riskScore}/100). Resolve failing gate(s) before approving merge.`
+          );
+        }
+      } else if (prReport.riskLevel === 'ELEVATED') {
+        const key = `risk-elevated:${prReport.riskScore}`;
+        if (!emittedFindingKeys.has(key)) {
+          emittedFindingKeys.add(key);
+          severity = 'suggestion';
+          newFindings.push(
+            `Blast radius spans ${prReport.blastRadius.length} module(s) with ELEVATED risk (${prReport.riskScore}/100); verify targeted regression tests.`
+          );
+        }
+      }
+    }
+
+    const turnDurationMs = Math.max(0, Number((nowMs() - turnStart).toFixed(2)));
+
+    if (newFindings.length === 0) {
+      spans.push({
+        name: `agent.turn.${iteration}`,
+        status: 'skipped',
+        durationMs: turnDurationMs,
+        detail: 'No new findings — aborted loop early'
+      });
+      break;
+    }
+
+    completedIterations = iteration;
+    const comment: PrReviewComment = {
+      id: `c-agent-${traceId}-${iteration}`,
+      author: 'hypergit-agent',
+      role: 'agent',
+      file: targetFilePath,
+      line,
+      severity,
+      body: `[Turn ${iteration}/${maxIterations} · ${traceId}] ${newFindings.join(' ')}`,
+      timestamp: 'just now',
+      traceId,
+      iteration
+    };
+
+    const span: ExecutionSpan = {
+      name: `agent.turn.${iteration}`,
+      status: severity === 'blocker' ? 'error' : 'ok',
+      durationMs: turnDurationMs,
+      detail: `${newFindings.length} finding(s), severity=${severity}`
+    };
+    spans.push(span);
+    comments.push(comment);
+    turns.push({
+      iteration,
+      comment,
+      findingsCount: newFindings.length,
+      span
+    });
+
+    if (iteration === maxIterations && !prReport.mergeable) {
+      truncated = false;
+    }
+  }
+
+  const trace: ExecutionTrace = {
+    traceId,
+    iteration: completedIterations,
+    maxIterations,
+    truncated,
+    spans
+  };
+
+  return {
+    comments,
+    turns,
+    redactedCount: totalRedacted,
+    redactedDirective,
+    trace,
+    prReport,
+    checkResults: repo.checkResults
   };
 }
