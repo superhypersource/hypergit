@@ -5,7 +5,36 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run lint
+        run: npm run lint
+
+  security-hygiene:
+    uses: superhypersource/.github/.github/workflows/reusable-security-hygiene-v1.yml@main
+    with:
+      run-npm-audit: true
+      npm-audit-level: 'critical'
+
   typescript-and-cli:
     runs-on: ubuntu-latest
     steps:

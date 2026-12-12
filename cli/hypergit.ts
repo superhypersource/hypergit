@@ -1,9 +1,21 @@
 #!/usr/bin/env node
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { executeHyperAction } from '../src/core/engine.js';
 import type { ActionParams, HyperActionName, RepoSnapshot } from '../src/core/types.js';
 import { startMcpServer } from '../mcp/server.js';
 import { createSnapshotLoader, loadRepoSnapshot } from './gitLoader.js';
+
+function getCliVersion(): string {
+  for (const rel of ['../../package.json', '../package.json']) {
+    const pkgUrl = new URL(rel, import.meta.url);
+    if (existsSync(pkgUrl)) {
+      const parsed = JSON.parse(readFileSync(pkgUrl, 'utf8')) as { version?: string };
+      if (parsed.version) return parsed.version;
+    }
+  }
+  return '0.0.0';
+}
 
 function printHelp(): void {
   process.stdout.write(`hypergit — superhypersource Hyper Open-Source Git CLI & MCP Server (AGPLv3)
@@ -31,6 +43,7 @@ Options:
   --staged        Check staged delta only
   --json          Emit structured JSON output
   --tui           Emit TUI terminal view (default)
+  --version, -v   Print version
   --help, -h      Show help
 `);
 }
@@ -126,6 +139,11 @@ function startBridgeServer(options: { repoPath?: string; demo?: boolean; port: n
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const subcommand = argv[0];
+
+  if (subcommand === '--version' || subcommand === '-v') {
+    process.stdout.write(`hypergit v${getCliVersion()}\n`);
+    return;
+  }
 
   if (!subcommand || subcommand === '--help' || subcommand === '-h') {
     printHelp();
