@@ -450,7 +450,12 @@ async function main(): Promise<void> {
   const emitJson = argv.includes('--json');
 
   if (subcommand === 'mcp') {
-    startMcpServer({ repoPath, demo });
+    const allowedRoots = getFlagValues(argv, '--allow-root');
+    startMcpServer({
+      repoPath,
+      demo,
+      ...(allowedRoots.length > 0 ? { allowedRoots } : {})
+    });
     return;
   }
 

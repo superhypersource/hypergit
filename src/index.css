@@ -1304,3 +1304,22 @@ button {
     padding: 0 8px;
   }
 }
+
+.hg-file-link {
+  color: var(--hg-cyan);
+  text-decoration: underline;
+  text-decoration-color: rgba(34, 211, 238, 0.4);
+  text-underline-offset: 2px;
+  border-radius: 3px;
+  padding: 1px 3px;
+  margin: -1px -3px;
+  transition: color 0.12s ease, background 0.12s ease, text-decoration-color 0.12s ease;
+}
+
+.hg-file-link:hover,
+.hg-file-link:focus-visible {
+  color: #67e8f9;
+  background: var(--hg-cyan-soft);
+  text-decoration-color: var(--hg-cyan);
+  outline: none;
+}

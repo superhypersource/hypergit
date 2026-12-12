@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -615,5 +615,169 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
     } finally {
       rmSync(repoDir, { recursive: true, force: true });
     }
+  });
+
+  it('enforces canonical realpath allowedRoots on repoPath (blocking outside paths and symlink escapes)', async () => {
+    const allowedParent = mkdtempSync(join(tmpdir(), 'hypergit-mcp-allowed-'));
+    const outsideParent = mkdtempSync(join(tmpdir(), 'hypergit-mcp-outside-'));
+    try {
+      const allowedRepo = join(allowedParent, 'in-root');
+      const outsideRepo = join(outsideParent, 'out-of-root');
+      mkdirSync(allowedRepo, { recursive: true });
+      mkdirSync(outsideRepo, { recursive: true });
+
+      for (const dir of [allowedRepo, outsideRepo]) {
+        git(dir, ['init', '-b', 'main']);
+        git(dir, ['config', 'user.name', 'MCP Test Dev']);
+        git(dir, ['config', 'user.email', 'mcp-test@example.com']);
+        writeFileSync(join(dir, 'index.ts'), 'export const ok = true;\n');
+        git(dir, ['add', 'index.ts']);
+        git(dir, ['commit', '-m', 'init']);
+      }
+
+      const escapeSymlink = join(allowedParent, 'escape-link');
+      symlinkSync(outsideRepo, escapeSymlink, 'dir');
+
+      const { handleRequest } = createMcpRequestHandler({ allowedRoots: [allowedParent] });
+
+      // 1. In-root repo succeeds
+      const okResp = await handleRequest({
+        jsonrpc: '2.0',
+        id: 101,
+        method: 'tools/call',
+        params: { name: 'hypergit_inspect_repo', arguments: { repoPath: allowedRepo } }
+      });
+      assert.equal(okResp?.error, undefined);
+      assert.ok(okResp?.result);
+
+      // 2. Out-of-root repo rejected with -32602
+      const outResp = await handleRequest({
+        jsonrpc: '2.0',
+        id: 102,
+        method: 'tools/call',
+        params: { name: 'hypergit_inspect_repo', arguments: { repoPath: outsideRepo } }
+      });
+      assert.equal(outResp?.error?.code, -32602);
+      assert.match(outResp?.error?.message ?? '', /outside allowed MCP roots/i);
+
+      // 3. Symlink inside allowed root pointing outside is rejected via realpath
+      const symlinkResp = await handleRequest({
+        jsonrpc: '2.0',
+        id: 103,
+        method: 'tools/call',
+        params: { name: 'hypergit_inspect_repo', arguments: { repoPath: escapeSymlink } }
+      });
+      assert.equal(symlinkResp?.error?.code, -32602);
+      assert.match(symlinkResp?.error?.message ?? '', /outside allowed MCP roots/i);
+
+      // 4. Write tool targeting outside root is also rejected before executing git
+      const writeOutResp = await handleRequest({
+        jsonrpc: '2.0',
+        id: 104,
+        method: 'tools/call',
+        params: { name: 'hypergit_stage', arguments: { repoPath: outsideRepo, all: true } }
+      });
+      assert.equal(writeOutResp?.error?.code, -32602);
+      assert.match(writeOutResp?.error?.message ?? '', /outside allowed MCP roots/i);
+    } finally {
+      rmSync(allowedParent, { recursive: true, force: true });
+      rmSync(outsideParent, { recursive: true, force: true });
+    }
+  });
+
+  it('bounds concurrent tools/call execution, queues excess calls up to cap, and rejects overflow with -32001', async () => {
+    let activeLoads = 0;
+    let maxObservedConcurrent = 0;
+    const resolvers: Array<() => void> = [];
+
+    const gatedLoader = {
+      async load() {
+        activeLoads += 1;
+        maxObservedConcurrent = Math.max(maxObservedConcurrent, activeLoads);
+        await new Promise<void>((resolveWait) => {
+          resolvers.push(resolveWait);
+        });
+        activeLoads -= 1;
+        return {
+          id: 'demo',
+          org: 'superhypersource',
+          name: 'demo',
+          fullName: 'superhypersource/demo',
+          defaultBranch: 'main',
+          headBranch: 'main',
+          headSha: 'abc1234',
+          license: 'AGPL-3.0-or-later',
+          dirtyCount: 0,
+          workingTree: [],
+          branches: [{ name: 'main', sha: 'abc1234', isHead: true }],
+          commits: [],
+          pr: {
+            number: 1,
+            title: 'Test',
+            baseRef: 'main',
+            headRef: 'main',
+            author: 'dev',
+            summary: '',
+            comments: []
+          }
+        };
+      }
+    };
+
+    const { handleRequest } = createMcpRequestHandler({
+      demo: true,
+      snapshotLoader: gatedLoader,
+      maxConcurrentToolCalls: 2,
+      maxQueuedToolCalls: 1
+    });
+
+    const p1 = handleRequest({
+      jsonrpc: '2.0',
+      id: 201,
+      method: 'tools/call',
+      params: { name: 'hypergit_inspect_repo', arguments: { demo: true } }
+    });
+    const p2 = handleRequest({
+      jsonrpc: '2.0',
+      id: 202,
+      method: 'tools/call',
+      params: { name: 'hypergit_inspect_repo', arguments: { demo: true } }
+    });
+    const p3 = handleRequest({
+      jsonrpc: '2.0',
+      id: 203,
+      method: 'tools/call',
+      params: { name: 'hypergit_inspect_repo', arguments: { demo: true } }
+    });
+    const p4Overflow = handleRequest({
+      jsonrpc: '2.0',
+      id: 204,
+      method: 'tools/call',
+      params: { name: 'hypergit_inspect_repo', arguments: { demo: true } }
+    });
+
+    // Overflow rejects immediately with -32001 while p1 & p2 are running and p3 is queued
+    const overflowResp = await p4Overflow;
+    assert.equal(overflowResp?.id, 204);
+    assert.equal(overflowResp?.error?.code, -32001);
+    assert.match(overflowResp?.error?.message ?? '', /server busy/i);
+    assert.equal(activeLoads, 2);
+    assert.equal(maxObservedConcurrent, 2);
+
+    // Release first two slots so p3 runs next
+    while (resolvers.length > 0) {
+      resolvers.shift()!();
+    }
+    await Promise.all([p1, p2]);
+    // Wait a tick for p3 to enter load()
+    await new Promise((r) => setTimeout(r, 10));
+    while (resolvers.length > 0) {
+      resolvers.shift()!();
+    }
+
+    const r3 = await p3;
+    assert.equal(r3?.id, 203);
+    assert.equal(r3?.error, undefined);
+    assert.equal(maxObservedConcurrent, 2);
   });
 });
