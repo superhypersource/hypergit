@@ -20,6 +20,7 @@ import { McpConsoleView } from './components/McpConsoleView';
 import { PrReviewView } from './components/PrReviewView';
 import { SecretCheckView } from './components/SecretCheckView';
 import { TuiMirror } from './components/TuiMirror';
+import { Button, Modal, Select } from './components/ui';
 
 type PrimaryView = 'workbench' | 'pr' | 'secrets' | 'mcp';
 
@@ -483,9 +484,8 @@ export function App() {
           <span className="hg-topbar-divider hg-hide-mobile" aria-hidden="true" />
 
           <div className="hg-repo-select-wrap">
-            <select
+            <Select
               aria-label="Active repository"
-              className="hg-repo-select"
               value={repo.id}
               onChange={(e) => handleSelectRepo(e.target.value)}
             >
@@ -494,7 +494,7 @@ export function App() {
                   {r.hydrated === false ? `${r.fullName} (ready to load)` : r.fullName}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <span className="hg-branch-pill hg-hide-tablet">
@@ -517,26 +517,23 @@ export function App() {
         </button>
 
         <div className="hg-topbar-actions">
-          <button
-            type="button"
-            className={`hg-pill-btn ${tuiMode ? 'active' : ''}`}
+          <Button
+            active={tuiMode}
             onClick={() => setTuiMode((v) => !v)}
             title="Toggle TUI Terminal Mirror (t)"
           >
             <TerminalIcon size={13} />
             <span className="hg-hide-tablet">TUI</span>
-          </button>
-          <button
-            type="button"
-            className="hg-pill-btn hg-hide-mobile"
+          </Button>
+          <Button
+            className="hg-hide-mobile"
             onClick={() => setShortcutsOpen(true)}
             title="Keyboard shortcuts (?)"
           >
             <span className="mono">?</span>
-          </button>
-          <button
-            type="button"
-            className={`hg-pill-btn hg-connect-cta ${repo.id.includes(':') ? 'success' : ''}`}
+          </Button>
+          <Button
+            variant={repo.id.includes(':') ? 'success' : 'cta'}
             onClick={() => setConnectOpen(true)}
             title="Connect GitHub repo, local .git folder, or local CLI bridge"
           >
@@ -550,7 +547,7 @@ export function App() {
                     ? 'Git Bridge'
                     : 'Connect Git'}
             </span>
-          </button>
+          </Button>
         </div>
       </header>
 
@@ -643,7 +640,7 @@ export function App() {
               <span className="hg-kpi-label">Commits</span>
               <div className="hg-kpi-value-row">
                 <span className="hg-kpi-value mono">{repo.commits.length}</span>
-                <span className="hg-kpi-delta mono" style={{ color: 'var(--hg-emerald)' }}>
+                <span className="hg-kpi-delta mono hg-tone-emerald">
                   HEAD {repo.headSha.slice(0, 7)}
                 </span>
               </div>
@@ -661,10 +658,8 @@ export function App() {
             <div className="hg-kpi-copy">
               <span className="hg-kpi-label">Ahead / Behind</span>
               <div className="hg-kpi-value-row mono">
-                <span className="hg-kpi-value" style={{ color: 'var(--hg-cyan)' }}>
-                  ↑{aheadCount}
-                </span>
-                <span style={{ color: 'var(--hg-text-dim)' }}>/</span>
+                <span className="hg-kpi-value hg-tone-cyan">↑{aheadCount}</span>
+                <span className="hg-tone-dim">/</span>
                 <span className="hg-kpi-delta">↓{behindCount}</span>
                 <span className="hg-kpi-meta">dirty:{repo.dirtyCount}</span>
               </div>
@@ -683,10 +678,7 @@ export function App() {
               <span className="hg-kpi-label">PR #{repo.pr.number} Readiness</span>
               <div className="hg-kpi-value-row">
                 <span
-                  className="hg-kpi-value mono"
-                  style={{
-                    color: prReviewReport.mergeable ? 'var(--hg-emerald)' : 'var(--hg-rose)'
-                  }}
+                  className={`hg-kpi-value mono ${prReviewReport.mergeable ? 'hg-tone-emerald' : 'hg-tone-rose'}`}
                 >
                   {prReadinessScore}/100
                 </span>
@@ -702,9 +694,8 @@ export function App() {
                   cx="18"
                   cy="18"
                   r="14"
-                  className="hg-ring-fill"
+                  className={`hg-ring-fill ${prReviewReport.mergeable ? 'ok' : 'alert'}`}
                   style={{
-                    stroke: prReviewReport.mergeable ? 'var(--hg-emerald)' : 'var(--hg-rose)',
                     strokeDashoffset: `${88 - (88 * prReadinessScore) / 100}`
                   }}
                 />
@@ -755,22 +746,20 @@ export function App() {
         ) : view === 'workbench' ? (
           <div className="hg-cockpit">
             <div className="hg-mobile-pane-bar">
-              <button
-                type="button"
-                className={`hg-pill-btn ${mobilePane === 'graph' ? 'active' : ''}`}
-                style={{ flex: 1, justifyContent: 'center' }}
+              <Button
+                fullWidth
+                active={mobilePane === 'graph'}
                 onClick={() => setMobilePane('graph')}
               >
                 Branch Graph ({repo.commits.length})
-              </button>
-              <button
-                type="button"
-                className={`hg-pill-btn ${mobilePane === 'diff' ? 'active' : ''}`}
-                style={{ flex: 1, justifyContent: 'center' }}
+              </Button>
+              <Button
+                fullWidth
+                active={mobilePane === 'diff'}
                 onClick={() => setMobilePane('diff')}
               >
                 Diff ({effectiveSelectedCommit.shortSha})
-              </button>
+              </Button>
             </div>
 
             <div className={mobilePane === 'graph' ? 'hg-pane' : 'hg-pane hg-pane-hidden-mobile'}>
@@ -835,27 +824,26 @@ export function App() {
 
       {/* Bottom Statusbar */}
       <footer className="hg-statusbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-          <span style={{ color: 'var(--hg-cyan)' }}>{repo.fullName}</span>
+        <div className="hg-row-md hg-min-w-0">
+          <span className="hg-tone-cyan">{repo.fullName}</span>
           <a
             href="https://github.com/superhypersource"
             target="_blank"
             rel="noreferrer"
-            className="hg-hide-mobile"
-            style={{ color: 'var(--hg-text-muted)', textDecoration: 'none' }}
+            className="hg-hide-mobile hg-status-link"
           >
             github.com/superhypersource
           </a>
           <span className="hg-hide-mobile">{repo.license}</span>
           <span className="hg-hide-tablet">/design CC-BY-SA-4.0</span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div className="hg-row-md">
           <span className="hg-hide-mobile">
             {tuiMode
               ? '1-5 TUI Tabs · t Exit TUI · ⌘K Palette'
               : '⌘K Palette · j/k Commits · d Diff · t TUI'}
           </span>
-          <span style={{ color: commitSecretReport.passed ? 'var(--hg-emerald)' : 'var(--hg-rose)' }}>
+          <span className={commitSecretReport.passed ? 'hg-tone-emerald' : 'hg-tone-rose'}>
             {commitSecretReport.passed ? 'SEC:PASS' : 'SEC:ALERT'}
           </span>
         </div>
@@ -873,58 +861,30 @@ export function App() {
         onConnected={handleRepoConnected}
       />
 
-      {shortcutsOpen && (
-        <div
-          className="hg-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShortcutsOpen(false);
-          }}
-        >
-          <div className="hg-palette" style={{ maxWidth: 460, padding: 16 }}>
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: 12
-              }}
-            >
-              <span className="mono" style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}>
-                hypergit Keyboard Map
-              </span>
-              <button type="button" className="hg-kbd" onClick={() => setShortcutsOpen(false)}>
-                ESC
-              </button>
+      <Modal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        title="hypergit Keyboard Map"
+        ariaLabel="hypergit Keyboard Map"
+        size="sm"
+      >
+        <div className="hg-stack-md">
+          {[
+            ['⌘K / /', 'Open Command Palette'],
+            ['1 – 4', 'Switch Graph&Diff / PR / Secrets / MCP (Web)'],
+            ['1 – 5', 'Switch :graph / :diff / :inspect / :pr / :secret (TUI)'],
+            ['j / k', 'Select next / previous commit'],
+            ['d', 'Toggle Split vs Unified diff'],
+            ['t', 'Toggle TUI Terminal Mirror'],
+            ['?', 'Toggle this keyboard reference']
+          ].map(([key, label]) => (
+            <div key={key} className="hg-shortcut-row">
+              <span className="hg-tone-secondary">{label}</span>
+              <span className="hg-kbd">{key}</span>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
-              {[
-                ['⌘K / /', 'Open Command Palette'],
-                ['1 – 4', 'Switch Graph&Diff / PR / Secrets / MCP (Web)'],
-                ['1 – 5', 'Switch :graph / :diff / :inspect / :pr / :secret (TUI)'],
-                ['j / k', 'Select next / previous commit'],
-                ['d', 'Toggle Split vs Unified diff'],
-                ['t', 'Toggle TUI Terminal Mirror'],
-                ['?', 'Toggle this keyboard reference']
-              ].map(([key, label]) => (
-                <div
-                  key={key}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    padding: '6px 0',
-                    borderBottom: '1px solid var(--hg-border-subtle)'
-                  }}
-                >
-                  <span style={{ color: 'var(--hg-text-secondary)' }}>{label}</span>
-                  <span className="hg-kbd">{key}</span>
-                </div>
-              ))}
-            </div>
-          </div>
+          ))}
         </div>
-      )}
+      </Modal>
     </div>
   );
 }
