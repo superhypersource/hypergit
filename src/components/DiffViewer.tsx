@@ -16,6 +16,8 @@ interface DiffViewerProps {
   loadingMessage?: string;
   error?: string | null;
   onRetry?: () => void;
+  filterQuery?: string;
+  onFilterQueryChange?: (query: string) => void;
 }
 
 interface SplitPair {
@@ -68,9 +70,13 @@ export function DiffViewer({
   loading = false,
   loadingMessage,
   error = null,
-  onRetry
+  onRetry,
+  filterQuery: controlledFilterQuery,
+  onFilterQueryChange
 }: DiffViewerProps) {
-  const [filterQuery, setFilterQuery] = useState('');
+  const [localFilterQuery, setLocalFilterQuery] = useState('');
+  const filterQuery = controlledFilterQuery ?? localFilterQuery;
+  const setFilterQuery = onFilterQueryChange ?? setLocalFilterQuery;
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
 
   const visibleFiles = useMemo(() => {

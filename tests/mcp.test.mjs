@@ -139,4 +139,92 @@ describe('hypergit MCP 2025-03-26 mesh contract', () => {
     );
     assert.deepEqual(frames.find((f) => f.id === 43)?.result, {});
   });
+
+  it('bounds concurrent stdio tools/call jobs and returns -32001 on queue overflow without dropping protocol framing', async () => {
+    const releaseFns = [];
+    const slowLoader = {
+      load(options) {
+        return new Promise((resolveLoad, rejectLoad) => {
+          const onAbort = () => {
+            const err = new Error('Cancelled');
+            err.name = 'AbortError';
+            rejectLoad(err);
+          };
+          options.signal?.addEventListener('abort', onAbort, { once: true });
+          releaseFns.push(() => {
+            options.signal?.removeEventListener('abort', onAbort);
+            resolveLoad({
+              id: 'demo',
+              org: 'superhypersource',
+              name: 'demo',
+              fullName: 'superhypersource/demo',
+              defaultBranch: 'main',
+              headBranch: 'main',
+              headSha: 'abc1234',
+              license: 'AGPL-3.0-or-later',
+              dirtyCount: 0,
+              workingTree: [],
+              branches: [{ name: 'main', sha: 'abc1234', isHead: true }],
+              commits: [],
+              pr: {
+                number: 1,
+                title: 'Test',
+                baseRef: 'main',
+                headRef: 'main',
+                author: 'dev',
+                summary: '',
+                comments: []
+              }
+            });
+          });
+        });
+      }
+    };
+
+    const harness = createStdioHarness({
+      demo: true,
+      snapshotLoader: slowLoader,
+      maxConcurrentToolCalls: 1,
+      maxQueuedToolCalls: 1
+    });
+
+    // 1 runs immediately, 2 queues, 3 overflows with -32001, ping still succeeds
+    harness.send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'hypergit_inspect_repo', arguments: { demo: true } }
+    });
+    harness.send({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'hypergit_inspect_repo', arguments: { demo: true } }
+    });
+    harness.send({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'hypergit_inspect_repo', arguments: { demo: true } }
+    });
+    harness.send({ jsonrpc: '2.0', id: 4, method: 'ping' });
+
+    // Cancel queued #2 before releasing #1
+    harness.send({
+      jsonrpc: '2.0',
+      method: 'notifications/cancelled',
+      params: { requestId: 2, reason: 'cancel_queued' }
+    });
+
+    await new Promise((r) => setTimeout(r, 20));
+    while (releaseFns.length > 0) {
+      releaseFns.shift()();
+    }
+
+    const frames = await harness.closeAndCollect();
+    assert.ok(frames.find((f) => f.id === 1)?.result?.structuredContent);
+    assert.equal(frames.find((f) => f.id === 2), undefined, 'Cancelled queued request must not emit response');
+    assert.equal(frames.find((f) => f.id === 3)?.error?.code, -32001);
+    assert.deepEqual(frames.find((f) => f.id === 4)?.result, {});
+  });
 });
