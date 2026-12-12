@@ -47,7 +47,6 @@ pub struct JsGraphEdge {
     pub to_sha: String,
     pub from_lane: u32,
     pub to_lane: u32,
-    pub to_row: u32,
     pub color_index: u32,
     pub is_merge: bool,
 }
@@ -221,7 +220,6 @@ pub fn assign_lanes(commits: Vec<JsCommitInput>) -> Vec<JsGraphRow> {
                     to_sha: e.to_sha,
                     from_lane: e.from_lane as u32,
                     to_lane: e.to_lane as u32,
-                    to_row: e.to_row as u32,
                     color_index: e.color_index as u32,
                     is_merge: e.is_merge,
                 })

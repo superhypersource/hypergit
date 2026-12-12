@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 /// Number of lane palette colors, matching `GRAPH_COLORS.length` in `src/core/engine.ts`.
 pub const GRAPH_COLORS_LEN: usize = 6;
@@ -16,7 +16,6 @@ pub struct GraphEdge {
     pub to_sha: String,
     pub from_lane: usize,
     pub to_lane: usize,
-    pub to_row: usize,
     pub color_index: usize,
     pub is_merge: bool,
 }
@@ -33,10 +32,7 @@ pub struct GraphRow {
 }
 
 pub fn assign_lanes(commits: &[CommitInput]) -> Vec<GraphRow> {
-    let mut index_by_sha: HashMap<&str, usize> = HashMap::with_capacity(commits.len());
-    for (idx, commit) in commits.iter().enumerate() {
-        index_by_sha.insert(commit.sha.as_str(), idx);
-    }
+    let commit_shas: HashSet<&str> = commits.iter().map(|c| c.sha.as_str()).collect();
 
     let mut active_tips: Vec<Option<String>> = Vec::new();
     let mut rows = Vec::with_capacity(commits.len());
@@ -81,9 +77,9 @@ pub fn assign_lanes(commits: &[CommitInput]) -> Vec<GraphRow> {
 
         let mut edges = Vec::with_capacity(commit.parents.len());
         for (parent_idx, parent_sha) in commit.parents.iter().enumerate() {
-            let Some(&to_row) = index_by_sha.get(parent_sha.as_str()) else {
+            if !commit_shas.contains(parent_sha.as_str()) {
                 continue;
-            };
+            }
             let to_lane = active_tips
                 .iter()
                 .position(|slot| slot.as_deref() == Some(parent_sha.as_str()));
@@ -95,7 +91,6 @@ pub fn assign_lanes(commits: &[CommitInput]) -> Vec<GraphRow> {
                 to_sha: parent_sha.clone(),
                 from_lane: lane,
                 to_lane: resolved_to_lane,
-                to_row,
                 color_index: edge_color,
                 is_merge: parent_idx > 0,
             });
@@ -153,11 +148,9 @@ mod tests {
         assert_eq!(rows[0].color_index, 0);
         assert_eq!(rows[0].edges.len(), 2);
         assert_eq!(rows[0].edges[0].to_sha, "c2");
-        assert_eq!(rows[0].edges[0].to_row, 2);
         assert_eq!(rows[0].edges[0].to_lane, 0);
         assert!(!rows[0].edges[0].is_merge);
         assert_eq!(rows[0].edges[1].to_sha, "b1");
-        assert_eq!(rows[0].edges[1].to_row, 1);
         assert_eq!(rows[0].edges[1].to_lane, 1);
         assert_eq!(rows[0].edges[1].color_index, 1);
         assert!(rows[0].edges[1].is_merge);

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
   clearGitHubCache,
+  clearGitHubConnectorCache,
   connectGitHubOrg,
-  connectGitHubRepo
+  connectGitHubRepo,
+  connectLocalBridge
 } from './gitBrowserConnector.js';
 
 interface RecordedCall {
@@ -179,18 +181,21 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
     }
   });
 
-  it('connectGitHubOrg for 5 repositories sends 26 requests on cold cache instead of 51', async () => {
+  it('connectGitHubOrg for 5 repositories sends 6 requests on cold cache (lazy-loading secondary repos)', async () => {
     const repos = ['hypergit', 'super-cli', 'repostitch', 'devstack-box', '.github'];
     const { mockFetch, calls } = buildMockGitHubFetch(repos);
     globalThis.fetch = mockFetch;
 
     const snapshots = await connectGitHubOrg('https://github.com/superhypersource');
 
-    assert.equal(calls.length, 26);
+    assert.equal(calls.length, 6);
     assert.equal(snapshots.length, 5);
-    for (const snap of snapshots) {
-      assert.equal(snap.commits[0].files.length, 1);
-      assert.ok(snap.commits[0].files[0].hunks.length > 0);
+    assert.equal(snapshots[0].hydrated, true);
+    assert.equal(snapshots[0].commits[0].files.length, 1);
+    assert.ok(snapshots[0].commits[0].files[0].hunks.length > 0);
+    for (const snap of snapshots.slice(1)) {
+      assert.equal(snap.hydrated, false);
+      assert.equal(snap.commits.length, 0);
     }
   });
 
@@ -200,13 +205,16 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
     globalThis.fetch = mockFetch;
 
     const first = await connectGitHubOrg('https://github.com/superhypersource');
-    assert.equal(calls.length, 11);
+    assert.equal(calls.length, 6);
     assert.ok(calls.every((c) => !c.headers['if-none-match']));
 
-    const second = await connectGitHubOrg('https://github.com/superhypersource');
-    assert.equal(calls.length, 22);
+    // Simulate a page reload where in-memory snapshot cache is cleared while ETag cache persists
+    clearGitHubConnectorCache();
 
-    const secondPassCalls = calls.slice(11);
+    const second = await connectGitHubOrg('https://github.com/superhypersource');
+    assert.equal(calls.length, 12);
+
+    const secondPassCalls = calls.slice(6);
     assert.ok(secondPassCalls.every((c) => Boolean(c.headers['if-none-match'])));
     assert.equal(second.length, first.length);
     assert.equal(second[0].fullName, first[0].fullName);
@@ -285,6 +293,9 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
     }
     assert.equal(calls.length, 110);
 
+    // Clear in-memory snapshot cache so re-fetches exercise the 100-entry ETag cache
+    clearGitHubConnectorCache();
+
     // repo-0 was evicted (FIFO), so re-fetching it should not send If-None-Match on its first endpoint
     await connectGitHubRepo('superhypersource/repo-0');
     const repo0Retry = calls.slice(110);
@@ -294,5 +305,67 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
     await connectGitHubRepo('superhypersource/repo-21');
     const repo21Retry = calls.slice(115);
     assert.ok(repo21Retry.every((c) => Boolean(c.headers['if-none-match'])));
+  });
+});
+
+describe('connectLocalBridge authentication', () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it('sends Authorization Bearer header when token is provided and omits it when empty', async () => {
+    const receivedHeaders: Array<Record<string, string>> = [];
+    globalThis.fetch = (async (_input, init) => {
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries((init?.headers ?? {}) as Record<string, string>)) {
+        headers[k.toLowerCase()] = v;
+      }
+      receivedHeaders.push(headers);
+      return new Response(
+        JSON.stringify({
+          id: 'repo',
+          org: 'local',
+          name: 'demo',
+          fullName: 'local/demo',
+          defaultBranch: 'main',
+          headBranch: 'main',
+          headSha: 'abc1234',
+          license: 'MIT',
+          dirtyCount: 0,
+          workingTree: [],
+          branches: [],
+          commits: [],
+          pr: { number: 1, title: 'Local', baseRef: 'main', headRef: 'main', author: 'dev', summary: '', comments: [] }
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const withToken = await connectLocalBridge('http://127.0.0.1:7420/', '  my-bridge-token  ');
+    assert.equal(withToken.id, 'bridge:local/demo');
+    assert.equal(receivedHeaders[0]['authorization'], 'Bearer my-bridge-token');
+
+    await connectLocalBridge('http://127.0.0.1:7420', '   ');
+    assert.equal(receivedHeaders[1]['authorization'], undefined);
+  });
+
+  it('throws actionable errors on HTTP 401 and HTTP 403 responses', async () => {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 })) as typeof fetch;
+
+    await assert.rejects(
+      () => connectLocalBridge('http://127.0.0.1:7420'),
+      /HTTP 401.*bearer token/i
+    );
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 })) as typeof fetch;
+
+    await assert.rejects(
+      () => connectLocalBridge('http://127.0.0.1:7420', 'my-bridge-token'),
+      /HTTP 403.*--allow-origin/i
+    );
   });
 });

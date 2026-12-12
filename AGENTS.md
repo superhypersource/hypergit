@@ -31,6 +31,15 @@ npm run build:all
 node dist-cli/mcp/server.js --repo .
 ```
 
+## Local Verification (CI Parity)
+Before pushing or opening a pull request, run the same checks enforced in `.github/workflows/ci.yml` and `.github/workflows/pages.yml`:
+```bash
+npm run typecheck
+npm test
+npm run build
+(cd rust && cargo test --locked)
+```
+
 ## Design & Code Invariants
 1. **Command-Palette First**: Every view, diff mode, Git connector, and agent tool must remain reachable via `⌘K` / `Ctrl+K` or `/`.
 2. **Obsidian Palette**: Use tokens from `design/tokens.css` (`--bg-void: #050608`, `--bg-surface: #090b0f`, `--accent-cyan: #22d3ee`).
