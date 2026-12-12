@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import {
   connectGitHubOrg,
   connectGitHubRepo,
@@ -12,6 +12,7 @@ import {
 import type { RepoSnapshot } from '../core/types';
 import { CopyCodeBlock } from './CopyCodeBlock';
 import { BranchIcon } from './Icons';
+import { ModalDialog } from './ModalDialog';
 
 interface ConnectGitModalProps {
   open: boolean;
@@ -20,6 +21,12 @@ interface ConnectGitModalProps {
 }
 
 type ConnectTab = 'github' | 'local' | 'bridge';
+
+const CONNECT_TABS: { id: ConnectTab; label: string }[] = [
+  { id: 'github', label: 'GitHub Live' },
+  { id: 'local', label: 'Local .git Folder' },
+  { id: 'bridge', label: 'Local CLI Bridge' }
+];
 
 export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalProps) {
   const [tab, setTab] = useState<ConnectTab>('github');
@@ -31,8 +38,36 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const tabRefs = useRef<Record<ConnectTab, HTMLButtonElement | null>>({
+    github: null,
+    local: null,
+    bridge: null
+  });
+  const idPrefix = useId();
+  const ghInputId = `${idPrefix}-gh-input`;
+  const ghTokenId = `${idPrefix}-gh-token`;
+  const bridgeUrlId = `${idPrefix}-bridge-url`;
 
-  if (!open) return null;
+  const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, currentIdx: number) => {
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') {
+      nextIdx = (currentIdx + 1) % CONNECT_TABS.length;
+    } else if (e.key === 'ArrowLeft') {
+      nextIdx = (currentIdx - 1 + CONNECT_TABS.length) % CONNECT_TABS.length;
+    } else if (e.key === 'Home') {
+      nextIdx = 0;
+    } else if (e.key === 'End') {
+      nextIdx = CONNECT_TABS.length - 1;
+    }
+
+    if (nextIdx !== null) {
+      e.preventDefault();
+      const nextTab = CONNECT_TABS[nextIdx].id;
+      setTab(nextTab);
+      setError(null);
+      tabRefs.current[nextTab]?.focus();
+    }
+  };
 
   const handleGitHubConnect = async (targetOverride?: string) => {
     const target = (targetOverride ?? ghInput).trim();
@@ -130,68 +165,63 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
   };
 
   return (
-    <div
-      className="hg-modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Connect Git Repository"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      title="Connect Live Git Repository"
+      titleIcon={<BranchIcon size={15} />}
+      maxWidth={560}
     >
-      <div className="hg-palette" style={{ maxWidth: 560, padding: 16, gap: 12 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <BranchIcon size={15} />
-            <span className="mono" style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}>
-              Connect Live Git Repository
-            </span>
-          </div>
-          <button type="button" className="hg-kbd" onClick={onClose}>
-            ESC
-          </button>
-        </div>
-
-        <div className="hg-nav-tabs" style={{ borderBottom: '1px solid var(--hg-border-subtle)', paddingBottom: 8 }}>
-          <button
-            type="button"
-            className={`hg-nav-tab ${tab === 'github' ? 'active' : ''}`}
-            onClick={() => {
-              setTab('github');
-              setError(null);
-            }}
-          >
-            GitHub Live
-          </button>
-          <button
-            type="button"
-            className={`hg-nav-tab ${tab === 'local' ? 'active' : ''}`}
-            onClick={() => {
-              setTab('local');
-              setError(null);
-            }}
-          >
-            Local .git Folder
-          </button>
-          <button
-            type="button"
-            className={`hg-nav-tab ${tab === 'bridge' ? 'active' : ''}`}
-            onClick={() => {
-              setTab('bridge');
-              setError(null);
-            }}
-          >
-            Local CLI Bridge
-          </button>
+      <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12, overflowY: 'auto' }}>
+        <div
+          className="hg-nav-tabs"
+          role="tablist"
+          aria-label="Git connection methods"
+          style={{ borderBottom: '1px solid var(--hg-border-subtle)', paddingBottom: 8 }}
+        >
+          {CONNECT_TABS.map((item, idx) => {
+            const isSelected = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                ref={(el) => {
+                  tabRefs.current[item.id] = el;
+                }}
+                id={`${idPrefix}-tab-${item.id}`}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                aria-controls={`${idPrefix}-panel-${item.id}`}
+                tabIndex={isSelected ? 0 : -1}
+                className={`hg-nav-tab ${isSelected ? 'active' : ''}`}
+                onClick={() => {
+                  setTab(item.id);
+                  setError(null);
+                }}
+                onKeyDown={(e) => handleTabKeyDown(e, idx)}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </div>
 
         {tab === 'github' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div
+            id={`${idPrefix}-panel-github`}
+            role="tabpanel"
+            aria-labelledby={`${idPrefix}-tab-github`}
+            style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+          >
             <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
               Connect to any GitHub organization (<span className="mono">https://github.com/superhypersource</span>) or repository (<span className="mono">owner/repo</span>) to inspect live branches, commit graph, diffs, PRs, and secrets.
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
+              <label htmlFor={ghInputId} className="hg-sr-only">
+                GitHub organization URL or owner/repo
+              </label>
               <input
+                id={ghInputId}
                 className="mono"
                 value={ghInput}
                 onChange={(e) => setGhInput(e.target.value)}
@@ -277,10 +307,13 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
               {showTokenInput && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div style={{ display: 'flex', gap: 8 }}>
+                    <label htmlFor={ghTokenId} className="hg-sr-only">
+                      Optional GitHub Personal Access Token
+                    </label>
                     <input
+                      id={ghTokenId}
                       type="password"
                       className="mono"
-                      aria-label="Optional GitHub Personal Access Token"
                       value={ghToken}
                       onChange={(e) => setGhToken(e.target.value)}
                       placeholder="Personal access token (in-memory only)"
@@ -323,13 +356,19 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
         )}
 
         {tab === 'local' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div
+            id={`${idPrefix}-panel-local`}
+            role="tabpanel"
+            aria-labelledby={`${idPrefix}-tab-local`}
+            style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+          >
             <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
               Pick any local Git folder from your computer. <span className="mono">hypergit</span> reads <span className="mono">.git/HEAD</span>, branches, and Git objects directly in your browser—zero files leave your device.
             </div>
             <input
               ref={folderInputRef}
               type="file"
+              aria-label="Choose local Git folder"
               style={{ display: 'none' }}
               {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
               onChange={(e) => void handleFallbackFiles(e.target.files)}
@@ -358,7 +397,12 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
         )}
 
         {tab === 'bridge' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div
+            id={`${idPrefix}-panel-bridge`}
+            role="tabpanel"
+            aria-labelledby={`${idPrefix}-tab-bridge`}
+            style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+          >
             <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
               Run the local <span className="mono">hypergit</span> CLI bridge inside any repository for full native <span className="mono">git</span> binary speed (packed objects, working tree status, and staged diffs):
             </div>
@@ -368,7 +412,11 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
               fontSize={11.5}
             />
             <div style={{ display: 'flex', gap: 8 }}>
+              <label htmlFor={bridgeUrlId} className="hg-sr-only">
+                Local CLI bridge URL
+              </label>
               <input
+                id={bridgeUrlId}
                 className="mono"
                 aria-label="Bridge URL"
                 value={bridgeUrl}
@@ -442,6 +490,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
 
         {error && (
           <div
+            role="alert"
             style={{
               padding: '8px 10px',
               borderRadius: 6,
@@ -455,6 +504,6 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
           </div>
         )}
       </div>
-    </div>
+    </ModalDialog>
   );
 }

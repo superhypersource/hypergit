@@ -17,6 +17,7 @@ import {
   TerminalIcon
 } from './components/Icons';
 import { McpConsoleView } from './components/McpConsoleView';
+import { ModalDialog } from './components/ModalDialog';
 import { PrReviewView } from './components/PrReviewView';
 import { SecretCheckView } from './components/SecretCheckView';
 import { TuiMirror } from './components/TuiMirror';
@@ -299,6 +300,8 @@ export function App() {
     [repo.commits, selectedSha]
   );
 
+  const anyModalOpen = paletteOpen || connectOpen || shortcutsOpen;
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -315,7 +318,7 @@ export function App() {
         return;
       }
 
-      if (isTyping) return;
+      if (anyModalOpen || isTyping) return;
 
       if (e.key === '/') {
         e.preventDefault();
@@ -323,10 +326,6 @@ export function App() {
       } else if (e.key === '?') {
         e.preventDefault();
         setShortcutsOpen((v) => !v);
-      } else if (e.key === 'Escape') {
-        setPaletteOpen(false);
-        setConnectOpen(false);
-        setShortcutsOpen(false);
       } else if (!tuiMode && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === '1') {
         setView('workbench');
       } else if (!tuiMode && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === '2') {
@@ -350,7 +349,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [stepCommit, tuiMode]);
+  }, [anyModalOpen, stepCommit, tuiMode]);
 
   const paletteCommands: PaletteCommand[] = useMemo(() => {
     const base: PaletteCommand[] = [
@@ -460,10 +459,27 @@ export function App() {
     tuiMode
   ]);
 
+  const connectButtonLabel = repo.id.startsWith('gh:')
+    ? 'GitHub Live'
+    : repo.id.startsWith('local:')
+      ? 'Local .git'
+      : repo.id.startsWith('bridge:')
+        ? 'Git Bridge'
+        : 'Connect Git';
+
   return (
-    <div className="hg-shell">
-      {/* Top Hyperbar */}
-      <header className="hg-topbar">
+    <>
+      <div
+        className="hg-shell"
+        inert={anyModalOpen}
+        aria-hidden={anyModalOpen || undefined}
+      >
+        <a href="#main-content" className="hg-skip-link">
+          Skip to main content
+        </a>
+
+        {/* Top Hyperbar */}
+        <header className="hg-topbar">
         <div className="hg-brand-group">
           <button
             type="button"
@@ -520,6 +536,8 @@ export function App() {
           <button
             type="button"
             className={`hg-pill-btn ${tuiMode ? 'active' : ''}`}
+            aria-label={tuiMode ? 'Exit TUI Terminal Mirror' : 'Toggle TUI Terminal Mirror'}
+            aria-pressed={tuiMode}
             onClick={() => setTuiMode((v) => !v)}
             title="Toggle TUI Terminal Mirror (t)"
           >
@@ -529,27 +547,21 @@ export function App() {
           <button
             type="button"
             className="hg-pill-btn hg-hide-mobile"
+            aria-label="Keyboard shortcuts"
             onClick={() => setShortcutsOpen(true)}
             title="Keyboard shortcuts (?)"
           >
-            <span className="mono">?</span>
+            <span className="mono" aria-hidden="true">?</span>
           </button>
           <button
             type="button"
             className={`hg-pill-btn hg-connect-cta ${repo.id.includes(':') ? 'success' : ''}`}
+            aria-label={connectButtonLabel}
             onClick={() => setConnectOpen(true)}
             title="Connect GitHub repo, local .git folder, or local CLI bridge"
           >
             <BranchIcon size={13} />
-            <span className="hg-hide-mobile">
-              {repo.id.startsWith('gh:')
-                ? 'GitHub Live'
-                : repo.id.startsWith('local:')
-                  ? 'Local .git'
-                  : repo.id.startsWith('bridge:')
-                    ? 'Git Bridge'
-                    : 'Connect Git'}
-            </span>
+            <span className="hg-hide-mobile">{connectButtonLabel}</span>
           </button>
         </div>
       </header>
@@ -745,15 +757,18 @@ export function App() {
       )}
 
       {/* Main Content */}
-      <main className="hg-workspace">
+      <main id="main-content" tabIndex={-1} className="hg-workspace">
         {tuiMode ? (
           <TuiMirror
             repo={repo}
             selectedSha={effectiveSelectedCommit.sha}
             onExitTui={() => setTuiMode(false)}
+            shortcutsDisabled={anyModalOpen}
           />
         ) : view === 'workbench' ? (
-          <div className="hg-cockpit">
+          <>
+            <h1 className="hg-sr-only">Graph &amp; Diff Workbench — {repo.fullName}</h1>
+            <div className="hg-cockpit">
             <div className="hg-mobile-pane-bar">
               <button
                 type="button"
@@ -808,6 +823,7 @@ export function App() {
               />
             </div>
           </div>
+          </>
         ) : view === 'pr' ? (
           <PrReviewView
             repo={repo}
@@ -860,6 +876,7 @@ export function App() {
           </span>
         </div>
       </footer>
+      </div>
 
       <CommandPalette
         open={paletteOpen}
@@ -873,59 +890,38 @@ export function App() {
         onConnected={handleRepoConnected}
       />
 
-      {shortcutsOpen && (
-        <div
-          className="hg-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShortcutsOpen(false);
-          }}
-        >
-          <div className="hg-palette" style={{ maxWidth: 460, padding: 16 }}>
+      <ModalDialog
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        title="hypergit Keyboard Map"
+        maxWidth={460}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5, padding: 16 }}>
+          {[
+            ['⌘K / /', 'Open Command Palette'],
+            ['1 – 4', 'Switch Graph&Diff / PR / Secrets / MCP (Web)'],
+            ['1 – 5', 'Switch :graph / :diff / :inspect / :pr / :secret (TUI)'],
+            ['j / k', 'Select next / previous commit'],
+            ['d', 'Toggle Split vs Unified diff'],
+            ['t', 'Toggle TUI Terminal Mirror'],
+            ['?', 'Toggle this keyboard reference']
+          ].map(([key, label]) => (
             <div
+              key={key}
               style={{
                 display: 'flex',
                 justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: 12
+                padding: '6px 0',
+                borderBottom: '1px solid var(--hg-border-subtle)'
               }}
             >
-              <span className="mono" style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}>
-                hypergit Keyboard Map
-              </span>
-              <button type="button" className="hg-kbd" onClick={() => setShortcutsOpen(false)}>
-                ESC
-              </button>
+              <span style={{ color: 'var(--hg-text-secondary)' }}>{label}</span>
+              <span className="hg-kbd">{key}</span>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
-              {[
-                ['⌘K / /', 'Open Command Palette'],
-                ['1 – 4', 'Switch Graph&Diff / PR / Secrets / MCP (Web)'],
-                ['1 – 5', 'Switch :graph / :diff / :inspect / :pr / :secret (TUI)'],
-                ['j / k', 'Select next / previous commit'],
-                ['d', 'Toggle Split vs Unified diff'],
-                ['t', 'Toggle TUI Terminal Mirror'],
-                ['?', 'Toggle this keyboard reference']
-              ].map(([key, label]) => (
-                <div
-                  key={key}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    padding: '6px 0',
-                    borderBottom: '1px solid var(--hg-border-subtle)'
-                  }}
-                >
-                  <span style={{ color: 'var(--hg-text-secondary)' }}>{label}</span>
-                  <span className="hg-kbd">{key}</span>
-                </div>
-              ))}
-            </div>
-          </div>
+          ))}
         </div>
-      )}
-    </div>
+      </ModalDialog>
+    </>
   );
 }
 export default App;
