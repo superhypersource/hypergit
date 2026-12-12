@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { createServer } from 'node:http';
+import { realpathSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import { fileURLToPath } from 'node:url';
 import { executeHyperAction } from '../src/core/engine.js';
 import type {
   ActionParams,
@@ -12,6 +14,15 @@ import type {
 import { startMcpServer } from '../mcp/server.js';
 import { createSnapshotLoader, loadRepoSnapshot } from './gitLoader.js';
 import { executeGitWriteAction } from './gitWriter.js';
+import {
+  DEFAULT_MAX_BODY_BYTES,
+  PayloadTooLargeError,
+  attachServerErrorHandler,
+  createHttpLifecycle,
+  readLimitedBody,
+  resolvePositiveInt,
+  type HttpLifecycle
+} from './lifecycle.js';
 
 const DEFAULT_ALLOWED_BRIDGE_ORIGINS = [
   'http://localhost:5173',
@@ -172,17 +183,29 @@ function isValidBearerToken(authHeader: string | undefined, expectedToken: strin
   return timingSafeEqual(providedBuf, expectedBuf);
 }
 
-function startBridgeServer(options: {
+export interface BridgeServerOptions {
   repoPath?: string;
   demo?: boolean;
-  port: number;
+  port?: number;
   allowOrigins?: string[];
-}): void {
+  bridgeToken?: string;
+  maxBodyBytes?: number;
+  shutdownTimeoutMs?: number | string;
+  isDraining?: () => boolean;
+}
+
+export function createBridgeServer(options: BridgeServerOptions = {}): Server {
   const allowedOrigins = buildAllowedOrigins(options.allowOrigins);
-  const bridgeToken = randomBytes(32).toString('hex');
+  const bridgeToken = options.bridgeToken ?? randomBytes(32).toString('hex');
   const snapshotLoader = createSnapshotLoader();
   const serializedSnapshots = new WeakMap<RepoSnapshot, string>();
-  const server = createServer((req, res) => {
+  const maxBodyBytes = resolvePositiveInt(
+    options.maxBodyBytes ?? process.env.HYPERGIT_MAX_BODY_BYTES,
+    DEFAULT_MAX_BODY_BYTES
+  );
+  const isDraining = options.isDraining ?? (() => false);
+
+  return createServer((req, res) => {
     res.setHeader('Vary', 'Origin');
 
     const originHeader = req.headers.origin;
@@ -203,6 +226,27 @@ function startBridgeServer(options: {
       return;
     }
 
+    const urlPath = (req.url ?? '/').split('?')[0];
+    if (req.method === 'GET' && urlPath === '/health') {
+      const draining = Boolean(isDraining());
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json; charset=utf-8'
+      };
+      if (draining) {
+        headers.Connection = 'close';
+      }
+      res.writeHead(draining ? 503 : 200, headers);
+      res.end(
+        JSON.stringify({
+          status: draining ? 'draining' : 'ok',
+          ready: !draining,
+          draining,
+          service: 'hypergit-bridge'
+        })
+      );
+      return;
+    }
+
     if (!isValidBearerToken(req.headers.authorization, bridgeToken)) {
       res.writeHead(401, {
         'Content-Type': 'application/json; charset=utf-8',
@@ -212,7 +256,6 @@ function startBridgeServer(options: {
       return;
     }
 
-    const urlPath = (req.url ?? '/').split('?')[0];
     if (req.method === 'GET' && urlPath === '/api/snapshot') {
       void snapshotLoader
         .load({ repoPath: options.repoPath, demo: options.demo })
@@ -233,63 +276,105 @@ function startBridgeServer(options: {
     }
 
     if (req.method === 'POST' && urlPath === '/api/action') {
-      let body = '';
-      req.on('data', (chunk) => {
-        body += String(chunk);
-      });
-      req.on('end', () => {
-        void (async () => {
-          try {
-            const parsed = JSON.parse(body || '{}') as {
-              action?: HyperActionName;
-              params?: ActionParams;
-            };
-            const action = parsed.action ?? 'inspect_repo';
-            const params = parsed.params ?? {};
+      void (async () => {
+        try {
+          const body = await readLimitedBody(req, maxBodyBytes);
+          const parsed = JSON.parse(body || '{}') as {
+            action?: HyperActionName;
+            params?: ActionParams;
+          };
+          const action = parsed.action ?? 'inspect_repo';
+          const params = parsed.params ?? {};
 
-            if (
-              action === 'stage' ||
-              action === 'unstage' ||
-              action === 'commit' ||
-              action === 'branch'
-            ) {
-              const outcome = await executeGitWriteAction(action, params, {
-                repoPath: options.repoPath,
-                demo: options.demo,
-                snapshotLoader
-              });
-              res.writeHead(outcome.ok ? 200 : 400, {
-                'Content-Type': 'application/json; charset=utf-8'
-              });
-              res.end(JSON.stringify(outcome.actionResult));
-              return;
-            }
-
-            const snapshot = await snapshotLoader.load({
+          if (
+            action === 'stage' ||
+            action === 'unstage' ||
+            action === 'commit' ||
+            action === 'branch'
+          ) {
+            const outcome = await executeGitWriteAction(action, params, {
               repoPath: options.repoPath,
               demo: options.demo,
-              stagedOnly: params.stagedOnly,
-              base: params.base,
-              head: params.head,
-              rev: params.rev,
-              limit: params.limit,
-              runChecks: action === 'pr_review'
+              snapshotLoader
             });
-            const result = executeHyperAction(snapshot, action, params);
-            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify(result));
-          } catch (err) {
-            res.writeHead(400, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: (err as Error).message }));
+            res.writeHead(outcome.ok ? 200 : 400, {
+              'Content-Type': 'application/json; charset=utf-8'
+            });
+            res.end(JSON.stringify(outcome.actionResult));
+            return;
           }
-        })();
-      });
+
+          const snapshot = await snapshotLoader.load({
+            repoPath: options.repoPath,
+            demo: options.demo,
+            stagedOnly: params.stagedOnly,
+            base: params.base,
+            head: params.head,
+            rev: params.rev,
+            limit: params.limit,
+            runChecks: action === 'pr_review'
+          });
+          const result = executeHyperAction(snapshot, action, params);
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          if (err instanceof PayloadTooLargeError) {
+            res.writeHead(413, {
+              'Content-Type': 'application/json; charset=utf-8',
+              Connection: 'close'
+            });
+            res.end(JSON.stringify({ error: err.message }), () => {
+              req.destroy();
+            });
+            return;
+          }
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: (err as Error).message }));
+        }
+      })();
       return;
     }
 
     res.writeHead(404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'Not found' }));
   });
+}
+
+export function startBridgeServer(options: {
+  repoPath?: string;
+  demo?: boolean;
+  port: number;
+  allowOrigins?: string[];
+  maxBodyBytes?: number;
+  shutdownTimeoutMs?: number | string;
+}): { server: Server; lifecycle: HttpLifecycle } {
+  const bridgeToken = randomBytes(32).toString('hex');
+  let lifecycle: HttpLifecycle | null = null;
+  const server = createBridgeServer({
+    repoPath: options.repoPath,
+    demo: options.demo,
+    allowOrigins: options.allowOrigins,
+    bridgeToken,
+    maxBodyBytes: options.maxBodyBytes,
+    isDraining: () => Boolean(lifecycle?.isDraining())
+  });
+
+  lifecycle = createHttpLifecycle(server, {
+    serviceName: 'hypergit-bridge',
+    shutdownTimeoutMs: options.shutdownTimeoutMs
+  });
+
+  attachServerErrorHandler(server, {
+    host: '127.0.0.1',
+    port: options.port,
+    serviceName: 'hypergit-bridge',
+    onError: () => {
+      lifecycle?.detachSignals();
+      process.exitCode = 1;
+    }
+  });
+
+  lifecycle.attachSignals();
 
   server.listen(options.port, '127.0.0.1', () => {
     const address = server.address();
@@ -299,6 +384,8 @@ function startBridgeServer(options: {
     );
     process.stdout.write(`Bridge token: ${bridgeToken}\n`);
   });
+
+  return { server, lifecycle };
 }
 
 function parseBranchCliParams(restArgs: string[]): ActionParams {
@@ -473,8 +560,21 @@ async function main(): Promise<void> {
   }
 }
 
-void main().catch((err: unknown) => {
-  const message = err instanceof Error ? err.message : String(err);
-  process.stderr.write(`hypergit error: ${message}\n`);
-  process.exitCode = 1;
-});
+function isMainModule(): boolean {
+  if (typeof process.argv[1] !== 'string' || process.argv[1].length === 0) {
+    return false;
+  }
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+  } catch {
+    return false;
+  }
+}
+
+if (isMainModule()) {
+  void main().catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`hypergit error: ${message}\n`);
+    process.exitCode = 1;
+  });
+}

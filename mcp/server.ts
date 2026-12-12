@@ -13,6 +13,7 @@ import type {
 } from '../src/core/types.js';
 import { createSnapshotLoader, type SnapshotLoader } from '../cli/gitLoader.js';
 import { executeGitWriteAction } from '../cli/gitWriter.js';
+import { createMcpLifecycle } from '../cli/lifecycle.js';
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 
@@ -36,6 +37,9 @@ export interface StartMcpServerOptions {
   snapshotLoader?: SnapshotLoader;
   input?: Readable;
   output?: Writable;
+  stderr?: Pick<NodeJS.WriteStream, 'write'>;
+  shutdownTimeoutMs?: number | string;
+  registerSignals?: boolean;
 }
 
 const COMMON_REPO_PROPERTIES = {
@@ -543,6 +547,7 @@ function sendMessage(output: Writable, msg: unknown): void {
 export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<void> {
   const input = defaults.input ?? process.stdin;
   const output = defaults.output ?? process.stdout;
+  const stderr = defaults.stderr ?? process.stderr;
   const { handleRequest, abortAll } = createMcpRequestHandler({
     ...defaults,
     sendNotification: (msg) => sendMessage(output, msg)
@@ -550,7 +555,28 @@ export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<vo
   const rl = createInterface({ input, crlfDelay: Infinity });
   const pendingTasks = new Set<Promise<void>>();
 
+  const lifecycle = createMcpLifecycle({
+    serviceName: 'hypergit-mcp',
+    rl,
+    stderr,
+    shutdownTimeoutMs: defaults.shutdownTimeoutMs,
+    waitForDrain: async () => {
+      if (pendingTasks.size > 0) {
+        await Promise.allSettled([...pendingTasks]);
+      }
+    },
+    onForceShutdown: () => {
+      abortAll('Shutdown deadline reached');
+    }
+  });
+
+  if (defaults.registerSignals !== false) {
+    lifecycle.attachSignals();
+  }
+
   rl.on('line', (line) => {
+    if (lifecycle.isShuttingDown()) return;
+
     const trimmed = line.trim();
     if (!trimmed) return;
 
@@ -580,6 +606,7 @@ export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<vo
 
   return new Promise<void>((resolveDone) => {
     rl.once('close', () => {
+      lifecycle.detachSignals();
       void Promise.allSettled([...pendingTasks]).then(() => {
         abortAll('Transport closed');
         resolveDone();
