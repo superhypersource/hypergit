@@ -4,7 +4,7 @@ import { after, before, describe, it } from 'node:test';
 import { DEMO_REPOS } from '../src/core/demoRepo.js';
 import { executeHyperAction } from '../src/core/engine.js';
 import type { HyperActionName } from '../src/core/types.js';
-import { createBridgeServer, MAX_ACTION_BODY_BYTES, type BridgeServerHandle } from './hypergit.js';
+import { createBridgeServer, MAX_ACTION_BODY_BYTES } from './hypergit.js';
 
 interface HttpResponseResult {
   status: number;
@@ -66,30 +66,28 @@ function sendRawRequest(
 }
 
 describe('hypergit bridge server security hardening', () => {
-  let handle: BridgeServerHandle;
+  let server: http.Server;
   let port: number;
+  const bridgeToken = 'a'.repeat(64);
 
   before(async () => {
-    handle = createBridgeServer({
+    server = createBridgeServer({
       demo: true,
-      allowOrigins: ['https://workbench.example.test']
+      allowOrigins: ['https://workbench.example.test'],
+      bridgeToken
     });
     await new Promise<void>((resolve) => {
-      handle.server.listen(0, '127.0.0.1', () => resolve());
+      server.listen(0, '127.0.0.1', () => resolve());
     });
-    const addr = handle.server.address();
+    const addr = server.address();
     assert.ok(addr && typeof addr === 'object');
     port = addr.port;
   });
 
   after(async () => {
     await new Promise<void>((resolve, reject) => {
-      handle.server.close((err) => (err ? reject(err) : resolve()));
+      server.close((err) => (err ? reject(err) : resolve()));
     });
-  });
-
-  it('generates a 24-byte (48 hex char) per-session token by default', () => {
-    assert.match(handle.token, /^[0-9a-f]{48}$/);
   });
 
   it('rejects disallowed Origin headers with HTTP 403 and no Access-Control-Allow-Origin', async () => {
@@ -98,7 +96,7 @@ describe('hypergit bridge server security hardening', () => {
       path: '/api/snapshot',
       headers: {
         Origin: 'https://evil.example',
-        Authorization: `Bearer ${handle.token}`
+        Authorization: `Bearer ${bridgeToken}`
       }
     });
 
@@ -165,7 +163,7 @@ describe('hypergit bridge server security hardening', () => {
       path: '/api/action',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${'0'.repeat(48)}`
+        Authorization: `Bearer ${'0'.repeat(64)}`
       },
       body: JSON.stringify({ action: 'inspect_repo' })
     });
@@ -177,7 +175,7 @@ describe('hypergit bridge server security hardening', () => {
       method: 'GET',
       path: '/api/snapshot',
       headers: {
-        Authorization: `Bearer ${handle.token}`
+        Authorization: `Bearer ${bridgeToken}`
       }
     });
 
@@ -187,7 +185,7 @@ describe('hypergit bridge server security hardening', () => {
     assert.ok(parsed.fullName);
   });
 
-  it('rejects oversized POST /api/action payloads (> 64 KiB) with HTTP 413', async () => {
+  it('rejects oversized POST /api/action payloads with HTTP 413', async () => {
     const oversizedPayload = JSON.stringify({
       action: 'inspect_repo',
       params: { snippet: 'A'.repeat(MAX_ACTION_BODY_BYTES + 1024) }
@@ -199,7 +197,7 @@ describe('hypergit bridge server security hardening', () => {
       headers: {
         'Content-Type': 'application/json',
         'Content-Length': String(Buffer.byteLength(oversizedPayload, 'utf8')),
-        Authorization: `Bearer ${handle.token}`
+        Authorization: `Bearer ${bridgeToken}`
       },
       body: oversizedPayload
     });
@@ -211,7 +209,7 @@ describe('hypergit bridge server security hardening', () => {
       headers: {
         'Content-Type': 'application/json',
         'Transfer-Encoding': 'chunked',
-        Authorization: `Bearer ${handle.token}`
+        Authorization: `Bearer ${bridgeToken}`
       },
       body: oversizedPayload,
       chunked: true
@@ -219,14 +217,40 @@ describe('hypergit bridge server security hardening', () => {
     assert.equal(chunked.status, 413);
   });
 
-  it('rejects unknown action names in POST /api/action with HTTP 400 and succeeds for valid actions', async () => {
+  it('rejects unknown action names and non-object payloads in POST /api/action with HTTP 400 and succeeds for valid actions', async () => {
+    const nonObjectRes = await sendRawRequest(port, {
+      method: 'POST',
+      path: '/api/action',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'http://127.0.0.1:5173',
+        Authorization: `Bearer ${bridgeToken}`
+      },
+      body: JSON.stringify(['inspect_repo'])
+    });
+    assert.equal(nonObjectRes.status, 400);
+    assert.match(nonObjectRes.body, /JSON object/);
+
+    const badParamsRes = await sendRawRequest(port, {
+      method: 'POST',
+      path: '/api/action',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'http://127.0.0.1:5173',
+        Authorization: `Bearer ${bridgeToken}`
+      },
+      body: JSON.stringify({ action: 'inspect_repo', params: 'not-an-object' })
+    });
+    assert.equal(badParamsRes.status, 400);
+    assert.match(badParamsRes.body, /params must be a JSON object/);
+
     const invalidRes = await sendRawRequest(port, {
       method: 'POST',
       path: '/api/action',
       headers: {
         'Content-Type': 'application/json',
         Origin: 'http://127.0.0.1:5173',
-        Authorization: `Bearer ${handle.token}`
+        Authorization: `Bearer ${bridgeToken}`
       },
       body: JSON.stringify({ action: 'delete_everything' })
     });
@@ -239,7 +263,7 @@ describe('hypergit bridge server security hardening', () => {
       headers: {
         'Content-Type': 'application/json',
         Origin: 'http://127.0.0.1:5173',
-        Authorization: `Bearer ${handle.token}`
+        Authorization: `Bearer ${bridgeToken}`
       },
       body: JSON.stringify({ action: 'inspect_repo' })
     });

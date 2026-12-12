@@ -124,8 +124,8 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
       const message = (err as Error).message;
       setError(
         message.includes('HTTP 401')
-          ? `Bridge authentication failed (${message}). Paste the session token printed when starting hypergit bridge.`
-          : `Could not reach hypergit bridge (${message}). Start it with: npx @superhypersource/hypergit bridge --repo /path/to/your/repo`
+          ? `Bridge authentication failed (${message}). Paste the Bridge token printed when starting hypergit bridge.`
+          : `Could not reach hypergit bridge (${message}). Start it with: npx @superhypersource/hypergit bridge --repo /path/to/your/repo and paste the printed Bridge token.`
       );
     } finally {
       setLoading(false);
@@ -373,7 +373,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
             <div style={{ display: 'flex', gap: 8 }}>
               <input
                 className="mono"
-                aria-label="Bridge Server URL"
+                aria-label="Bridge URL"
                 value={bridgeUrl}
                 onChange={(e) => setBridgeUrl(e.target.value)}
                 onKeyDown={(e) => {
@@ -400,45 +400,45 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                 {loading ? 'Connecting…' : 'Connect Bridge'}
               </button>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input
-                  type="password"
-                  className="mono"
-                  aria-label="Bridge Session Token"
-                  value={bridgeToken}
-                  onChange={(e) => setBridgeToken(e.target.value)}
-                  placeholder="Session token printed by hypergit bridge"
-                  autoComplete="off"
-                  spellCheck={false}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void handleBridgeConnect();
-                  }}
-                  style={{
-                    flex: 1,
-                    height: 32,
-                    padding: '0 10px',
-                    borderRadius: 6,
-                    background: 'var(--hg-bg-void)',
-                    border: '1px solid var(--hg-border-default)',
-                    fontSize: 12,
-                    outline: 'none'
-                  }}
-                />
-                {bridgeToken && (
-                  <button
-                    type="button"
-                    className="hg-pill-btn"
-                    style={{ height: 32, padding: '0 10px', fontSize: 11.5 }}
-                    onClick={() => setBridgeToken('')}
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-              <div style={{ fontSize: 11, color: 'var(--hg-text-muted)', lineHeight: 1.45 }}>
-                Paste the per-session bearer token printed to stdout by <span className="mono">hypergit bridge</span>. Kept strictly in memory for this session.
-              </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                type="password"
+                className="mono"
+                aria-label="Bridge Bearer Token"
+                value={bridgeToken}
+                onChange={(e) => setBridgeToken(e.target.value)}
+                placeholder="Paste Bridge token printed on startup"
+                autoComplete="off"
+                spellCheck={false}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleBridgeConnect();
+                }}
+                style={{
+                  flex: 1,
+                  height: 32,
+                  padding: '0 10px',
+                  borderRadius: 6,
+                  background: 'var(--hg-bg-void)',
+                  border: '1px solid var(--hg-border-default)',
+                  fontSize: 12,
+                  outline: 'none'
+                }}
+              />
+              {bridgeToken && (
+                <button
+                  type="button"
+                  className="hg-pill-btn"
+                  style={{ height: 32, padding: '0 10px', fontSize: 11.5 }}
+                  onClick={() => setBridgeToken('')}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--hg-text-muted)', lineHeight: 1.45 }}>
+              Paste the per-session bearer token printed when <span className="mono">hypergit bridge</span> starts.
+              If serving this workbench from a custom origin, pass{' '}
+              <span className="mono">--allow-origin &lt;origin&gt;</span>.
             </div>
           </div>
         )}
