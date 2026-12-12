@@ -93,7 +93,8 @@ describe('hypergit bridge and MCP lifecycle, probes, and body limits', () => {
   });
 
   it('bridge POST /api/action rejects payloads exceeding byte cap with HTTP 413 and Connection: close without buffering full stream', async () => {
-    const server = createBridgeServer({ demo: true, maxBodyBytes: 512 });
+    const bridgeToken = 'test-lifecycle-bridge-token';
+    const server = createBridgeServer({ demo: true, maxBodyBytes: 512, bridgeToken });
     await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', () => resolveListen()));
     const addr = server.address();
     const port = typeof addr === 'object' && addr ? addr.port : 0;
@@ -105,6 +106,7 @@ describe('hypergit bridge and MCP lifecycle, probes, and body limits', () => {
         method: 'POST',
         path: '/api/action',
         headers: {
+          Authorization: `Bearer ${bridgeToken}`,
           'Content-Type': 'application/json',
           'Content-Length': String(Buffer.byteLength(oversized))
         },
@@ -122,6 +124,7 @@ describe('hypergit bridge and MCP lifecycle, probes, and body limits', () => {
             method: 'POST',
             path: '/api/action',
             headers: {
+              Authorization: `Bearer ${bridgeToken}`,
               'Content-Type': 'application/json',
               'Transfer-Encoding': 'chunked'
             }

@@ -11,13 +11,21 @@
   "bin": {
     "hypergit": "./dist-cli/cli/hypergit.js"
   },
+  "files": [
+    "dist-cli/",
+    "README.md",
+    "LICENSE",
+    "MANIFESTO.md"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:cli": "tsc -p tsconfig.cli.json",
     "build:all": "npm run build && npm run build:cli",
+    "prepack": "npm run build:cli",
+    "prepublishOnly": "npm run build:cli",
     "typecheck": "tsc -b --noEmit && tsc -p tsconfig.cli.json --noEmit",
-    "test": "npm run build:cli && node --test dist-cli/src/core/gitBrowserConnector.test.js dist-cli/src/core/secretScanner.test.js dist-cli/cli/hypergit.test.js dist-cli/cli/lifecycle.test.js tests/*.test.mjs",
+    "test": "npm run build:cli && node --test dist-cli/src/core/*.test.js dist-cli/cli/*.test.js tests/*.test.mjs",
     "mcp": "node dist-cli/mcp/server.js --demo"
   },
   "dependencies": {

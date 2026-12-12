@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +17,13 @@ import {
   type HttpLifecycle
 } from './lifecycle.js';
 
+const DEFAULT_ALLOWED_BRIDGE_ORIGINS = [
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:4173',
+  'http://127.0.0.1:4173'
+];
+
 function printHelp(): void {
   process.stdout.write(`hypergit — superhypersource Hyper Open-Source Git CLI & MCP Server (AGPLv3)
 
@@ -32,17 +40,18 @@ Commands:
   bridge        Start local HTTP bridge for browser workbench live Git access
 
 Options:
-  --repo <path>   Target local Git repository (defaults to cwd or demo fallback)
-  --port <n>      Port for bridge server (default: 7420)
-  --demo          Force clean-room superhypersource/hypergit demo repository
-  --file <path>   Filter diff to matching file path
-  --limit <n>     Limit graph rows
-  --base <ref>    Base Git ref for pr-review diff range
-  --head <ref>    Head Git ref for pr-review diff range
-  --staged        Check staged delta only
-  --json          Emit structured JSON output
-  --tui           Emit TUI terminal view (default)
-  --help, -h      Show help
+  --repo <path>          Target local Git repository (defaults to cwd or demo fallback)
+  --port <n>             Port for bridge server (default: 7420)
+  --allow-origin <url>   Additional allowed browser origin for bridge CORS (repeatable)
+  --demo                 Force clean-room superhypersource/hypergit demo repository
+  --file <path>          Filter diff to matching file path
+  --limit <n>            Limit graph rows
+  --base <ref>           Base Git ref for pr-review diff range
+  --head <ref>           Head Git ref for pr-review diff range
+  --staged               Check staged delta only
+  --json                 Emit structured JSON output
+  --tui                  Emit TUI terminal view (default)
+  --help, -h             Show help
 `);
 }
 
@@ -54,16 +63,73 @@ function getFlagValue(args: string[], flag: string): string | undefined {
   return undefined;
 }
 
+function getFlagValues(args: string[], flag: string): string[] {
+  const values: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === flag && i + 1 < args.length) {
+      values.push(args[i + 1]);
+      i++;
+    }
+  }
+  return values;
+}
+
+function normalizeAllowedOrigin(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '*') {
+    throw new Error(`Invalid --allow-origin value "${raw}": wildcard or empty origins are not permitted.`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid --allow-origin URL "${raw}": expected an http:// or https:// origin.`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Invalid --allow-origin protocol "${parsed.protocol}": only http: and https: are allowed.`);
+  }
+  return parsed.origin;
+}
+
+function buildAllowedOrigins(extraOrigins?: string[]): Set<string> {
+  const allowed = new Set<string>(DEFAULT_ALLOWED_BRIDGE_ORIGINS);
+  if (extraOrigins) {
+    for (const rawEntry of extraOrigins) {
+      for (const part of rawEntry.split(',')) {
+        const trimmed = part.trim();
+        if (trimmed) {
+          allowed.add(normalizeAllowedOrigin(trimmed));
+        }
+      }
+    }
+  }
+  return allowed;
+}
+
+function isValidBearerToken(authHeader: string | undefined, expectedToken: string): boolean {
+  if (!authHeader) return false;
+  const match = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
+  if (!match) return false;
+  const providedBuf = Buffer.from(match[1], 'utf8');
+  const expectedBuf = Buffer.from(expectedToken, 'utf8');
+  if (providedBuf.length !== expectedBuf.length) return false;
+  return timingSafeEqual(providedBuf, expectedBuf);
+}
+
 export interface BridgeServerOptions {
   repoPath?: string;
   demo?: boolean;
   port?: number;
+  allowOrigins?: string[];
+  bridgeToken?: string;
   maxBodyBytes?: number;
   shutdownTimeoutMs?: number | string;
   isDraining?: () => boolean;
 }
 
 export function createBridgeServer(options: BridgeServerOptions = {}): Server {
+  const allowedOrigins = buildAllowedOrigins(options.allowOrigins);
+  const bridgeToken = options.bridgeToken ?? randomBytes(32).toString('hex');
   const snapshotLoader = createSnapshotLoader();
   const serializedSnapshots = new WeakMap<RepoSnapshot, string>();
   const maxBodyBytes = resolvePositiveInt(
@@ -73,9 +139,19 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
   const isDraining = options.isDraining ?? (() => false);
 
   return createServer((req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Vary', 'Origin');
+
+    const originHeader = req.headers.origin;
+    if (originHeader !== undefined) {
+      if (!allowedOrigins.has(originHeader)) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'Forbidden: origin not allowed' }));
+        return;
+      }
+      res.setHeader('Access-Control-Allow-Origin', originHeader);
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    }
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
@@ -101,6 +177,15 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
           service: 'hypergit-bridge'
         })
       );
+      return;
+    }
+
+    if (!isValidBearerToken(req.headers.authorization, bridgeToken)) {
+      res.writeHead(401, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'WWW-Authenticate': 'Bearer'
+      });
+      res.end(JSON.stringify({ error: 'Unauthorized: missing or invalid bearer token' }));
       return;
     }
 
@@ -172,13 +257,17 @@ export function startBridgeServer(options: {
   repoPath?: string;
   demo?: boolean;
   port: number;
+  allowOrigins?: string[];
   maxBodyBytes?: number;
   shutdownTimeoutMs?: number | string;
 }): { server: Server; lifecycle: HttpLifecycle } {
+  const bridgeToken = randomBytes(32).toString('hex');
   let lifecycle: HttpLifecycle | null = null;
   const server = createBridgeServer({
     repoPath: options.repoPath,
     demo: options.demo,
+    allowOrigins: options.allowOrigins,
+    bridgeToken,
     maxBodyBytes: options.maxBodyBytes,
     isDraining: () => Boolean(lifecycle?.isDraining())
   });
@@ -201,11 +290,12 @@ export function startBridgeServer(options: {
   lifecycle.attachSignals();
 
   server.listen(options.port, '127.0.0.1', () => {
-    const addr = server.address();
-    const boundPort = typeof addr === 'object' && addr ? addr.port : options.port;
+    const address = server.address();
+    const boundPort = typeof address === 'object' && address ? address.port : options.port;
     process.stdout.write(
       `hypergit bridge listening on http://127.0.0.1:${boundPort} (repo: ${options.repoPath ?? process.cwd()})\n`
     );
+    process.stdout.write(`Bridge token: ${bridgeToken}\n`);
   });
 
   return { server, lifecycle };
@@ -229,8 +319,11 @@ async function main(): Promise<void> {
   }
 
   if (subcommand === 'bridge') {
-    const port = Number(getFlagValue(argv, '--port') ?? '7420') || 7420;
-    startBridgeServer({ repoPath, demo, port });
+    const portRaw = getFlagValue(argv, '--port');
+    const parsedPort = portRaw !== undefined ? Number(portRaw) : 7420;
+    const port = Number.isInteger(parsedPort) && parsedPort >= 0 && parsedPort <= 65535 ? parsedPort : 7420;
+    const allowOrigins = getFlagValues(argv, '--allow-origin');
+    startBridgeServer({ repoPath, demo, port, allowOrigins });
     return;
   }
 

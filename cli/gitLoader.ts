@@ -33,6 +33,7 @@ export interface LoadRepoSnapshotOptions {
   base?: string;
   head?: string;
   maxDiffBytes?: number;
+  signal?: AbortSignal;
 }
 
 export interface SnapshotLoaderOptions {
@@ -70,16 +71,46 @@ function resolveMaxDiffBytes(explicit?: number): number {
   return DEFAULT_GIT_DIFF_MAX_BYTES;
 }
 
-async function runGit(cwd: string, args: string[]): Promise<string> {
+function createAbortError(signal?: AbortSignal): Error {
+  const reason = signal?.reason;
+  const message =
+    reason instanceof Error
+      ? reason.message
+      : typeof reason === 'string' && reason.length > 0
+        ? reason
+        : 'Operation aborted';
+  const err = new Error(message);
+  err.name = 'AbortError';
+  return err;
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw createAbortError(signal);
+  }
+}
+
+async function runGit(cwd: string, args: string[], signal?: AbortSignal): Promise<string> {
+  throwIfAborted(signal);
   const { stdout } = await execFileAsync('git', args, {
     cwd,
     encoding: 'utf8',
-    maxBuffer: GIT_META_MAX_BUFFER
+    maxBuffer: GIT_META_MAX_BUFFER,
+    signal
   });
   return stdout.trimEnd();
 }
 
-async function runGitStreaming(cwd: string, args: string[], maxBytes: number): Promise<string> {
+async function runGitStreaming(
+  cwd: string,
+  args: string[],
+  maxBytes: number,
+  signal?: AbortSignal
+): Promise<string> {
+  if (signal?.aborted) {
+    throw createAbortError(signal);
+  }
+
   return new Promise<string>((resolvePromise, rejectPromise) => {
     const child = spawn('git', args, {
       cwd,
@@ -92,17 +123,30 @@ async function runGitStreaming(cwd: string, args: string[], maxBytes: number): P
     let stderrBytes = 0;
     let settled = false;
 
+    const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort);
+    };
+
     const finishReject = (err: Error) => {
       if (settled) return;
       settled = true;
+      cleanup();
       rejectPromise(err);
     };
 
     const finishResolve = (value: string) => {
       if (settled) return;
       settled = true;
+      cleanup();
       resolvePromise(value);
     };
+
+    const onAbort = () => {
+      child.kill('SIGTERM');
+      finishReject(createAbortError(signal));
+    };
+
+    signal?.addEventListener('abort', onAbort, { once: true });
 
     child.stdout.on('data', (chunk: Buffer) => {
       if (settled) return;
@@ -428,19 +472,23 @@ async function loadBranchRangeDiff(
   root: string,
   baseRef: string,
   headRef: string,
-  maxDiffBytes: number
+  maxDiffBytes: number,
+  signal?: AbortSignal
 ): Promise<DiffFile[]> {
+  throwIfAborted(signal);
   // Verify both refs resolve to valid commits so invalid refs fail closed immediately.
   try {
-    await runGit(root, ['rev-parse', '--verify', `${baseRef}^{commit}`]);
+    await runGit(root, ['rev-parse', '--verify', `${baseRef}^{commit}`], signal);
   } catch (err) {
+    if (signal?.aborted) throw createAbortError(signal);
     throw new DiffLoadError(
       `Invalid base ref "${baseRef}": ${err instanceof Error ? err.message : String(err)}`
     );
   }
   try {
-    await runGit(root, ['rev-parse', '--verify', `${headRef}^{commit}`]);
+    await runGit(root, ['rev-parse', '--verify', `${headRef}^{commit}`], signal);
   } catch (err) {
+    if (signal?.aborted) throw createAbortError(signal);
     throw new DiffLoadError(
       `Invalid head ref "${headRef}": ${err instanceof Error ? err.message : String(err)}`
     );
@@ -450,7 +498,8 @@ async function loadBranchRangeDiff(
     const rawRangeDiff = await runGitStreaming(
       root,
       ['diff', '--unified=3', '--no-color', '--no-ext-diff', `${baseRef}...${headRef}`],
-      maxDiffBytes
+      maxDiffBytes,
+      signal
     );
     return parseUnifiedDiff(rawRangeDiff);
   } catch (err) {
@@ -459,7 +508,8 @@ async function loadBranchRangeDiff(
       const rawTwoDot = await runGitStreaming(
         root,
         ['diff', '--unified=3', '--no-color', '--no-ext-diff', `${baseRef}..${headRef}`],
-        maxDiffBytes
+        maxDiffBytes,
+        signal
       );
       return parseUnifiedDiff(rawTwoDot);
     }
@@ -468,6 +518,8 @@ async function loadBranchRangeDiff(
 }
 
 export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promise<RepoSnapshot> {
+  const { signal } = options;
+  throwIfAborted(signal);
   if (options.demo) {
     return DEMO_REPOS[0];
   }
@@ -477,8 +529,9 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
 
   let root: string;
   try {
-    root = await runGit(targetDir, ['rev-parse', '--show-toplevel']);
-  } catch {
+    root = await runGit(targetDir, ['rev-parse', '--show-toplevel'], signal);
+  } catch (err) {
+    if (signal?.aborted) throw createAbortError(signal);
     if (!options.repoPath && !options.stagedOnly && !options.base && !options.head) {
       return DEMO_REPOS[0];
     }
@@ -489,14 +542,15 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
   const logFormat = '%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%ar%x1f%s%x1f%D';
 
   const [headBranchRaw, headShaRaw, statusOut, branchOut, licenseInfo] = await Promise.all([
-    runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() =>
-      runGit(root, ['symbolic-ref', '--short', 'HEAD']).catch(() => 'HEAD')
+    runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD'], signal).catch(() =>
+      runGit(root, ['symbolic-ref', '--short', 'HEAD'], signal).catch(() => 'HEAD')
     ),
-    runGit(root, ['rev-parse', 'HEAD']).catch(() => ''),
-    runGit(root, ['--no-optional-locks', 'status', '--porcelain']),
-    runGit(root, ['for-each-ref', '--format=%(refname:short)|%(objectname)|%(HEAD)', 'refs/heads']),
+    runGit(root, ['rev-parse', 'HEAD'], signal).catch(() => ''),
+    runGit(root, ['--no-optional-locks', 'status', '--porcelain'], signal),
+    runGit(root, ['for-each-ref', '--format=%(refname:short)|%(objectname)|%(HEAD)', 'refs/heads'], signal),
     detectRepoLicense(root)
   ]);
+  throwIfAborted(signal);
 
   const hasHeadCommit = headShaRaw.length > 0;
   const headBranch = headBranchRaw || 'HEAD';
@@ -533,25 +587,28 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
   const needCommitPatches = hasHeadCommit && !options.stagedOnly && !options.base && !options.head;
 
   const [logOut, batchedPatchesOut, stagedFiles, prRangeFiles] = await Promise.all([
-    hasHeadCommit ? runGit(root, ['log', '-n', '12', `--format=${logFormat}`]) : Promise.resolve(''),
+    hasHeadCommit ? runGit(root, ['log', '-n', '12', `--format=${logFormat}`], signal) : Promise.resolve(''),
     needCommitPatches
       ? runGitStreaming(
           root,
           ['log', '-n', '5', '-p', '--cc', '--unified=3', `--format=${COMMIT_PATCH_MARKER}%H`],
-          maxDiffBytes
+          maxDiffBytes,
+          signal
         )
       : Promise.resolve(''),
     options.stagedOnly
       ? runGitStreaming(
           root,
           ['diff', '--cached', '--unified=3', '--no-color', '--no-ext-diff'],
-          maxDiffBytes
+          maxDiffBytes,
+          signal
         ).then((raw) => parseUnifiedDiff(raw))
       : Promise.resolve(undefined),
     options.base || options.head
-      ? loadBranchRangeDiff(root, options.base ?? defaultBranch, options.head ?? 'HEAD', maxDiffBytes)
+      ? loadBranchRangeDiff(root, options.base ?? defaultBranch, options.head ?? 'HEAD', maxDiffBytes, signal)
       : Promise.resolve(undefined)
   ]);
+  throwIfAborted(signal);
 
   const patchBySha = splitBatchedCommitPatches(batchedPatchesOut);
   const commits: CommitNode[] = logOut
@@ -641,8 +698,13 @@ export function createSnapshotLoader(config: SnapshotLoaderOptions = {}): Snapsh
 
   return {
     async load(options: LoadRepoSnapshotOptions): Promise<RepoSnapshot> {
+      throwIfAborted(options.signal);
       if (options.demo) {
         return DEMO_REPOS[0];
+      }
+
+      if (options.signal) {
+        return loader(options);
       }
 
       const keyInfo = await computeSnapshotCacheKey(options.repoPath);
