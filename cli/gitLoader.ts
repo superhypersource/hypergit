@@ -51,7 +51,6 @@ export interface SnapshotLoaderOptions {
 
 export interface SnapshotLoader {
   load: (options: LoadRepoSnapshotOptions) => Promise<RepoSnapshot>;
-  clear: () => void;
 }
 
 interface SnapshotCacheKey {
@@ -888,11 +887,6 @@ export function createSnapshotLoader(config: SnapshotLoaderOptions = {}): Snapsh
 
       inFlight.set(key, requestPromise);
       return requestPromise;
-    },
-
-    clear(): void {
-      cache.clear();
-      inFlight.clear();
     }
   };
 }

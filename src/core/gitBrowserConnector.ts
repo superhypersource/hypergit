@@ -180,6 +180,7 @@ function writeETagCache(key: string, entry: ETagCacheEntry): void {
 export function clearGitHubCache(): void {
   etagMemoryCache.clear();
   etagStorageHydrated = false;
+  clearGitHubConnectorCache();
   const storage = getSessionStorageSafe();
   if (!storage) return;
   try {
@@ -244,30 +245,166 @@ async function fetchJson<T>(url: string, token?: string): Promise<T> {
   return data;
 }
 
+export interface CommitDetailResult {
+  files: DiffFile[];
+  totalAdditions: number;
+  totalDeletions: number;
+}
+
+const repoSnapshotCache = new Map<string, RepoSnapshot>();
+const inFlightRepoRequests = new Map<string, Promise<RepoSnapshot>>();
+const commitDetailCache = new Map<string, CommitDetailResult>();
+const inFlightCommitRequests = new Map<string, Promise<CommitDetailResult>>();
+
+function normalizeAuthScope(token?: string): string {
+  const clean = token?.trim();
+  return clean ? `auth:${clean}` : 'anon';
+}
+
+function normalizeRepoKey(owner: string, repo: string, token?: string): string {
+  return `${normalizeAuthScope(token)}:${owner.toLowerCase()}/${repo.toLowerCase()}`;
+}
+
+function normalizeCommitKey(owner: string, repo: string, sha: string, token?: string): string {
+  return `${normalizeRepoKey(owner, repo, token)}@${sha}`;
+}
+
+export function clearGitHubConnectorCache(): void {
+  repoSnapshotCache.clear();
+  inFlightRepoRequests.clear();
+  commitDetailCache.clear();
+  inFlightCommitRequests.clear();
+}
+
+function parseGhCommitFiles(detail?: GhCommitDetail): CommitDetailResult {
+  const statusMap: Record<string, DiffFile['status']> = {
+    added: 'added',
+    removed: 'deleted',
+    renamed: 'renamed',
+    modified: 'modified'
+  };
+  const files: DiffFile[] = (detail?.files ?? []).map((f) => ({
+    path: f.filename,
+    oldPath: f.previous_filename,
+    status: statusMap[f.status] ?? 'modified',
+    language: detectLanguage(f.filename),
+    additions: f.additions,
+    deletions: f.deletions,
+    hunks: buildHunkFromPatch(f.patch ?? '')
+  }));
+  const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
+  const totalDeletions = files.reduce((s, f) => s + f.deletions, 0);
+  return { files, totalAdditions, totalDeletions };
+}
+
+function createUnloadedOrgRepoSnapshot(orgFallback: string, item: Partial<GhRepoMeta> & { full_name: string }): RepoSnapshot {
+  const parsed = parseGitHubSlug(item.full_name);
+  const owner = item.owner?.login ?? parsed?.owner ?? orgFallback;
+  const name = item.name ?? parsed?.repo ?? item.full_name;
+  const fullName = item.full_name || `${owner}/${name}`;
+  const defaultBranch = item.default_branch || 'main';
+
+  return {
+    id: `gh:${fullName}`,
+    org: owner,
+    name,
+    fullName,
+    defaultBranch,
+    headBranch: defaultBranch,
+    headSha: '',
+    license: item.license?.spdx_id || 'Open Source',
+    dirtyCount: 0,
+    workingTree: [],
+    branches: [],
+    commits: [],
+    hydrated: false,
+    pr: {
+      number: 0,
+      title: `Ready to load (${defaultBranch})`,
+      baseRef: defaultBranch,
+      headRef: defaultBranch,
+      author: owner,
+      summary: `Select ${fullName} to load live branches, commits, and diffs from GitHub.`,
+      comments: []
+    }
+  };
+}
+
 /**
- * Connects directly to a GitHub organization/user URL (e.g. https://github.com/superhypersource)
- * and loads snapshots for its public repositories.
+ * Fetches detailed file diffs for a single GitHub commit on demand, with caching
+ * and in-flight deduplication keyed by `owner/repo@sha`.
+ */
+export async function fetchGitHubCommitDetail(
+  repoFullName: string,
+  sha: string,
+  token?: string
+): Promise<CommitDetailResult> {
+  const slug = parseGitHubSlug(repoFullName);
+  if (!slug || !sha) {
+    throw new Error('Enter a valid GitHub repository and commit SHA.');
+  }
+
+  const cacheKey = normalizeCommitKey(slug.owner, slug.repo, sha, token);
+  const cached = commitDetailCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const inFlight = inFlightCommitRequests.get(cacheKey);
+  if (inFlight) {
+    return inFlight;
+  }
+
+  const base = `https://api.github.com/repos/${encodeURIComponent(slug.owner)}/${encodeURIComponent(slug.repo)}`;
+  const request = fetchJson<GhCommitDetail>(`${base}/commits/${encodeURIComponent(sha)}`, token)
+    .then((detail) => {
+      const parsed = parseGhCommitFiles(detail);
+      commitDetailCache.set(cacheKey, parsed);
+      return parsed;
+    })
+    .finally(() => {
+      inFlightCommitRequests.delete(cacheKey);
+    });
+
+  inFlightCommitRequests.set(cacheKey, request);
+  return request;
+}
+
+/**
+ * Connects directly to a GitHub organization/user URL (e.g. https://github.com/superhypersource),
+ * hydrating only the most recently updated repository and returning lightweight ready-to-load
+ * entries for up to 4 remaining repositories.
  */
 export async function connectGitHubOrg(orgInput: string, token?: string): Promise<RepoSnapshot[]> {
   const org = parseGitHubOrg(orgInput);
   if (!org) {
     throw new Error('Enter a valid GitHub organization name or URL.');
   }
-  const list = await fetchJson<{ full_name: string }[]>(
+  const list = await fetchJson<(Partial<GhRepoMeta> & { full_name: string })[]>(
     `https://api.github.com/users/${encodeURIComponent(org)}/repos?per_page=8&sort=updated`,
     token
   );
   if (!Array.isArray(list) || list.length === 0) {
     throw new Error(`No public repositories found for "${org}".`);
   }
-  const snapshots = await Promise.all(
-    list.slice(0, 5).map((r) => connectGitHubRepo(r.full_name, token))
-  );
-  return snapshots;
+
+  const capped = list.slice(0, 5);
+  const primary = await connectGitHubRepo(capped[0].full_name, token);
+  const remaining = capped.slice(1).map((item) => {
+    const slug = parseGitHubSlug(item.full_name);
+    if (slug) {
+      const cached = repoSnapshotCache.get(normalizeRepoKey(slug.owner, slug.repo, token));
+      if (cached) return cached;
+    }
+    return createUnloadedOrgRepoSnapshot(org, item);
+  });
+
+  return [primary, ...remaining];
 }
 
 /**
- * Connects directly to a live public GitHub repository over REST API.
+ * Connects directly to a live public GitHub repository over REST API, hydrating
+ * metadata, branches, commits, pull requests, and only the HEAD commit diff.
  */
 export async function connectGitHubRepo(input: string, token?: string): Promise<RepoSnapshot> {
   const slug = parseGitHubSlug(input);
@@ -275,122 +412,138 @@ export async function connectGitHubRepo(input: string, token?: string): Promise<
     throw new Error('Enter a valid GitHub slug (e.g. vitejs/vite) or repository URL.');
   }
 
-  const base = `https://api.github.com/repos/${encodeURIComponent(slug.owner)}/${encodeURIComponent(slug.repo)}`;
-  const [repoMeta, ghBranches, ghCommits, ghPulls] = await Promise.all([
-    fetchJson<GhRepoMeta>(base, token),
-    fetchJson<GhBranch[]>(`${base}/branches?per_page=15`, token),
-    fetchJson<GhCommitListItem[]>(`${base}/commits?per_page=14`, token),
-    fetchJson<GhPull[]>(`${base}/pulls?state=open&per_page=5`, token).catch(() => [] as GhPull[])
-  ]);
+  const cacheKey = normalizeRepoKey(slug.owner, slug.repo, token);
+  const cached = repoSnapshotCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
 
-  const branchRefsBySha = new Map<string, string[]>();
-  const defaultBranch = repoMeta.default_branch || 'main';
-  const branches: BranchRef[] = ghBranches.map((b, idx) => {
-    const list = branchRefsBySha.get(b.commit.sha) ?? [];
-    list.push(b.name === defaultBranch ? `HEAD -> ${b.name}` : b.name);
-    branchRefsBySha.set(b.commit.sha, list);
-    return {
-      name: b.name,
-      sha: b.commit.sha,
-      isHead: b.name === defaultBranch,
-      laneColorIndex: idx % 6
-    };
-  });
+  const inFlight = inFlightRepoRequests.get(cacheKey);
+  if (inFlight) {
+    return inFlight;
+  }
 
-  // Fetch detailed file diffs only for the HEAD commit to minimize GitHub API quota usage
-  const detailMap = new Map<string, GhCommitDetail>();
-  await Promise.all(
-    ghCommits.slice(0, 1).map(async (c) => {
-      try {
-        const detail = await fetchJson<GhCommitDetail>(`${base}/commits/${c.sha}`, token);
-        detailMap.set(c.sha, detail);
-      } catch {
-        // Non-fatal if an individual commit detail fails
-      }
-    })
-  );
+  const request = (async (): Promise<RepoSnapshot> => {
+    const base = `https://api.github.com/repos/${encodeURIComponent(slug.owner)}/${encodeURIComponent(slug.repo)}`;
+    const [repoMeta, ghBranches, ghCommits, ghPulls] = await Promise.all([
+      fetchJson<GhRepoMeta>(base, token),
+      fetchJson<GhBranch[]>(`${base}/branches?per_page=15`, token),
+      fetchJson<GhCommitListItem[]>(`${base}/commits?per_page=14`, token),
+      fetchJson<GhPull[]>(`${base}/pulls?state=open&per_page=5`, token).catch(() => [] as GhPull[])
+    ]);
 
-  const commits: CommitNode[] = ghCommits.map((c) => {
-    const detail = detailMap.get(c.sha);
-    const lines = c.commit.message.split(/\r?\n/);
-    const subject = lines[0] || '(no commit message)';
-    const body = lines.slice(1).join('\n').trim() || undefined;
-    const files: DiffFile[] = (detail?.files ?? []).map((f) => {
-      const statusMap: Record<string, DiffFile['status']> = {
-        added: 'added',
-        removed: 'deleted',
-        renamed: 'renamed',
-        modified: 'modified'
-      };
+    const branchRefsBySha = new Map<string, string[]>();
+    const defaultBranch = repoMeta.default_branch || 'main';
+    const branches: BranchRef[] = ghBranches.map((b, idx) => {
+      const list = branchRefsBySha.get(b.commit.sha) ?? [];
+      list.push(b.name === defaultBranch ? `HEAD -> ${b.name}` : b.name);
+      branchRefsBySha.set(b.commit.sha, list);
       return {
-        path: f.filename,
-        oldPath: f.previous_filename,
-        status: statusMap[f.status] ?? 'modified',
-        language: detectLanguage(f.filename),
-        additions: f.additions,
-        deletions: f.deletions,
-        hunks: buildHunkFromPatch(f.patch ?? '')
+        name: b.name,
+        sha: b.commit.sha,
+        isHead: b.name === defaultBranch,
+        laneColorIndex: idx % 6
       };
     });
-    const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
-    const totalDeletions = files.reduce((s, f) => s + f.deletions, 0);
 
-    return {
-      sha: c.sha,
-      shortSha: c.sha.slice(0, 7),
-      parents: c.parents.map((p) => p.sha),
-      author: c.commit.author.name,
-      authorHandle: c.author?.login
-        ? `@${c.author.login}`
-        : `@${c.commit.author.name.toLowerCase().replace(/\s+/g, '-')}`,
-      timestamp: c.commit.author.date,
-      relativeTime: relativeTimeFromIso(c.commit.author.date),
-      subject,
-      body,
-      refs: branchRefsBySha.get(c.sha) ?? [],
-      signed: Boolean(c.commit.verification?.verified),
-      files,
-      totalAdditions,
-      totalDeletions
+    // Fetch detailed file diffs only for the HEAD commit; older commits hydrate on demand
+    const detailMap = new Map<string, CommitDetailResult>();
+    await Promise.all(
+      ghCommits.slice(0, 1).map(async (c) => {
+        try {
+          const detail = await fetchGitHubCommitDetail(
+            repoMeta.full_name || `${slug.owner}/${slug.repo}`,
+            c.sha,
+            token
+          );
+          detailMap.set(c.sha, detail);
+        } catch {
+          // Non-fatal if HEAD commit detail fails
+        }
+      })
+    );
+
+    const commits: CommitNode[] = ghCommits.map((c) => {
+      const detail = detailMap.get(c.sha);
+      const lines = c.commit.message.split(/\r?\n/);
+      const subject = lines[0] || '(no commit message)';
+      const body = lines.slice(1).join('\n').trim() || undefined;
+      const files = detail?.files ?? [];
+      const totalAdditions = detail?.totalAdditions ?? 0;
+      const totalDeletions = detail?.totalDeletions ?? 0;
+
+      return {
+        sha: c.sha,
+        shortSha: c.sha.slice(0, 7),
+        parents: c.parents.map((p) => p.sha),
+        author: c.commit.author.name,
+        authorHandle: c.author?.login
+          ? `@${c.author.login}`
+          : `@${c.commit.author.name.toLowerCase().replace(/\s+/g, '-')}`,
+        timestamp: c.commit.author.date,
+        relativeTime: relativeTimeFromIso(c.commit.author.date),
+        subject,
+        body,
+        refs: branchRefsBySha.get(c.sha) ?? [],
+        signed: Boolean(c.commit.verification?.verified),
+        files,
+        totalAdditions,
+        totalDeletions,
+        detailsLoaded: detail !== undefined
+      };
+    });
+
+    const activePr = ghPulls[0];
+    const headSha = commits[0]?.sha ?? ghBranches[0]?.commit.sha ?? '';
+
+    const snapshot: RepoSnapshot = {
+      id: `gh:${repoMeta.full_name}`,
+      org: repoMeta.owner?.login ?? slug.owner,
+      name: repoMeta.name,
+      fullName: repoMeta.full_name,
+      defaultBranch,
+      headBranch: defaultBranch,
+      headSha,
+      license: repoMeta.license?.spdx_id || 'Open Source',
+      dirtyCount: 0,
+      workingTree: [],
+      branches,
+      commits,
+      hydrated: true,
+      pr: activePr
+        ? {
+            number: activePr.number,
+            title: activePr.title,
+            baseRef: activePr.base.ref,
+            headRef: activePr.head.ref,
+            author: activePr.user?.login ?? 'contributor',
+            summary: activePr.body?.slice(0, 280) || 'Live GitHub Pull Request.',
+            comments: []
+          }
+        : {
+            number: 0,
+            title: `Live branch inspection (${defaultBranch})`,
+            baseRef: defaultBranch,
+            headRef: defaultBranch,
+            author: commits[0]?.author ?? slug.owner,
+            summary: `Connected live to github.com/${repoMeta.full_name} via hypergit GitHub connector.`,
+            comments: []
+          }
     };
+
+    repoSnapshotCache.set(cacheKey, snapshot);
+    const metaSlug = parseGitHubSlug(repoMeta.full_name);
+    if (metaSlug) {
+      repoSnapshotCache.set(normalizeRepoKey(metaSlug.owner, metaSlug.repo, token), snapshot);
+    }
+
+    return snapshot;
+  })().finally(() => {
+    inFlightRepoRequests.delete(cacheKey);
   });
 
-  const activePr = ghPulls[0];
-  const headSha = commits[0]?.sha ?? ghBranches[0]?.commit.sha ?? '';
-
-  return {
-    id: `gh:${repoMeta.full_name}`,
-    org: repoMeta.owner?.login ?? slug.owner,
-    name: repoMeta.name,
-    fullName: repoMeta.full_name,
-    defaultBranch,
-    headBranch: defaultBranch,
-    headSha,
-    license: repoMeta.license?.spdx_id || 'Open Source',
-    dirtyCount: 0,
-    workingTree: [],
-    branches,
-    commits,
-    pr: activePr
-      ? {
-          number: activePr.number,
-          title: activePr.title,
-          baseRef: activePr.base.ref,
-          headRef: activePr.head.ref,
-          author: activePr.user?.login ?? 'contributor',
-          summary: activePr.body?.slice(0, 280) || 'Live GitHub Pull Request.',
-          comments: []
-        }
-      : {
-          number: 0,
-          title: `Live branch inspection (${defaultBranch})`,
-          baseRef: defaultBranch,
-          headRef: defaultBranch,
-          author: commits[0]?.author ?? slug.owner,
-          summary: `Connected live to github.com/${repoMeta.full_name} via hypergit GitHub connector.`,
-          comments: []
-        }
-  };
+  inFlightRepoRequests.set(cacheKey, request);
+  return request;
 }
 
 // ---------------------------------------------------------------------------
