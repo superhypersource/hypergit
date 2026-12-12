@@ -1,0 +1,161 @@
+name: Branch Cleanup
+
+on:
+  schedule:
+    # Weekly read-only audit on Mondays at 06:00 UTC.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      delete_merged_branches:
+        description: "Delete remote branches confirmed as fully merged into origin/main (false = read-only audit)"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: branch-cleanup-${{ github.repository }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  audit-merged-branches:
+    name: Audit merged remote branches
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Audit remote branches merged into origin/main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          git fetch --prune origin '+refs/heads/*:refs/remotes/origin/*'
+
+          open_prs_file="$(mktemp)"
+          trap 'rm -f "$open_prs_file"' EXIT
+
+          # Fail closed if open PRs cannot be queried so we never misclassify active PR branches.
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" --jq '.[].head.ref' > "$open_prs_file"
+
+          mapfile -t merged_branches < <(
+            git for-each-ref --format='%(refname:strip=3)' --merged=origin/main refs/remotes/origin/
+          )
+
+          candidates=()
+          for branch in "${merged_branches[@]}"; do
+            case "$branch" in
+              ""|"HEAD"|"main"|"stitch/pr-assets")
+                continue
+                ;;
+            esac
+
+            if grep -Fxq -- "$branch" "$open_prs_file"; then
+              continue
+            fi
+
+            if ! git merge-base --is-ancestor "refs/remotes/origin/${branch}" "refs/remotes/origin/main"; then
+              continue
+            fi
+
+            candidates+=("$branch")
+          done
+
+          {
+            echo "## Merged Remote Branch Audit (read-only)"
+            echo ""
+            if [ "${#candidates[@]}" -eq 0 ]; then
+              echo "No eligible merged remote branches found."
+            else
+              echo "Found **${#candidates[@]}** remote branch(es) fully merged into \`origin/main\` (excluding \`main\`, \`HEAD\`, \`stitch/pr-assets\`, and open PR branches):"
+              echo ""
+              for branch in "${candidates[@]}"; do
+                echo "- \`${branch}\`"
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "Eligible merged remote branches: ${#candidates[@]}"
+          for branch in "${candidates[@]}"; do
+            echo "  - ${branch}"
+          done
+
+  delete-merged-branches:
+    name: Delete confirmed merged remote branches
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: audit-merged-branches
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.delete_merged_branches == true }}
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Safely delete remote branches merged into origin/main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          git fetch --prune origin '+refs/heads/*:refs/remotes/origin/*'
+
+          open_prs_file="$(mktemp)"
+          trap 'rm -f "$open_prs_file"' EXIT
+
+          # Fail closed if open PRs cannot be queried so we never delete an open PR branch.
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" --jq '.[].head.ref' > "$open_prs_file"
+
+          mapfile -t merged_branches < <(
+            git for-each-ref --format='%(refname:strip=3)' --merged=origin/main refs/remotes/origin/
+          )
+
+          deleted=()
+          for branch in "${merged_branches[@]}"; do
+            case "$branch" in
+              ""|"HEAD"|"main"|"stitch/pr-assets")
+                continue
+                ;;
+            esac
+
+            if grep -Fxq -- "$branch" "$open_prs_file"; then
+              echo "Skipping open PR branch: ${branch}"
+              continue
+            fi
+
+            if ! git merge-base --is-ancestor "refs/remotes/origin/${branch}" "refs/remotes/origin/main"; then
+              echo "Skipping non-ancestor branch: ${branch}"
+              continue
+            fi
+
+            echo "Deleting merged remote branch: ${branch}"
+            git push origin --delete "refs/heads/${branch}"
+            deleted+=("$branch")
+          done
+
+          {
+            echo "## Merged Remote Branch Deletion"
+            echo ""
+            if [ "${#deleted[@]}" -eq 0 ]; then
+              echo "No eligible merged remote branches were deleted."
+            else
+              echo "Safely deleted **${#deleted[@]}** remote branch(es) confirmed as merged ancestors of \`origin/main\`:"
+              echo ""
+              for branch in "${deleted[@]}"; do
+                echo "- \`${branch}\`"
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

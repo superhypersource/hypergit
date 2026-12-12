@@ -12,6 +12,10 @@ interface DiffViewerProps {
   onInspectSecrets: () => void;
   onRunCliDiff: () => void;
   onOpenPrGate?: () => void;
+  loading?: boolean;
+  loadingMessage?: string;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 interface SplitPair {
@@ -61,6 +65,10 @@ export function DiffViewer({
   onInspectSecrets,
   onRunCliDiff,
   onOpenPrGate,
+  loading = false,
+  loadingMessage,
+  error = null,
+  onRetry,
 }: DiffViewerProps) {
   const [filterQuery, setFilterQuery] = useState('');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
@@ -221,7 +229,50 @@ export function DiffViewer({
       </div>
 
       <div className="hg-pane-body">
-        {visibleFiles.length === 0 ? (
+        {loading ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mono"
+            style={{
+              padding: 28,
+              color: 'var(--hg-cyan)',
+              textAlign: 'center',
+              fontSize: 12.5,
+            }}
+          >
+            {loadingMessage ?? `Loading diff for ${commit.shortSha} from GitHub…`}
+          </div>
+        ) : error ? (
+          <div
+            role="alert"
+            style={{
+              margin: 16,
+              padding: '12px 14px',
+              borderRadius: 6,
+              background: 'var(--hg-rose-soft)',
+              border: '1px solid rgba(251, 113, 133, 0.35)',
+              color: '#fecdd3',
+              fontSize: 12.5,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+            }}
+          >
+            <span>{error}</span>
+            {onRetry && (
+              <button
+                type="button"
+                className="hg-pill-btn danger"
+                style={{ height: 26, fontSize: 11.5, flexShrink: 0 }}
+                onClick={onRetry}
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        ) : visibleFiles.length === 0 ? (
           <div style={{ padding: 24, color: 'var(--hg-text-muted)', textAlign: 'center' }}>
             No changed files match the active filter.
           </div>
@@ -299,7 +350,7 @@ export function DiffViewer({
                     diffMode === 'split' && file.status !== 'added' && file.status !== 'deleted';
                   const splitPairs = useSplit ? pairHunkLines(hunk) : [];
                   return (
-                    <div key={`${file.path}-${hunk.header}`}>
+                    <div key={`${file.path}-hunk-${hunk.oldStart}-${hunk.newStart}-${hunk.header}`}>
                       <div className="hg-hunk-bar">{hunk.header}</div>
                       {!useSplit ? (
                         <div className="hg-diff-scroll">
@@ -307,7 +358,7 @@ export function DiffViewer({
                             <tbody>
                               {hunk.lines.map((line) => (
                                 <tr
-                                  key={`${line.type}-${line.oldLine ?? 'x'}-${line.newLine ?? 'x'}`}
+                                  key={`${line.type}-${line.oldLine ?? 'n'}-${line.newLine ?? 'n'}-${line.content}`}
                                   className={`hg-diff-row ${line.type}`}
                                 >
                                   <td className="hg-diff-ln">{line.oldLine ?? ''}</td>
@@ -328,7 +379,7 @@ export function DiffViewer({
                               <tbody>
                                 {splitPairs.map((pair) => (
                                   <tr
-                                    key={`L-${pair.left?.oldLine ?? 'x'}-${pair.right?.newLine ?? 'x'}-${pair.left?.type ?? 'e'}`}
+                                    key={`L-${pair.left?.oldLine ?? 'e'}-${pair.right?.newLine ?? 'e'}-${pair.left?.type ?? 'empty'}`}
                                     className={`hg-diff-row ${pair.left?.type ?? 'empty'}`}
                                   >
                                     <td className="hg-diff-ln">{pair.left?.oldLine ?? ''}</td>
@@ -346,7 +397,7 @@ export function DiffViewer({
                               <tbody>
                                 {splitPairs.map((pair) => (
                                   <tr
-                                    key={`R-${pair.left?.oldLine ?? 'x'}-${pair.right?.newLine ?? 'x'}-${pair.right?.type ?? 'e'}`}
+                                    key={`R-${pair.left?.oldLine ?? 'e'}-${pair.right?.newLine ?? 'e'}-${pair.right?.type ?? 'empty'}`}
                                     className={`hg-diff-row ${pair.right?.type ?? 'empty'}`}
                                   >
                                     <td className="hg-diff-ln">{pair.right?.newLine ?? ''}</td>

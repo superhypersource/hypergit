@@ -4,9 +4,14 @@ on:
   pull_request:
   push:
     branches: [main]
+  merge_group:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   lint-and-secrets:
@@ -20,7 +25,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: ".nvmrc"
           cache: npm
 
       - name: Install dependencies
@@ -40,7 +45,7 @@ jobs:
           node ./dist-cli/cli/hypergit.js secret-check --staged
           node ./dist-cli/cli/hypergit.js secret-check
 
-  typescript-and-cli:
+  node-checks:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -49,7 +54,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: ".nvmrc"
           cache: npm
 
       - name: Install dependencies
@@ -58,13 +63,13 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test TypeScript, shared secret vectors, and CLI
+      - name: Test CLI and core
         run: npm test
 
-      - name: Build web and CLI
-        run: npm run build:all
+      - name: Build web app
+        run: npm run build
 
-  rust-core:
+  rust-tests:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -83,6 +88,19 @@ jobs:
         working-directory: rust
         run: cargo clippy --all-targets -- -D warnings
 
-      - name: Run Rust unit and shared secret vector tests
+      - name: Cache Cargo dependencies and build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            rust/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Test Rust core
         working-directory: rust
-        run: cargo test
+        run: cargo test --locked

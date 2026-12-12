@@ -34,7 +34,7 @@ npm run build:all
 node dist-cli/mcp/server.js --repo .
 ```
 
-## Local Verification & Git Hooks
+## Local Verification & Git Hooks (CI Parity)
 
 Activate the versioned pre-commit hook once per clone:
 
@@ -43,19 +43,20 @@ git config core.hooksPath .githooks
 # or: npm run hooks:install
 ```
 
-Run the exact checks enforced by CI before pushing:
+Before pushing or opening a pull request, run the exact checks enforced in `.github/workflows/ci.yml` and `.github/workflows/pages.yml`:
 
 ```bash
-npm run lint                                                      # Biome lint
-npm run format:check                                              # Biome format check
-npm run format                                                    # Auto-format JS/TS/JSON/CSS
-npm run typecheck                                                 # TypeScript typecheck
-npm test                                                          # TypeScript & CLI tests
-npm run secret-check:staged                                       # hypergit secret-check --staged
-npm run secret-check                                              # hypergit secret-check
-cargo fmt --manifest-path rust/Cargo.toml --check                 # Rust format check
-cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings  # Rust clippy
-cargo test --manifest-path rust/Cargo.toml                        # Rust unit & vector tests
+npm run lint                                                              # Biome lint
+npm run format:check                                                      # Biome format check
+npm run format                                                            # Auto-format JS/TS/JSON/CSS
+npm run typecheck                                                         # TypeScript typecheck
+npm test                                                                  # TypeScript & CLI tests
+npm run build                                                             # Build web app
+npm run secret-check:staged                                               # hypergit secret-check --staged
+npm run secret-check                                                      # hypergit secret-check
+cargo fmt --manifest-path rust/Cargo.toml --check                         # Rust format check
+cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings # Rust clippy
+cargo test --manifest-path rust/Cargo.toml --locked                       # Rust unit & vector tests
 ```
 
 ## Design & Code Invariants
