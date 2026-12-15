@@ -38,6 +38,8 @@ function git(cwd: string, args: string[]) {
 function createTempRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), 'hypergit-cli-test-'));
   git(dir, ['init', '-b', 'main']);
+  git(dir, ['config', 'user.name', 'Test Dev']);
+  git(dir, ['config', 'user.email', 'test@example.com']);
   return dir;
 }
 
