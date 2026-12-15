@@ -13,6 +13,7 @@
   },
   "files": [
     "dist-cli/",
+    "!dist-cli/**/*.test.js",
     "README.md",
     "LICENSE",
     "MANIFESTO.md"
