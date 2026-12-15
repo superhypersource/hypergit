@@ -5,6 +5,8 @@
     "moduleResolution": "NodeNext",
     "outDir": "./dist-cli",
     "rootDir": ".",
+    "incremental": true,
+    "tsBuildInfoFile": "./tsconfig.cli.tsbuildinfo",
     "strict": true,
     "skipLibCheck": true,
     "noUnusedLocals": true,
