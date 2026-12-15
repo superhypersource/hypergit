@@ -1,11 +1,23 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEMO_REPOS } from './core/demoRepo';
-import { analyzeSecretRisk, evaluatePrReview } from './core/engine';
-import { connectGitHubRepo, fetchGitHubCommitDetail } from './core/gitBrowserConnector';
-import type { CommitNode, HyperActionName, RepoSnapshot } from './core/types';
+import { analyzeSecretRisk, evaluatePrReview, resolveAdaptiveSyncAction } from './core/engine';
+import {
+  connectGitHubRepo,
+  connectLocalBridge,
+  executeBridgeAction,
+  fetchGitHubCommitDetail,
+  type BridgeConnection
+} from './core/gitBrowserConnector';
+import type {
+  CommitNode,
+  HyperActionName,
+  RemoteSyncActionResult,
+  RemoteSyncOperation,
+  RepoSnapshot
+} from './core/types';
 import { BranchGraph } from './components/BranchGraph';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
-import { ConnectGitModal } from './components/ConnectGitModal';
+import { ConnectGitModal, type ConnectTab } from './components/ConnectGitModal';
 import { DiffViewer } from './components/DiffViewer';
 import {
   BranchIcon,
@@ -57,6 +69,7 @@ export function App() {
   const [tuiMode, setTuiMode] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
+  const [connectInitialTab, setConnectInitialTab] = useState<ConnectTab | undefined>(undefined);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [mcpAction, setMcpAction] = useState<HyperActionName>('inspect_repo');
   const [secretRemediated, setSecretRemediated] = useState(false);
@@ -65,6 +78,20 @@ export function App() {
   const [hydrationError, setHydrationError] = useState<{ key: string; message: string } | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [ghToken, setGhToken] = useState<string | undefined>(undefined);
+  const [bridgeConnections, setBridgeConnections] = useState<Record<string, BridgeConnection>>({});
+  const [syncBusy, setSyncBusy] = useState<RemoteSyncOperation | null>(null);
+  const [syncMenuOpen, setSyncMenuOpen] = useState(false);
+  const [syncFeedback, setSyncFeedback] = useState<{
+    kind: 'ok' | 'error' | 'info';
+    message: string;
+    showBridgeCta?: boolean;
+  } | null>(null);
+  const syncCardRef = useRef<HTMLDivElement>(null);
+
+  const openConnectModal = useCallback((initialTab?: ConnectTab) => {
+    setConnectInitialTab(initialTab);
+    setConnectOpen(true);
+  }, []);
 
   const handleSelectRepo = useCallback(
     (nextId: string) => {
@@ -74,28 +101,39 @@ export function App() {
       setSelectedFile(null);
       setSecretRemediated(false);
       setHydrationError(null);
+      setSyncMenuOpen(false);
+      setSyncFeedback(null);
     },
     [allRepos]
   );
 
-  const handleRepoConnected = useCallback((connectedList: RepoSnapshot[], token?: string) => {
-    if (connectedList.length === 0) return;
-    if (connectedList[0].id.startsWith('gh:')) {
-      setGhToken(token);
-    }
-    const ids = new Set(connectedList.map((r) => r.id));
-    setCustomRepos((prev) => [...connectedList, ...prev.filter((r) => !ids.has(r.id))]);
-    const primary = connectedList[0];
-    setRepoId(primary.id);
-    setSelectedSha(primary.commits[0]?.sha ?? '');
-    setSelectedFile(null);
-    setSecretRemediated(false);
-    setHydratingRepoId(null);
-    setLoadingCommitKey(null);
-    setHydrationError(null);
-    setTuiMode(false);
-    setView('workbench');
-  }, []);
+  const handleRepoConnected = useCallback(
+    (connectedList: RepoSnapshot[], token?: string, bridge?: BridgeConnection) => {
+      if (connectedList.length === 0) return;
+      if (connectedList[0].id.startsWith('gh:')) {
+        setGhToken(token);
+      }
+      if (bridge && connectedList[0].id.startsWith('bridge:')) {
+        const primaryId = connectedList[0].id;
+        setBridgeConnections((prev) => ({ ...prev, [primaryId]: bridge }));
+      }
+      const ids = new Set(connectedList.map((r) => r.id));
+      setCustomRepos((prev) => [...connectedList, ...prev.filter((r) => !ids.has(r.id))]);
+      const primary = connectedList[0];
+      setRepoId(primary.id);
+      setSelectedSha(primary.commits[0]?.sha ?? '');
+      setSelectedFile(null);
+      setSecretRemediated(false);
+      setHydratingRepoId(null);
+      setLoadingCommitKey(null);
+      setHydrationError(null);
+      setSyncMenuOpen(false);
+      setSyncFeedback(null);
+      setTuiMode(false);
+      setView('workbench');
+    },
+    []
+  );
 
   const selectedCommit = useMemo(
     () => repo.commits.find((c) => c.sha === selectedSha) ?? repo.commits[0] ?? EMPTY_COMMIT_PLACEHOLDER,
@@ -269,6 +307,91 @@ export function App() {
   const activeHeadBranch = repo.branches.find((b) => b.isHead) ?? repo.branches[0];
   const aheadCount = activeHeadBranch?.ahead ?? 0;
   const behindCount = activeHeadBranch?.behind ?? 0;
+  const activeBridgeConnection = repo.id.startsWith('bridge:') ? bridgeConnections[repo.id] : undefined;
+  const isBridgeConnected = Boolean(activeBridgeConnection);
+  const adaptiveSync = useMemo(
+    () => resolveAdaptiveSyncAction(activeHeadBranch),
+    [activeHeadBranch]
+  );
+
+  useEffect(() => {
+    if (!syncMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (syncCardRef.current && !syncCardRef.current.contains(e.target as Node)) {
+        setSyncMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [syncMenuOpen]);
+
+  const handleRemoteSync = useCallback(
+    async (operation: RemoteSyncOperation, opts?: { setUpstream?: boolean }) => {
+      setSyncMenuOpen(false);
+      if (!activeBridgeConnection) {
+        const sourceLabel = repo.id.startsWith('gh:')
+          ? 'GitHub Live'
+          : repo.id.startsWith('local:')
+            ? 'Local .git folder'
+            : 'Demo';
+        setSyncFeedback({
+          kind: 'info',
+          message: `Remote ${operation} is unavailable in ${sourceLabel} read-only mode. Connect hypergit bridge for write and remote sync access.`,
+          showBridgeCta: true
+        });
+        return;
+      }
+
+      if (syncBusy) return;
+      setSyncBusy(operation);
+      setSyncFeedback(null);
+
+      const shouldSetUpstream =
+        operation === 'push'
+          ? opts?.setUpstream ?? !activeHeadBranch?.upstream
+          : undefined;
+
+      try {
+        const result = await executeBridgeAction(activeBridgeConnection, operation, {
+          ...(operation === 'pull' ? { ffOnly: true } : {}),
+          ...(shouldSetUpstream ? { setUpstream: true } : {})
+        });
+        const syncData = result.data as RemoteSyncActionResult | undefined;
+
+        const refreshed = await connectLocalBridge(
+          activeBridgeConnection.url,
+          activeBridgeConnection.token
+        ).catch(() => null);
+
+        if (refreshed) {
+          setCustomRepos((prev) => prev.map((item) => (item.id === repo.id ? refreshed : item)));
+          if (refreshed.commits[0]?.sha) {
+            setSelectedSha(refreshed.commits[0].sha);
+          }
+        }
+
+        if (syncData && syncData.ok === false) {
+          setSyncFeedback({
+            kind: 'error',
+            message: syncData.error ?? syncData.message ?? `Remote ${operation} failed.`
+          });
+        } else {
+          setSyncFeedback({
+            kind: 'ok',
+            message: syncData?.message ?? `Remote ${operation} completed.`
+          });
+        }
+      } catch (err) {
+        setSyncFeedback({
+          kind: 'error',
+          message: (err as Error).message || `Remote ${operation} failed.`
+        });
+      } finally {
+        setSyncBusy(null);
+      }
+    },
+    [activeBridgeConnection, activeHeadBranch?.upstream, repo.id, syncBusy]
+  );
 
   const openActionInMcp = useCallback((action: HyperActionName) => {
     setMcpAction(action);
@@ -327,6 +450,7 @@ export function App() {
         setPaletteOpen(false);
         setConnectOpen(false);
         setShortcutsOpen(false);
+        setSyncMenuOpen(false);
       } else if (!tuiMode && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === '1') {
         setView('workbench');
       } else if (!tuiMode && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === '2') {
@@ -335,6 +459,42 @@ export function App() {
         setView('secrets');
       } else if (!tuiMode && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === '4') {
         setView('mcp');
+      } else if (
+        !tuiMode &&
+        !paletteOpen &&
+        !connectOpen &&
+        !shortcutsOpen &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        e.key === 'f'
+      ) {
+        e.preventDefault();
+        void handleRemoteSync('fetch');
+      } else if (
+        !tuiMode &&
+        !paletteOpen &&
+        !connectOpen &&
+        !shortcutsOpen &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        e.key === 'p'
+      ) {
+        e.preventDefault();
+        void handleRemoteSync('pull');
+      } else if (
+        !tuiMode &&
+        !paletteOpen &&
+        !connectOpen &&
+        !shortcutsOpen &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        e.key === 'P'
+      ) {
+        e.preventDefault();
+        void handleRemoteSync('push', { setUpstream: !activeHeadBranch?.upstream });
       } else if (e.key.toLowerCase() === 'd') {
         setDiffMode((m) => (m === 'split' ? 'unified' : 'split'));
       } else if (e.key.toLowerCase() === 't') {
@@ -350,7 +510,15 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [stepCommit, tuiMode]);
+  }, [
+    activeHeadBranch?.upstream,
+    connectOpen,
+    handleRemoteSync,
+    paletteOpen,
+    shortcutsOpen,
+    stepCommit,
+    tuiMode
+  ]);
 
   const paletteCommands: PaletteCommand[] = useMemo(() => {
     const base: PaletteCommand[] = [
@@ -422,11 +590,45 @@ export function App() {
         run: () => setTuiMode((v) => !v)
       },
       {
+        id: 'sync-fetch',
+        category: 'Remote Sync',
+        label: 'Fetch Remote Updates (hypergit_fetch)',
+        hint: isBridgeConnected
+          ? `hypergit fetch --json`
+          : 'Requires hypergit bridge connection (read-only mode)',
+        shortcut: 'f',
+        run: () => void handleRemoteSync('fetch')
+      },
+      {
+        id: 'sync-pull',
+        category: 'Remote Sync',
+        label: 'Pull Fast-Forward Updates (hypergit_pull)',
+        hint: isBridgeConnected
+          ? `hypergit pull --ff-only --json`
+          : 'Requires hypergit bridge connection (read-only mode)',
+        shortcut: 'p',
+        run: () => void handleRemoteSync('pull')
+      },
+      {
+        id: 'sync-push',
+        category: 'Remote Sync',
+        label: activeHeadBranch?.upstream
+          ? 'Push Commits to Remote (hypergit_push)'
+          : 'Publish Branch to Remote (hypergit_push --set-upstream)',
+        hint: isBridgeConnected
+          ? activeHeadBranch?.upstream
+            ? 'hypergit push --json'
+            : 'hypergit push --set-upstream --json'
+          : 'Requires hypergit bridge connection (read-only mode)',
+        shortcut: 'P',
+        run: () => void handleRemoteSync('push', { setUpstream: !activeHeadBranch?.upstream })
+      },
+      {
         id: 'connect-git',
         category: 'Git',
         label: 'Connect Live Git Repository (GitHub / Local .git / Bridge)',
         hint: 'Load real commits, branches, diffs, and secret checks',
-        run: () => setConnectOpen(true)
+        run: () => openConnectModal()
       },
       ...allRepos.filter((r) => r.id !== repo.id).map((other) => ({
         id: `repo-${other.id}`,
@@ -451,11 +653,15 @@ export function App() {
     ];
     return base;
   }, [
+    activeHeadBranch?.upstream,
     allRepos,
     diffMode,
     effectiveSelectedCommit.shortSha,
+    handleRemoteSync,
     handleSelectRepo,
+    isBridgeConnected,
     openActionInMcp,
+    openConnectModal,
     repo,
     tuiMode
   ]);
@@ -537,7 +743,7 @@ export function App() {
           <button
             type="button"
             className={`hg-pill-btn hg-connect-cta ${repo.id.includes(':') ? 'success' : ''}`}
-            onClick={() => setConnectOpen(true)}
+            onClick={() => openConnectModal()}
             title="Connect GitHub repo, local .git folder, or local CLI bridge"
           >
             <BranchIcon size={13} />
@@ -653,13 +859,20 @@ export function App() {
             </span>
           </button>
 
-          <button
-            type="button"
-            className="hg-kpi-card"
-            onClick={() => setView('workbench')}
+          <div
+            ref={syncCardRef}
+            className="hg-kpi-card hg-sync-card"
+            aria-label="Remote sync status and controls"
           >
             <div className="hg-kpi-copy">
-              <span className="hg-kpi-label">Ahead / Behind</span>
+              <span className="hg-kpi-label">
+                Ahead / Behind
+                {activeHeadBranch?.upstream
+                  ? ` · ${activeHeadBranch.upstream}`
+                  : isBridgeConnected
+                    ? ' · unpublished'
+                    : ' · read-only'}
+              </span>
               <div className="hg-kpi-value-row mono">
                 <span className="hg-kpi-value" style={{ color: 'var(--hg-cyan)' }}>
                   ↑{aheadCount}
@@ -669,10 +882,104 @@ export function App() {
                 <span className="hg-kpi-meta">dirty:{repo.dirtyCount}</span>
               </div>
             </div>
-            <span className="hg-kpi-icon muted">
-              <TerminalIcon size={15} />
-            </span>
-          </button>
+            <div className="hg-sync-controls">
+              <button
+                type="button"
+                className={`hg-sync-btn ${!isBridgeConnected ? 'readonly' : ''}`}
+                disabled={!isBridgeConnected || syncBusy !== null}
+                title={
+                  isBridgeConnected
+                    ? `${adaptiveSync.label} (${adaptiveSync.shortcut})`
+                    : 'Remote sync disabled in read-only mode — connect hypergit bridge'
+                }
+                onClick={() =>
+                  void handleRemoteSync(adaptiveSync.operation, {
+                    setUpstream: adaptiveSync.setUpstream
+                  })
+                }
+              >
+                {syncBusy
+                  ? syncBusy === 'fetch'
+                    ? 'Fetching…'
+                    : syncBusy === 'pull'
+                      ? 'Pulling…'
+                      : 'Pushing…'
+                  : isBridgeConnected
+                    ? adaptiveSync.label
+                    : 'Read-only'}
+              </button>
+              <button
+                type="button"
+                className={`hg-sync-menu-trigger ${!isBridgeConnected ? 'readonly' : ''}`}
+                aria-label="Remote sync actions menu"
+                aria-expanded={syncMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => setSyncMenuOpen((v) => !v)}
+                title={
+                  isBridgeConnected
+                    ? 'More sync actions (Fetch, Pull, Push)'
+                    : 'Connect hypergit bridge for remote sync'
+                }
+              >
+                ▾
+              </button>
+            </div>
+            {syncMenuOpen && (
+              <div className="hg-sync-menu" role="menu" aria-label="Remote sync actions">
+                {!isBridgeConnected && (
+                  <div className="hg-sync-readonly-note">
+                    <span>
+                      Remote sync is disabled in read-only mode. Connect{' '}
+                      <span className="mono">hypergit bridge</span> for write and remote sync access.
+                    </span>
+                    <button
+                      type="button"
+                      className="hg-pill-btn active"
+                      style={{ alignSelf: 'flex-start', height: 26, fontSize: 11 }}
+                      onClick={() => {
+                        setSyncMenuOpen(false);
+                        openConnectModal('bridge');
+                      }}
+                    >
+                      Connect hypergit bridge
+                    </button>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="hg-sync-menu-item"
+                  disabled={!isBridgeConnected || syncBusy !== null}
+                  onClick={() => void handleRemoteSync('fetch')}
+                >
+                  <span>Fetch remote</span>
+                  <span className="hg-kbd">f</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="hg-sync-menu-item"
+                  disabled={!isBridgeConnected || syncBusy !== null}
+                  onClick={() => void handleRemoteSync('pull')}
+                >
+                  <span>Pull (--ff-only)</span>
+                  <span className="hg-kbd">p</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="hg-sync-menu-item"
+                  disabled={!isBridgeConnected || syncBusy !== null}
+                  onClick={() =>
+                    void handleRemoteSync('push', { setUpstream: !activeHeadBranch?.upstream })
+                  }
+                >
+                  <span>{activeHeadBranch?.upstream ? 'Push branch' : 'Publish branch (-u)'}</span>
+                  <span className="hg-kbd">P</span>
+                </button>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
@@ -742,6 +1049,38 @@ export function App() {
             </span>
           </button>
         </section>
+      )}
+
+      {!tuiMode && syncFeedback && (
+        <div
+          className={`hg-sync-banner ${syncFeedback.kind}`}
+          role={syncFeedback.kind === 'error' ? 'alert' : 'status'}
+        >
+          <span>{syncFeedback.message}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {syncFeedback.showBridgeCta && (
+              <button
+                type="button"
+                className="hg-pill-btn active"
+                style={{ height: 24, fontSize: 11 }}
+                onClick={() => {
+                  setSyncFeedback(null);
+                  openConnectModal('bridge');
+                }}
+              >
+                Connect Bridge
+              </button>
+            )}
+            <button
+              type="button"
+              className="hg-kbd"
+              aria-label="Dismiss sync notification"
+              onClick={() => setSyncFeedback(null)}
+            >
+              ✕
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Main Content */}
@@ -869,6 +1208,7 @@ export function App() {
 
       <ConnectGitModal
         open={connectOpen}
+        initialTab={connectInitialTab}
         onClose={() => setConnectOpen(false)}
         onConnected={handleRepoConnected}
       />
@@ -904,6 +1244,7 @@ export function App() {
                 ['1 – 4', 'Switch Graph&Diff / PR / Secrets / MCP (Web)'],
                 ['1 – 5', 'Switch :graph / :diff / :inspect / :pr / :secret (TUI)'],
                 ['j / k', 'Select next / previous commit'],
+                ['f / p / P', 'Fetch / Pull (--ff-only) / Push (bridge repo)'],
                 ['d', 'Toggle Split vs Unified diff'],
                 ['t', 'Toggle TUI Terminal Mirror'],
                 ['?', 'Toggle this keyboard reference']

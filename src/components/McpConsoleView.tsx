@@ -41,6 +41,24 @@ const ACTION_CATALOG: { id: HyperActionName; cli: string; mcp: string; desc: str
     cli: 'hypergit secret-check --json',
     mcp: 'hypergit_secret_check',
     desc: 'Shannon entropy and pattern leak scanner'
+  },
+  {
+    id: 'fetch',
+    cli: 'hypergit fetch --json',
+    mcp: 'hypergit_fetch',
+    desc: 'Fetch latest remote tracking refs (non-interactive)'
+  },
+  {
+    id: 'pull',
+    cli: 'hypergit pull --ff-only --json',
+    mcp: 'hypergit_pull',
+    desc: 'Fast-forward pull from configured upstream remote'
+  },
+  {
+    id: 'push',
+    cli: 'hypergit push --json',
+    mcp: 'hypergit_push',
+    desc: 'Push local commits or publish branch (--set-upstream)'
   }
 ];
 

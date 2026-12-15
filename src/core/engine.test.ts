@@ -9,6 +9,7 @@ import {
   executeHyperAction,
   parseUnifiedDiff,
   renderTuiOutput,
+  resolveAdaptiveSyncAction,
   shannonEntropy
 } from './engine.js';
 import type {
@@ -404,5 +405,59 @@ describe('hypergit core engine', () => {
     assert.equal(inspectResult.action, 'inspect_repo');
     assert.equal(inspectResult.mcpTool, 'hypergit_inspect_repo');
     assert.ok(inspectResult.tuiText.length > 0);
+  });
+
+  it('resolves adaptive sync action (Publish, Pull, Push, Fetch) and renders remote sync actions', () => {
+    const unpublished = resolveAdaptiveSyncAction({ name: 'feat/new', sha: '1111111', isHead: true });
+    assert.equal(unpublished.operation, 'push');
+    assert.equal(unpublished.label, 'Publish branch');
+    assert.equal(unpublished.setUpstream, true);
+
+    const behind = resolveAdaptiveSyncAction({
+      name: 'main',
+      sha: '1111111',
+      isHead: true,
+      upstream: 'origin/main',
+      ahead: 1,
+      behind: 3
+    });
+    assert.equal(behind.operation, 'pull');
+    assert.equal(behind.label, 'Pull (3)');
+
+    const ahead = resolveAdaptiveSyncAction({
+      name: 'main',
+      sha: '1111111',
+      isHead: true,
+      upstream: 'origin/main',
+      ahead: 2,
+      behind: 0
+    });
+    assert.equal(ahead.operation, 'push');
+    assert.equal(ahead.label, 'Push (2)');
+
+    const even = resolveAdaptiveSyncAction({
+      name: 'main',
+      sha: '1111111',
+      isHead: true,
+      upstream: 'origin/main',
+      ahead: 0,
+      behind: 0
+    });
+    assert.equal(even.operation, 'fetch');
+    assert.equal(even.label, 'Fetch');
+
+    const repo = DEMO_REPOS[0];
+    const fetchFallback = executeHyperAction(repo, 'fetch', { remote: 'origin', prune: true });
+    assert.equal(fetchFallback.mcpTool, 'hypergit_fetch');
+    assert.match(fetchFallback.cliCommand, /^hypergit fetch --prune origin --json$/);
+    assert.ok(fetchFallback.tuiText.includes('HYPERGIT FETCH :: REJECTED'));
+
+    const pullFallback = executeHyperAction(repo, 'pull');
+    assert.equal(pullFallback.mcpTool, 'hypergit_pull');
+    assert.match(pullFallback.cliCommand, /--ff-only/);
+
+    const pushFallback = executeHyperAction(repo, 'push', { setUpstream: true, branch: 'feat/x' });
+    assert.equal(pushFallback.mcpTool, 'hypergit_push');
+    assert.match(pushFallback.cliCommand, /--set-upstream/);
   });
 });

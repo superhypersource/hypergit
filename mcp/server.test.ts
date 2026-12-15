@@ -66,7 +66,7 @@ async function runStdioSession(requests: Array<string | Record<string, unknown>>
 }
 
 describe('hypergit MCP server protocol, schemas, and write tools', () => {
-  it('handles stdio JSON-RPC initialize, tools/list (all 9 tools with repoPath & demo), and errors', async () => {
+  it('handles stdio JSON-RPC initialize, tools/list (all 12 tools with repoPath & demo), and errors', async () => {
     const responses = await runStdioSession([
       'not-valid-json',
       { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
@@ -98,7 +98,7 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         inputSchema: { properties: Record<string, unknown> };
       }>;
     };
-    assert.equal(listResult.tools.length, 9);
+    assert.equal(listResult.tools.length, 12);
     const expectedTools = [
       'hypergit_inspect_repo',
       'hypergit_visual_diff',
@@ -108,7 +108,10 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
       'hypergit_stage',
       'hypergit_unstage',
       'hypergit_commit',
-      'hypergit_branch'
+      'hypergit_branch',
+      'hypergit_fetch',
+      'hypergit_pull',
+      'hypergit_push'
     ];
     for (const name of expectedTools) {
       const tool = listResult.tools.find((t) => t.name === name);
@@ -614,6 +617,110 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
       assert.equal(prRes.structuredContent.data.mergeable, true);
     } finally {
       rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+
+  it('executes hypergit_fetch, hypergit_pull, and hypergit_push via tools/call with validation', async () => {
+    const baseDir = mkdtempSync(join(tmpdir(), 'hypergit-mcp-sync-'));
+    const bareDir = join(baseDir, 'remote.git');
+    const repoA = join(baseDir, 'repo-a');
+    const repoB = join(baseDir, 'repo-b');
+    try {
+      git(baseDir, ['init', '--bare', bareDir]);
+      git(baseDir, ['clone', bareDir, repoA]);
+      git(repoA, ['config', 'user.name', 'MCP Test Dev']);
+      git(repoA, ['config', 'user.email', 'mcp-test@example.com']);
+      git(repoA, ['checkout', '-b', 'main']);
+      writeFileSync(join(repoA, 'README.md'), '# mcp sync\n');
+      git(repoA, ['add', 'README.md']);
+      git(repoA, ['commit', '-m', 'init']);
+
+      const { handleRequest } = createMcpRequestHandler();
+
+      // Reject force push via MCP validation
+      const forceResp = await handleRequest({
+        jsonrpc: '2.0',
+        id: 50,
+        method: 'tools/call',
+        params: {
+          name: 'hypergit_push',
+          arguments: { repoPath: repoA, force: true }
+        }
+      });
+      const forceRes = forceResp?.result as { isError?: boolean; content: Array<{ text: string }> };
+      assert.equal(forceRes.isError, true);
+      assert.match(forceRes.content[0].text, /force-push/i);
+
+      // Reject invalid remote type
+      const badArgResp = await handleRequest({
+        jsonrpc: '2.0',
+        id: 51,
+        method: 'tools/call',
+        params: {
+          name: 'hypergit_fetch',
+          arguments: { repoPath: repoA, remote: '' }
+        }
+      });
+      assert.equal((badArgResp?.result as { isError?: boolean }).isError, true);
+
+      // Publish via hypergit_push with setUpstream: true
+      const pushResp = await handleRequest({
+        jsonrpc: '2.0',
+        id: 52,
+        method: 'tools/call',
+        params: {
+          name: 'hypergit_push',
+          arguments: { repoPath: repoA, setUpstream: true }
+        }
+      });
+      const pushRes = pushResp?.result as {
+        isError?: boolean;
+        structuredContent: { data: { ok: boolean; upstream?: string; ahead?: number } };
+      };
+      assert.notEqual(pushRes.isError, true);
+      assert.equal(pushRes.structuredContent.data.ok, true);
+      assert.equal(pushRes.structuredContent.data.upstream, 'origin/main');
+      assert.equal(pushRes.structuredContent.data.ahead, 0);
+
+      // Push commit from repoB, then fetch & pull in repoA via MCP
+      git(baseDir, ['clone', bareDir, repoB]);
+      git(repoB, ['config', 'user.name', 'MCP Test Dev']);
+      git(repoB, ['config', 'user.email', 'mcp-test@example.com']);
+      git(repoB, ['checkout', 'main']);
+      writeFileSync(join(repoB, 'peer.txt'), 'peer\n');
+      git(repoB, ['add', 'peer.txt']);
+      git(repoB, ['commit', '-m', 'peer commit']);
+      git(repoB, ['push', 'origin', 'main']);
+
+      const fetchResp = await handleRequest({
+        jsonrpc: '2.0',
+        id: 53,
+        method: 'tools/call',
+        params: { name: 'hypergit_fetch', arguments: { repoPath: repoA } }
+      });
+      const fetchRes = fetchResp?.result as {
+        isError?: boolean;
+        structuredContent: { data: { ok: boolean; behind?: number } };
+      };
+      assert.notEqual(fetchRes.isError, true);
+      assert.equal(fetchRes.structuredContent.data.ok, true);
+      assert.equal(fetchRes.structuredContent.data.behind, 1);
+
+      const pullResp = await handleRequest({
+        jsonrpc: '2.0',
+        id: 54,
+        method: 'tools/call',
+        params: { name: 'hypergit_pull', arguments: { repoPath: repoA } }
+      });
+      const pullRes = pullResp?.result as {
+        isError?: boolean;
+        structuredContent: { data: { ok: boolean; behind?: number } };
+      };
+      assert.notEqual(pullRes.isError, true);
+      assert.equal(pullRes.structuredContent.data.ok, true);
+      assert.equal(pullRes.structuredContent.data.behind, 0);
+    } finally {
+      rmSync(baseDir, { recursive: true, force: true });
     }
   });
 });

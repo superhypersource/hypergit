@@ -1104,7 +1104,15 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
     runGit(root, ['--no-optional-locks', 'status', '--porcelain'], signal),
     runGit(root, ['--no-optional-locks', 'diff', '--numstat'], signal).catch(() => ''),
     runGit(root, ['--no-optional-locks', 'diff', '--cached', '--numstat'], signal).catch(() => ''),
-    runGit(root, ['for-each-ref', '--format=%(refname:short)|%(objectname)|%(HEAD)', 'refs/heads'], signal),
+    runGit(
+      root,
+      [
+        'for-each-ref',
+        '--format=%(refname:short)%1f%(objectname)%1f%(HEAD)%1f%(upstream:short)%1f%(upstream:track)',
+        'refs/heads'
+      ],
+      signal
+    ),
     detectRepoLicense(root)
   ]);
   throwIfAborted(signal);
@@ -1135,11 +1143,21 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
 
   const branches: BranchRef[] = branchOut
     ? branchOut.split(/\r?\n/).filter(Boolean).map((row, idx) => {
-        const [name, sha, headFlag] = row.split('|');
+        const [name, sha, headFlag, upstreamRaw = '', trackRaw = ''] = row.split('\x1f');
+        const upstream = upstreamRaw.trim() || undefined;
+        let ahead: number | undefined;
+        let behind: number | undefined;
+        if (upstream) {
+          const aheadMatch = /\bahead\s+(\d+)\b/.exec(trackRaw);
+          const behindMatch = /\bbehind\s+(\d+)\b/.exec(trackRaw);
+          ahead = aheadMatch ? Number(aheadMatch[1]) : 0;
+          behind = behindMatch ? Number(behindMatch[1]) : 0;
+        }
         return {
           name,
           sha,
           isHead: headFlag === '*',
+          ...(upstream ? { upstream, ahead, behind } : {}),
           laneColorIndex: idx % 6
         };
       })

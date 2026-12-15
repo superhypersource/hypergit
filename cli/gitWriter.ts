@@ -8,6 +8,8 @@ import type {
   CommitActionResult,
   HyperActionResult,
   HyperWriteActionName,
+  RemoteSyncActionResult,
+  RemoteSyncOperation,
   RepoSnapshot,
   SecretScanReport,
   StageActionResult,
@@ -40,6 +42,8 @@ export interface WriteExecutionOutcome {
   actionResult: HyperActionResult;
 }
 
+const DEFAULT_REMOTE_GIT_TIMEOUT_MS = 30_000;
+
 const EMPTY_SECRET_REPORT: SecretScanReport = {
   scannedFiles: 0,
   scannedLines: 0,
@@ -49,6 +53,139 @@ const EMPTY_SECRET_REPORT: SecretScanReport = {
   warnCount: 0,
   findings: []
 };
+
+function resolveRemoteTimeoutMs(): number {
+  const envVal = process.env.HYPERGIT_REMOTE_TIMEOUT_MS ?? process.env.HYPERGIT_GIT_TIMEOUT_MS;
+  if (envVal) {
+    const parsed = Number(envVal);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.floor(parsed);
+    }
+  }
+  return DEFAULT_REMOTE_GIT_TIMEOUT_MS;
+}
+
+export function validateRemoteName(rawName: string): string {
+  if (typeof rawName !== 'string') {
+    throw new GitWriteValidationError('Remote name must be a non-empty string.');
+  }
+  const name = rawName.trim();
+  if (!name) {
+    throw new GitWriteValidationError('Remote name must not be empty.');
+  }
+  if (name.startsWith('-')) {
+    throw new GitWriteValidationError(
+      `Invalid remote name "${name}": remote names must not start with "-".`
+    );
+  }
+  if (name.includes('\0') || /\s/.test(name)) {
+    throw new GitWriteValidationError(
+      `Invalid remote name "${name}": remote names must not contain whitespace or NUL bytes.`
+    );
+  }
+  return name;
+}
+
+function formatRemoteSyncError(
+  operation: RemoteSyncOperation,
+  remote: string,
+  rawMessage: string
+): string {
+  const lower = rawMessage.toLowerCase();
+  if (
+    lower.includes('could not read username') ||
+    lower.includes('terminal prompts disabled') ||
+    lower.includes('authentication failed') ||
+    lower.includes('permission denied') ||
+    lower.includes('host key verification failed') ||
+    lower.includes('could not read password')
+  ) {
+    return (
+      `Remote ${operation} against "${remote}" failed due to non-interactive authentication. ` +
+      `Configure your Git credential helper or SSH key in a terminal and retry. (${rawMessage})`
+    );
+  }
+  if (lower.includes('timed out')) {
+    return (
+      `Remote ${operation} against "${remote}" timed out. Check network connectivity or credentials and retry. (${rawMessage})`
+    );
+  }
+  if (
+    operation === 'pull' &&
+    (lower.includes('not possible to fast-forward') ||
+      lower.includes('divergent branches') ||
+      lower.includes('cannot fast-forward'))
+  ) {
+    return (
+      `Pull refused: local branch has diverged from "${remote}" and cannot fast-forward (--ff-only). ` +
+      `Fetch updates and reconcile (merge or rebase) in your terminal before pulling again.`
+    );
+  }
+  if (
+    operation === 'push' &&
+    (lower.includes('non-fast-forward') ||
+      lower.includes('fetch first') ||
+      lower.includes('[rejected]'))
+  ) {
+    return (
+      `Push rejected by "${remote}" because the remote branch has newer commits. ` +
+      `Pull remote changes first, then push again.`
+    );
+  }
+  return rawMessage;
+}
+
+async function resolveTargetRemote(
+  repoRoot: string,
+  operation: RemoteSyncOperation,
+  headBranch: string,
+  explicitRemote?: string
+): Promise<string> {
+  const remotesOut = await runGit(repoRoot, ['remote']).catch(() => '');
+  const configuredRemotes = remotesOut
+    .split(/\r?\n/)
+    .map((r) => r.trim())
+    .filter(Boolean);
+
+  if (explicitRemote !== undefined) {
+    const validated = validateRemoteName(explicitRemote);
+    if (configuredRemotes.length > 0 && !configuredRemotes.includes(validated)) {
+      throw new GitWriteValidationError(
+        `Remote "${validated}" is not configured in this repository (available: ${configuredRemotes.join(', ')}).`
+      );
+    }
+    if (configuredRemotes.length === 0) {
+      throw new GitWriteValidationError(
+        `Remote "${validated}" is not configured in this repository. Add a remote first with "git remote add ${validated} <url>".`
+      );
+    }
+    return validated;
+  }
+
+  if (headBranch && headBranch !== 'HEAD') {
+    const trackedRemote = await runGit(repoRoot, ['config', '--get', `branch.${headBranch}.remote`])
+      .then((v) => v.trim())
+      .catch(() => '');
+    if (trackedRemote && configuredRemotes.includes(trackedRemote)) {
+      return trackedRemote;
+    }
+  }
+
+  if (configuredRemotes.includes('origin')) {
+    return 'origin';
+  }
+  if (configuredRemotes.length === 1) {
+    return configuredRemotes[0];
+  }
+  if (configuredRemotes.length === 0) {
+    throw new GitWriteValidationError(
+      `No Git remote is configured for this repository. Add one with "git remote add origin <url>" before running ${operation}.`
+    );
+  }
+  throw new GitWriteValidationError(
+    `Multiple remotes configured (${configuredRemotes.join(', ')}) and no upstream remote is set for "${headBranch}". Specify --remote <name>.`
+  );
+}
 
 async function resolveCanonicalRepoRoot(repoPath?: string): Promise<string> {
   const targetDir = repoPath ?? process.cwd();
@@ -224,6 +361,26 @@ function makeRejectedResult(
       message: errorMessage,
       error: errorMessage
     } satisfies CommitActionResult;
+  }
+
+  if (action === 'fetch' || action === 'pull' || action === 'push') {
+    const activeBranch = snapshot.branches.find((b) => b.isHead) ?? snapshot.branches[0];
+    return {
+      ok: false,
+      operation: action,
+      remote: params.remote ?? 'origin',
+      branch: params.branch ?? snapshot.headBranch,
+      upstream: activeBranch?.upstream,
+      setUpstream: params.setUpstream,
+      ahead: activeBranch?.ahead,
+      behind: activeBranch?.behind,
+      headBranch: snapshot.headBranch,
+      headSha: snapshot.headSha,
+      branches: snapshot.branches,
+      summary: '',
+      message: errorMessage,
+      error: errorMessage
+    } satisfies RemoteSyncActionResult;
   }
 
   const operation: BranchOperation =
@@ -406,6 +563,133 @@ export async function executeGitWriteAction(
         ok: true,
         mutated: true,
         actionResult: executeHyperAction(snapshot, 'commit', { ...params, writeResult })
+      };
+    }
+
+    if (action === 'fetch' || action === 'pull' || action === 'push') {
+      if (params.force) {
+        throw new GitWriteValidationError(
+          'Force-push flags (--force, -f, --force-with-lease) are rejected by default to prevent destructive remote history rewrites.'
+        );
+      }
+
+      const headBranchRaw = await runGit(repoRoot, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(
+        () => 'HEAD'
+      );
+      const headBranch = headBranchRaw.trim() || 'HEAD';
+      const remote = await resolveTargetRemote(repoRoot, action, headBranch, params.remote);
+      const validatedBranch =
+        params.branch !== undefined ? await validateBranchName(repoRoot, params.branch) : undefined;
+      const upstreamRef =
+        headBranch !== 'HEAD'
+          ? await runGit(repoRoot, [
+              'rev-parse',
+              '--abbrev-ref',
+              '--symbolic-full-name',
+              '@{upstream}'
+            ])
+              .then((v) => v.trim())
+              .catch(() => '')
+          : '';
+
+      const remoteGitOptions = {
+        timeoutMs: resolveRemoteTimeoutMs(),
+        env: {
+          GIT_TERMINAL_PROMPT: '0',
+          GCM_INTERACTIVE: 'never'
+        }
+      };
+
+      let gitArgs: string[];
+      if (action === 'fetch') {
+        gitArgs = ['fetch'];
+        if (params.prune) gitArgs.push('--prune');
+        if (params.tags) gitArgs.push('--tags');
+        gitArgs.push(remote);
+        if (validatedBranch) gitArgs.push(validatedBranch);
+      } else if (action === 'pull') {
+        const ffOnly = params.ffOnly ?? true;
+        gitArgs = ['pull'];
+        if (ffOnly) gitArgs.push('--ff-only');
+        if (validatedBranch) {
+          gitArgs.push(remote, validatedBranch);
+        } else if (upstreamRef) {
+          if (params.remote) {
+            gitArgs.push(remote);
+          }
+        } else {
+          throw new GitWriteValidationError(
+            `Branch "${headBranch}" has no upstream tracking branch. Specify a branch to pull or publish "${headBranch}" first.`
+          );
+        }
+      } else {
+        // push
+        const targetBranch = validatedBranch ?? (headBranch !== 'HEAD' ? headBranch : undefined);
+        if (!targetBranch) {
+          throw new GitWriteValidationError(
+            'Cannot push from a detached HEAD without specifying a branch name.'
+          );
+        }
+        gitArgs = ['push'];
+        if (params.setUpstream) {
+          gitArgs.push('--set-upstream', remote, targetBranch);
+        } else if (upstreamRef) {
+          gitArgs.push(remote, targetBranch);
+        } else if (params.remote || params.branch) {
+          gitArgs.push(remote, targetBranch);
+        } else {
+          throw new GitWriteValidationError(
+            `Branch "${targetBranch}" has no upstream branch. Run with --set-upstream (-u) or click "Publish branch" to publish it to "${remote}".`
+          );
+        }
+      }
+
+      let rawOutput: string;
+      try {
+        rawOutput = await runGit(repoRoot, gitArgs, remoteGitOptions);
+      } catch (err) {
+        const rawErr = err instanceof Error ? err.message : String(err);
+        throw new Error(formatRemoteSyncError(action, remote, rawErr));
+      }
+
+      await options.snapshotLoader?.invalidate?.(repoRoot);
+      const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader);
+      const activeBranch = snapshot.branches.find((b) => b.isHead) ?? snapshot.branches[0];
+      const summary = rawOutput.trim();
+      const targetLabel = validatedBranch ?? snapshot.headBranch;
+      const message =
+        action === 'fetch'
+          ? `Fetched from "${remote}"${validatedBranch ? ` (${validatedBranch})` : ''}.`
+          : action === 'pull'
+            ? `Pulled latest fast-forward commits on "${snapshot.headBranch}" from "${remote}".`
+            : params.setUpstream
+              ? `Published "${targetLabel}" to "${remote}" and set upstream tracking.`
+              : `Pushed "${targetLabel}" to "${remote}".`;
+
+      const writeResult: RemoteSyncActionResult = {
+        ok: true,
+        operation: action,
+        remote,
+        branch: targetLabel,
+        upstream: activeBranch?.upstream,
+        setUpstream: action === 'push' ? Boolean(params.setUpstream) : undefined,
+        ahead: activeBranch?.ahead,
+        behind: activeBranch?.behind,
+        headBranch: snapshot.headBranch,
+        headSha: snapshot.headSha,
+        branches: snapshot.branches,
+        summary,
+        message
+      };
+      return {
+        ok: true,
+        mutated: true,
+        actionResult: executeHyperAction(snapshot, action, {
+          ...params,
+          remote,
+          branch: validatedBranch,
+          writeResult
+        })
       };
     }
 
