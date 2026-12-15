@@ -36,6 +36,8 @@ Before pushing or opening a pull request, run the same checks enforced in `.gith
 ```bash
 npm run typecheck
 npm test
+# Preview GitHub Actions annotations and step summary locally:
+GITHUB_ACTIONS=true GITHUB_STEP_SUMMARY=/tmp/hypergit-summary.md npm test
 npm run build
 (cd rust && cargo test --locked)
 ```
