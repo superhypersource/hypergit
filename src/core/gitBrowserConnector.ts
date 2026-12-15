@@ -101,10 +101,17 @@ interface ETagCacheEntry {
 }
 
 const ETAG_CACHE_STORAGE_KEY = 'hypergit:gh-etag-cache:v1';
+const ETAG_CACHE_INDEX_KEY = 'hypergit:gh-etag-cache:v2:index';
+const ETAG_CACHE_ENTRY_PREFIX = 'hypergit:gh-etag-cache:v2:entry:';
 const ETAG_CACHE_MAX_ENTRIES = 100;
 
 const etagMemoryCache = new Map<string, ETagCacheEntry>();
+const etagPersistedKeys = new Set<string>();
 let etagStorageHydrated = false;
+
+function makeEntryStorageKey(key: string): string {
+  return `${ETAG_CACHE_ENTRY_PREFIX}${key}`;
+}
 
 function getSessionStorageSafe(): Storage | null {
   try {
@@ -117,40 +124,164 @@ function getSessionStorageSafe(): Storage | null {
   return null;
 }
 
+function safeRemoveItem(storage: Storage, key: string): void {
+  try {
+    storage.removeItem(key);
+  } catch {
+    // Ignore storage removal errors
+  }
+}
+
+function isQuotaExceededError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: unknown; message?: unknown; code?: unknown };
+  if (
+    e.name === 'QuotaExceededError' ||
+    e.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    e.code === 22 ||
+    e.code === 1014
+  ) {
+    return true;
+  }
+  return typeof e.message === 'string' && /quota/i.test(e.message);
+}
+
+function persistETagIndex(storage: Storage): void {
+  if (etagPersistedKeys.size === 0) {
+    safeRemoveItem(storage, ETAG_CACHE_INDEX_KEY);
+    return;
+  }
+  const maxAttempts = etagPersistedKeys.size + 1;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      storage.setItem(ETAG_CACHE_INDEX_KEY, JSON.stringify(Array.from(etagPersistedKeys)));
+      return;
+    } catch (err) {
+      if (!isQuotaExceededError(err)) {
+        return;
+      }
+      const oldestKey = etagPersistedKeys.keys().next().value;
+      if (oldestKey === undefined) {
+        safeRemoveItem(storage, ETAG_CACHE_INDEX_KEY);
+        return;
+      }
+      etagPersistedKeys.delete(oldestKey);
+      safeRemoveItem(storage, makeEntryStorageKey(oldestKey));
+      if (etagPersistedKeys.size === 0) {
+        safeRemoveItem(storage, ETAG_CACHE_INDEX_KEY);
+        return;
+      }
+    }
+  }
+}
+
 function hydrateETagCache(): void {
   if (etagStorageHydrated) return;
   etagStorageHydrated = true;
   const storage = getSessionStorageSafe();
   if (!storage) return;
+  // Clean up any stale v1 monolithic cache blob
+  safeRemoveItem(storage, ETAG_CACHE_STORAGE_KEY);
   try {
-    const raw = storage.getItem(ETAG_CACHE_STORAGE_KEY);
+    const raw = storage.getItem(ETAG_CACHE_INDEX_KEY);
     if (!raw) return;
     const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return;
+    if (!Array.isArray(parsed)) {
+      safeRemoveItem(storage, ETAG_CACHE_INDEX_KEY);
+      return;
+    }
     for (const item of parsed) {
-      if (
-        Array.isArray(item) &&
-        typeof item[0] === 'string' &&
-        item[1] &&
-        typeof item[1] === 'object' &&
-        typeof (item[1] as ETagCacheEntry).etag === 'string'
-      ) {
-        etagMemoryCache.set(item[0], item[1] as ETagCacheEntry);
-        if (etagMemoryCache.size >= ETAG_CACHE_MAX_ENTRIES) break;
+      if (typeof item === 'string' && item.length > 0) {
+        if (etagPersistedKeys.has(item)) {
+          etagPersistedKeys.delete(item);
+        }
+        etagPersistedKeys.add(item);
+        while (etagPersistedKeys.size > ETAG_CACHE_MAX_ENTRIES) {
+          const oldestKey = etagPersistedKeys.keys().next().value;
+          if (oldestKey === undefined) break;
+          etagPersistedKeys.delete(oldestKey);
+        }
       }
     }
   } catch {
     // Fall back cleanly if sessionStorage is unavailable or contains malformed JSON
+    safeRemoveItem(storage, ETAG_CACHE_INDEX_KEY);
   }
 }
 
-function persistETagCache(): void {
+function persistETagEntry(key: string, entry: ETagCacheEntry, evictedKeys: string[]): void {
   const storage = getSessionStorageSafe();
   if (!storage) return;
+
+  let indexDirty = false;
+  for (const evicted of evictedKeys) {
+    if (etagPersistedKeys.delete(evicted)) {
+      safeRemoveItem(storage, makeEntryStorageKey(evicted));
+      indexDirty = true;
+    }
+  }
+
+  // Enforce ETAG_CACHE_MAX_ENTRIES on persisted keys even if etagMemoryCache is smaller (e.g. post-reload)
+  const maxBeforeInsert = etagPersistedKeys.has(key)
+    ? ETAG_CACHE_MAX_ENTRIES
+    : ETAG_CACHE_MAX_ENTRIES - 1;
+  while (etagPersistedKeys.size > maxBeforeInsert) {
+    const oldestKey = etagPersistedKeys.keys().next().value;
+    if (oldestKey === undefined) break;
+    etagPersistedKeys.delete(oldestKey);
+    safeRemoveItem(storage, makeEntryStorageKey(oldestKey));
+    indexDirty = true;
+  }
+
+  let serialized: string;
   try {
-    storage.setItem(ETAG_CACHE_STORAGE_KEY, JSON.stringify(Array.from(etagMemoryCache.entries())));
+    serialized = JSON.stringify(entry);
   } catch {
-    // Ignore quota or storage exceptions so API fetches never break
+    if (indexDirty) persistETagIndex(storage);
+    return;
+  }
+
+  const storageKey = makeEntryStorageKey(key);
+  let stored = false;
+  const maxAttempts = etagPersistedKeys.size + 1;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      storage.setItem(storageKey, serialized);
+      stored = true;
+      break;
+    } catch (err) {
+      if (!isQuotaExceededError(err)) {
+        break;
+      }
+      let evictCandidate: string | undefined;
+      for (const candidate of etagPersistedKeys) {
+        if (candidate !== key) {
+          evictCandidate = candidate;
+          break;
+        }
+      }
+      if (evictCandidate === undefined) {
+        break;
+      }
+      etagPersistedKeys.delete(evictCandidate);
+      safeRemoveItem(storage, makeEntryStorageKey(evictCandidate));
+      indexDirty = true;
+    }
+  }
+
+  if (stored) {
+    if (etagPersistedKeys.has(key)) {
+      etagPersistedKeys.delete(key);
+    }
+    etagPersistedKeys.add(key);
+    indexDirty = true;
+  } else if (etagPersistedKeys.delete(key)) {
+    safeRemoveItem(storage, storageKey);
+    indexDirty = true;
+  }
+
+  if (indexDirty) {
+    persistETagIndex(storage);
   }
 }
 
@@ -160,7 +291,47 @@ function makeCacheKey(url: string, hasToken: boolean): string {
 
 function readETagCache(key: string): ETagCacheEntry | undefined {
   hydrateETagCache();
-  return etagMemoryCache.get(key);
+  const inMemory = etagMemoryCache.get(key);
+  if (inMemory) return inMemory;
+  if (!etagPersistedKeys.has(key)) return undefined;
+
+  const storage = getSessionStorageSafe();
+  if (!storage) return undefined;
+
+  const storageKey = makeEntryStorageKey(key);
+  try {
+    const raw = storage.getItem(storageKey);
+    if (!raw) {
+      etagPersistedKeys.delete(key);
+      persistETagIndex(storage);
+      return undefined;
+    }
+    const parsed = JSON.parse(raw) as unknown;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      typeof (parsed as ETagCacheEntry).etag === 'string' &&
+      'data' in parsed
+    ) {
+      const entry = parsed as ETagCacheEntry;
+      etagMemoryCache.set(key, entry);
+      while (etagMemoryCache.size > ETAG_CACHE_MAX_ENTRIES) {
+        const oldestKey = etagMemoryCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        etagMemoryCache.delete(oldestKey);
+      }
+      return entry;
+    }
+    etagPersistedKeys.delete(key);
+    safeRemoveItem(storage, storageKey);
+    persistETagIndex(storage);
+  } catch {
+    // Fall back cleanly if the entry contains malformed JSON or storage fails
+    etagPersistedKeys.delete(key);
+    safeRemoveItem(storage, storageKey);
+    persistETagIndex(storage);
+  }
+  return undefined;
 }
 
 function writeETagCache(key: string, entry: ETagCacheEntry): void {
@@ -169,25 +340,59 @@ function writeETagCache(key: string, entry: ETagCacheEntry): void {
     etagMemoryCache.delete(key);
   }
   etagMemoryCache.set(key, entry);
+  const evictedKeys: string[] = [];
   while (etagMemoryCache.size > ETAG_CACHE_MAX_ENTRIES) {
     const oldestKey = etagMemoryCache.keys().next().value;
     if (oldestKey === undefined) break;
     etagMemoryCache.delete(oldestKey);
+    evictedKeys.push(oldestKey);
   }
-  persistETagCache();
+  persistETagEntry(key, entry, evictedKeys);
 }
 
 export function clearGitHubCache(): void {
+  const storage = getSessionStorageSafe();
+  if (storage) {
+    const keysToRemove = new Set<string>();
+    for (const key of etagPersistedKeys) {
+      keysToRemove.add(makeEntryStorageKey(key));
+    }
+    try {
+      const rawIndex = storage.getItem(ETAG_CACHE_INDEX_KEY);
+      if (rawIndex) {
+        const parsed = JSON.parse(rawIndex) as unknown;
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (typeof item === 'string' && item.length > 0) {
+              keysToRemove.add(makeEntryStorageKey(item));
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed index JSON during cleanup
+    }
+    try {
+      const len = typeof storage.length === 'number' ? storage.length : 0;
+      for (let i = 0; i < len; i++) {
+        const storageKey = storage.key(i);
+        if (storageKey && storageKey.startsWith(ETAG_CACHE_ENTRY_PREFIX)) {
+          keysToRemove.add(storageKey);
+        }
+      }
+    } catch {
+      // Ignore storage enumeration errors
+    }
+    for (const storageKey of keysToRemove) {
+      safeRemoveItem(storage, storageKey);
+    }
+    safeRemoveItem(storage, ETAG_CACHE_INDEX_KEY);
+    safeRemoveItem(storage, ETAG_CACHE_STORAGE_KEY);
+  }
   etagMemoryCache.clear();
+  etagPersistedKeys.clear();
   etagStorageHydrated = false;
   clearGitHubConnectorCache();
-  const storage = getSessionStorageSafe();
-  if (!storage) return;
-  try {
-    storage.removeItem(ETAG_CACHE_STORAGE_KEY);
-  } catch {
-    // Ignore storage exceptions
-  }
 }
 
 function formatRateLimitError(res: Response): string {
