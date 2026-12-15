@@ -315,7 +315,7 @@ export function DiffViewer({
                     <button
                       type="button"
                       className="hg-pill-btn"
-                      style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
+                      style={{ height: 'auto', minHeight: 'var(--shs-size-target-min, 24px)', padding: '0 7px', fontSize: 10.5 }}
                       onClick={() => copyCliDiff(file)}
                     >
                       {copiedPath === file.path ? 'Copied' : 'Copy CLI'}
@@ -334,7 +334,7 @@ export function DiffViewer({
                     <button
                       type="button"
                       className="hg-pill-btn danger"
-                      style={{ height: 22, fontSize: 11 }}
+                      style={{ height: 'auto', minHeight: 'var(--shs-size-target-min, 24px)', fontSize: 11 }}
                       onClick={onInspectSecrets}
                     >
                       Open Secret Gate
