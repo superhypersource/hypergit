@@ -306,6 +306,7 @@ function createUnloadedOrgRepoSnapshot(orgFallback: string, item: Partial<GhRepo
 
   return {
     id: `gh:${fullName}`,
+    source: 'github',
     org: owner,
     name,
     fullName,
@@ -498,6 +499,7 @@ export async function connectGitHubRepo(input: string, token?: string): Promise<
 
     const snapshot: RepoSnapshot = {
       id: `gh:${repoMeta.full_name}`,
+      source: 'github',
       org: repoMeta.owner?.login ?? slug.owner,
       name: repoMeta.name,
       fullName: repoMeta.full_name,
@@ -1048,6 +1050,7 @@ export async function connectLocalGitFiles(
 
   return {
     id: `local:${folderName}`,
+    source: 'local',
     org: 'local',
     name: folderName,
     fullName: `local/${folderName}`,
@@ -1133,6 +1136,7 @@ export async function connectLocalBridge(
   const snapshot = (await res.json()) as RepoSnapshot;
   return {
     ...snapshot,
-    id: `bridge:${snapshot.fullName}`
+    id: `bridge:${snapshot.fullName}`,
+    source: 'bridge'
   };
 }

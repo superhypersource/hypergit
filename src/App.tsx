@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { DEMO_REPOS } from './core/demoRepo';
+import { applyDemoSecretRemediation, DEMO_REPOS, isDemoRepo } from './core/demoRepo';
 import { analyzeSecretRisk, evaluatePrReview } from './core/engine';
 import { connectGitHubRepo, fetchGitHubCommitDetail } from './core/gitBrowserConnector';
 import type { CommitNode, HyperActionName, RepoSnapshot } from './core/types';
@@ -102,20 +102,12 @@ export function App() {
     [repo.commits, selectedSha]
   );
 
+  const isDemo = isDemoRepo(repo);
+
   const headCommit = useMemo(() => {
     const raw = repo.commits[0] ?? EMPTY_COMMIT_PLACEHOLDER;
-    if (!secretRemediated) return raw;
-    return {
-      ...raw,
-      files: raw.files.map((f) => ({
-        ...f,
-        hunks: f.hunks.map((h) => ({
-          ...h,
-          lines: h.lines.filter((l) => !l.content.includes('DEV_RELAY_TOKEN'))
-        }))
-      }))
-    };
-  }, [repo.commits, secretRemediated]);
+    return applyDemoSecretRemediation(repo, raw, secretRemediated);
+  }, [repo, secretRemediated]);
 
   const effectiveSelectedCommit =
     selectedCommit.sha === headCommit.sha ? headCommit : selectedCommit;
@@ -814,8 +806,15 @@ export function App() {
             headCommit={headCommit}
             secretReport={headSecretReport}
             report={prReviewReport}
-            secretRemediated={secretRemediated}
-            onToggleSecretRemediation={() => setSecretRemediated((v) => !v)}
+            secretRemediated={isDemo && secretRemediated}
+            onToggleSecretRemediation={() => {
+              if (isDemo) setSecretRemediated((v) => !v);
+            }}
+            onInspectSecrets={() => {
+              if (headCommit.sha) setSelectedSha(headCommit.sha);
+              setTuiMode(false);
+              setView('secrets');
+            }}
             onRunCliPrReview={() => openActionInMcp('pr_review')}
           />
         ) : view === 'secrets' ? (

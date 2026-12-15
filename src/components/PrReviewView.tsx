@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { isDemoRepo } from '../core/demoRepo';
 import type {
   CommitNode,
   PrReviewComment,
@@ -15,6 +16,7 @@ interface PrReviewViewProps {
   report: PrReviewReport;
   secretRemediated: boolean;
   onToggleSecretRemediation: () => void;
+  onInspectSecrets: () => void;
   onRunCliPrReview: () => void;
 }
 
@@ -25,8 +27,10 @@ export function PrReviewView({
   report,
   secretRemediated,
   onToggleSecretRemediation,
+  onInspectSecrets,
   onRunCliPrReview
 }: PrReviewViewProps) {
+  const isDemo = isDemoRepo(repo);
   const [comments, setComments] = useState<PrReviewComment[]>(repo.pr.comments);
   const [draftBody, setDraftBody] = useState('');
   const [draftFile, setDraftFile] = useState(headCommit.files[0]?.path ?? 'src/core/engine.ts');
@@ -87,14 +91,25 @@ export function PrReviewView({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            {!secretReport.passed || secretRemediated ? (
+            {isDemo ? (
+              !secretReport.passed || secretRemediated ? (
+                <button
+                  type="button"
+                  className={`hg-pill-btn ${secretRemediated ? 'success' : 'danger'}`}
+                  onClick={onToggleSecretRemediation}
+                >
+                  <ShieldIcon size={13} />
+                  {secretRemediated ? 'Secret Remediated (Undo)' : 'Simulate Env Secret Fix'}
+                </button>
+              ) : null
+            ) : !secretReport.passed ? (
               <button
                 type="button"
-                className={`hg-pill-btn ${secretRemediated ? 'success' : 'danger'}`}
-                onClick={onToggleSecretRemediation}
+                className="hg-pill-btn danger"
+                onClick={onInspectSecrets}
               >
                 <ShieldIcon size={13} />
-                {secretRemediated ? 'Secret Remediated (Undo)' : 'Simulate Env Secret Fix'}
+                Inspect Secret Findings
               </button>
             ) : null}
             <button type="button" className="hg-pill-btn" onClick={onRunCliPrReview}>
