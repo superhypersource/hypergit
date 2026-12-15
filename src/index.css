@@ -1178,10 +1178,84 @@ button {
   display: none;
 }
 
+.hg-show-mobile-inline {
+  display: none;
+}
+
+/* Compact Mobile/Tablet Repository Status Strip (hidden on desktop >= 1080px) */
+.hg-mobile-status-strip {
+  display: none;
+  flex-shrink: 0;
+  height: 30px;
+  padding: 0 12px;
+  background: var(--hg-bg-elevated);
+  border-bottom: 1px solid var(--hg-border-subtle);
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  font-family: var(--hg-font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.hg-mobile-status-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.hg-mobile-status-strip-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: max-content;
+}
+
+.hg-mobile-status-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--hg-cyan);
+  font-weight: 500;
+}
+
+.hg-mobile-status-sep,
+.hg-mobile-status-slash {
+  color: var(--hg-text-dim);
+}
+
+.hg-mobile-status-head {
+  color: var(--hg-text-primary);
+  font-weight: 500;
+}
+
+.hg-mobile-status-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.hg-mobile-status-ahead {
+  color: var(--hg-cyan);
+}
+
+.hg-mobile-status-behind {
+  color: var(--hg-text-muted);
+}
+
+.hg-mobile-status-dirty {
+  color: var(--hg-amber);
+}
+
 /* Tablet breakpoint (768px - 1079px) */
 @media (max-width: 1079px) {
   .hg-topbar {
     grid-template-columns: auto minmax(120px, 1fr) auto;
+  }
+
+  .hg-mobile-status-strip {
+    display: flex;
+    align-items: center;
   }
 
   .hg-kpi-ribbon {
@@ -1212,7 +1286,23 @@ button {
     min-height: 46px;
     padding: 8px 10px;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px;
+    gap: 6px;
+  }
+
+  .hg-brand-group {
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .hg-brand-btn {
+    gap: 6px;
+    padding: 2px 4px;
+    flex-shrink: 0;
+  }
+
+  .hg-repo-select-wrap {
+    flex: 1 1 auto;
+    min-width: 0;
   }
 
   .hg-cmd-trigger-desktop {
@@ -1221,12 +1311,40 @@ button {
   }
 
   .hg-repo-select {
-    max-width: 185px;
-    font-size: 11.5px;
+    width: 100%;
+    min-width: 0;
+    max-width: 165px;
+    padding: 4px 6px;
+    font-size: 11px;
+  }
+
+  .hg-topbar-actions {
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .hg-topbar-actions .hg-pill-btn {
+    padding: 0 8px;
+    gap: 4px;
+    font-size: 11px;
+    border-radius: 9999px;
+  }
+
+  .hg-show-mobile-inline {
+    display: inline;
   }
 
   .hg-hide-mobile {
     display: none !important;
+  }
+
+  .hg-mobile-status-strip {
+    padding: 0 10px;
+    font-size: 10px;
+  }
+
+  .hg-mobile-status-strip-inner {
+    gap: 5px;
   }
 
   .hg-subbar {
