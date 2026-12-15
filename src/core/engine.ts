@@ -1,6 +1,7 @@
 import type {
   ActionParams,
   BranchActionResult,
+  BranchRef,
   CommitActionResult,
   CommitNode,
   DiffFile,
@@ -12,6 +13,8 @@ import type {
   HyperActionResult,
   PrGateCheck,
   PrReviewReport,
+  RemoteSyncActionResult,
+  RemoteSyncOperation,
   RepoSnapshot,
   SecretFinding,
   SecretScanReport,
@@ -778,8 +781,36 @@ export function renderTuiOutput(
     } else {
       lines.push('BRANCHES:');
       for (const b of res.branches) {
-        lines.push(`  ${b.isHead ? '*' : ' '} ${b.name.padEnd(24)} ${b.sha.slice(0, 7)}`);
+        const tracking = b.upstream
+          ? ` [${b.upstream} ↑${b.ahead ?? 0} ↓${b.behind ?? 0}]`
+          : '';
+        lines.push(`  ${b.isHead ? '*' : ' '} ${b.name.padEnd(24)} ${b.sha.slice(0, 7)}${tracking}`);
       }
+    }
+    return lines.join('\n');
+  }
+
+  if (action === 'fetch' || action === 'pull' || action === 'push') {
+    const res = payload as RemoteSyncActionResult;
+    const label = action.toUpperCase();
+    const tracking = res.upstream
+      ? `Upstream: ${res.upstream} (↑${res.ahead ?? 0} / ↓${res.behind ?? 0})`
+      : 'Upstream: (unpublished)';
+    const lines = [
+      `┌─ HYPERGIT ${label} :: ${res.ok ? 'OK' : 'REJECTED'} (${repo.fullName}) ─┐`,
+      `Remote: ${res.remote} | HEAD: ${res.headBranch} @ ${res.headSha.slice(0, 7)}`,
+      tracking,
+      res.message,
+      divider
+    ];
+    if (res.error) {
+      lines.push(`  ✗ ${res.error}`);
+    } else if (res.summary) {
+      for (const line of res.summary.split(/\r?\n/).filter(Boolean).slice(0, 12)) {
+        lines.push(`  ${line}`);
+      }
+    } else {
+      lines.push(`  ✓ ${res.message}`);
     }
     return lines.join('\n');
   }
@@ -973,6 +1004,54 @@ export function executeHyperAction(
       }
       break;
     }
+    case 'fetch':
+    case 'pull':
+    case 'push': {
+      const remote = params.remote ?? 'origin';
+      const branch = params.branch;
+      const flags: string[] = [];
+      if (action === 'fetch') {
+        if (params.prune) flags.push('--prune');
+        if (params.tags) flags.push('--tags');
+      } else if (action === 'pull') {
+        if (params.ffOnly !== false) flags.push('--ff-only');
+      } else if (action === 'push') {
+        if (params.setUpstream) flags.push('--set-upstream');
+      }
+      const cliParts = [
+        'hypergit',
+        action,
+        ...flags,
+        ...(params.remote ? [params.remote] : []),
+        ...(branch ? [branch] : []),
+        '--json'
+      ];
+      cliCommand = cliParts.join(' ');
+      mcpTool = `hypergit_${action}`;
+      if (params.writeResult) {
+        data = params.writeResult;
+      } else {
+        const activeBranch = repo.branches.find((b) => b.isHead) ?? repo.branches[0];
+        const error = `Remote sync action "${action}" requires a local Git repository runtime or hypergit bridge.`;
+        data = {
+          ok: false,
+          operation: action,
+          remote,
+          branch: branch ?? repo.headBranch,
+          upstream: activeBranch?.upstream,
+          setUpstream: params.setUpstream,
+          ahead: activeBranch?.ahead,
+          behind: activeBranch?.behind,
+          headBranch: repo.headBranch,
+          headSha: repo.headSha,
+          branches: repo.branches,
+          summary: '',
+          message: error,
+          error
+        } satisfies RemoteSyncActionResult;
+      }
+      break;
+    }
   }
 
   const end = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -984,5 +1063,54 @@ export function executeHyperAction(
     executionMs: Math.max(1, Number((end - start).toFixed(2))),
     tuiText: renderTuiOutput(action, repo, data),
     data
+  };
+}
+
+export interface AdaptiveSyncAction {
+  operation: RemoteSyncOperation;
+  label: string;
+  shortLabel: string;
+  setUpstream?: boolean;
+  shortcut: 'f' | 'p' | 'P';
+  reason: 'unpublished' | 'behind' | 'ahead' | 'even';
+}
+
+export function resolveAdaptiveSyncAction(branch?: BranchRef): AdaptiveSyncAction {
+  if (!branch?.upstream) {
+    return {
+      operation: 'push',
+      label: 'Publish branch',
+      shortLabel: 'Publish',
+      setUpstream: true,
+      shortcut: 'P',
+      reason: 'unpublished'
+    };
+  }
+  const behind = branch.behind ?? 0;
+  const ahead = branch.ahead ?? 0;
+  if (behind > 0) {
+    return {
+      operation: 'pull',
+      label: `Pull (${behind})`,
+      shortLabel: 'Pull',
+      shortcut: 'p',
+      reason: 'behind'
+    };
+  }
+  if (ahead > 0) {
+    return {
+      operation: 'push',
+      label: `Push (${ahead})`,
+      shortLabel: 'Push',
+      shortcut: 'P',
+      reason: 'ahead'
+    };
+  }
+  return {
+    operation: 'fetch',
+    label: 'Fetch',
+    shortLabel: 'Fetch',
+    shortcut: 'f',
+    reason: 'even'
   };
 }

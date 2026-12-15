@@ -179,6 +179,54 @@ export const MCP_TOOL_DEFINITIONS = [
         }
       }
     }
+  },
+  {
+    name: 'hypergit_fetch',
+    description: 'Fetch updates from a configured Git remote (disallowed in demo mode).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...COMMON_REPO_PROPERTIES,
+        remote: { type: 'string', description: 'Optional remote name (defaults to upstream or origin).' },
+        branch: { type: 'string', description: 'Optional remote branch name to fetch.' },
+        prune: { type: 'boolean', description: 'Prune deleted remote-tracking references.' },
+        tags: { type: 'boolean', description: 'Fetch tags from the remote.' }
+      }
+    }
+  },
+  {
+    name: 'hypergit_pull',
+    description:
+      'Pull updates from a Git remote using fast-forward-only (--ff-only) by default (disallowed in demo mode).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...COMMON_REPO_PROPERTIES,
+        remote: { type: 'string', description: 'Optional remote name (defaults to upstream or origin).' },
+        branch: { type: 'string', description: 'Optional remote branch name to pull.' },
+        ffOnly: {
+          type: 'boolean',
+          description: 'Enforce fast-forward-only merge (defaults to true).'
+        }
+      }
+    }
+  },
+  {
+    name: 'hypergit_push',
+    description:
+      'Push local commits to a Git remote, optionally setting upstream tracking for unpublished branches (force-push rejected).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...COMMON_REPO_PROPERTIES,
+        remote: { type: 'string', description: 'Optional remote name (defaults to upstream or origin).' },
+        branch: { type: 'string', description: 'Optional branch name to push (defaults to HEAD branch).' },
+        setUpstream: {
+          type: 'boolean',
+          description: 'Pass --set-upstream (-u) to publish an untracked local branch.'
+        }
+      }
+    }
   }
 ];
 
@@ -191,10 +239,21 @@ const TOOL_TO_ACTION: Record<string, HyperActionName> = {
   hypergit_stage: 'stage',
   hypergit_unstage: 'unstage',
   hypergit_commit: 'commit',
-  hypergit_branch: 'branch'
+  hypergit_branch: 'branch',
+  hypergit_fetch: 'fetch',
+  hypergit_pull: 'pull',
+  hypergit_push: 'push'
 };
 
-const WRITE_ACTIONS = new Set<HyperActionName>(['stage', 'unstage', 'commit', 'branch']);
+const WRITE_ACTIONS = new Set<HyperActionName>([
+  'stage',
+  'unstage',
+  'commit',
+  'branch',
+  'fetch',
+  'pull',
+  'push'
+]);
 const VALID_BRANCH_OPS = new Set<BranchOperation>(['list', 'create', 'checkout', 'delete']);
 
 function isWriteAction(action: HyperActionName): action is HyperWriteActionName {
@@ -246,6 +305,45 @@ function validateWriteToolArgs(
       return { ok: false, error: 'Missing required parameter "message" for hypergit_commit.' };
     }
     return { ok: true, params: { message: toolArgs.message } };
+  }
+
+  if (action === 'fetch' || action === 'pull' || action === 'push') {
+    if (toolArgs.force === true) {
+      return {
+        ok: false,
+        error:
+          'Force-push flags (--force, -f, --force-with-lease) are rejected by default to prevent destructive remote history rewrites.'
+      };
+    }
+    if (toolArgs.remote !== undefined && (typeof toolArgs.remote !== 'string' || !toolArgs.remote.trim())) {
+      return { ok: false, error: `Invalid "remote" argument for hypergit_${action}: expected a non-empty string.` };
+    }
+    if (toolArgs.branch !== undefined && (typeof toolArgs.branch !== 'string' || !toolArgs.branch.trim())) {
+      return { ok: false, error: `Invalid "branch" argument for hypergit_${action}: expected a non-empty string.` };
+    }
+    if (toolArgs.prune !== undefined && typeof toolArgs.prune !== 'boolean') {
+      return { ok: false, error: `Invalid "prune" argument for hypergit_${action}: expected a boolean.` };
+    }
+    if (toolArgs.tags !== undefined && typeof toolArgs.tags !== 'boolean') {
+      return { ok: false, error: `Invalid "tags" argument for hypergit_${action}: expected a boolean.` };
+    }
+    if (toolArgs.ffOnly !== undefined && typeof toolArgs.ffOnly !== 'boolean') {
+      return { ok: false, error: `Invalid "ffOnly" argument for hypergit_${action}: expected a boolean.` };
+    }
+    if (toolArgs.setUpstream !== undefined && typeof toolArgs.setUpstream !== 'boolean') {
+      return { ok: false, error: `Invalid "setUpstream" argument for hypergit_${action}: expected a boolean.` };
+    }
+    return {
+      ok: true,
+      params: {
+        remote: typeof toolArgs.remote === 'string' ? toolArgs.remote.trim() : undefined,
+        branch: typeof toolArgs.branch === 'string' ? toolArgs.branch.trim() : undefined,
+        prune: typeof toolArgs.prune === 'boolean' ? toolArgs.prune : undefined,
+        tags: typeof toolArgs.tags === 'boolean' ? toolArgs.tags : undefined,
+        ffOnly: typeof toolArgs.ffOnly === 'boolean' ? toolArgs.ffOnly : undefined,
+        setUpstream: typeof toolArgs.setUpstream === 'boolean' ? toolArgs.setUpstream : undefined
+      }
+    };
   }
 
   // branch

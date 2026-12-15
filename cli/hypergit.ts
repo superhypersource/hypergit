@@ -47,6 +47,9 @@ Commands:
   unstage       Unstage file paths from the local Git index
   commit        Run pre-commit secret scan and create a local Git commit
   branch        List, create, checkout, or safely delete (-d) local branches
+  fetch         Fetch updates from a configured Git remote
+  pull          Fast-forward pull (--ff-only) from upstream or a remote branch
+  push          Push local commits (or --set-upstream to publish a branch)
   mcp           Start stdio JSON-RPC 2.0 MCP server
   bridge        Start local HTTP bridge for browser workbench live Git access
 
@@ -65,6 +68,12 @@ Options:
   --checkout, -b         Switch to branch (or create & checkout with branch <name>)
   --delete, -d <n>       Safely delete a merged local branch
   --from <ref>           Start point ref when creating a branch
+  --remote <name>        Target Git remote for fetch, pull, or push (default: upstream/origin)
+  --branch <name>        Target branch name for fetch, pull, or push
+  --set-upstream, -u     Set upstream tracking when pushing an unpublished branch
+  --prune                Prune deleted remote tracking refs during fetch
+  --tags                 Fetch tags from remote
+  --ff-only              Enforce fast-forward-only pull (default)
   --json                 Emit structured JSON output
   --tui                  Emit TUI terminal view (default)
   --help, -h             Show help
@@ -97,10 +106,30 @@ const VALUE_FLAGS = new Set([
   '-d',
   '--checkout',
   '-b',
-  '--create'
+  '--create',
+  '--remote',
+  '--branch'
 ]);
 
-const BOOLEAN_FLAGS = new Set(['--demo', '--staged', '--json', '--tui', '--all', '-A', '--help', '-h']);
+const BOOLEAN_FLAGS = new Set([
+  '--demo',
+  '--staged',
+  '--json',
+  '--tui',
+  '--all',
+  '-A',
+  '--help',
+  '-h',
+  '--set-upstream',
+  '-u',
+  '--prune',
+  '--tags',
+  '--ff-only',
+  '--no-ff-only',
+  '--force',
+  '-f',
+  '--force-with-lease'
+]);
 
 function extractPositionalArgs(args: string[], valueFlags: Set<string> = VALUE_FLAGS): string[] {
   const positionals: string[] = [];
@@ -290,7 +319,10 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
             action === 'stage' ||
             action === 'unstage' ||
             action === 'commit' ||
-            action === 'branch'
+            action === 'branch' ||
+            action === 'fetch' ||
+            action === 'pull' ||
+            action === 'push'
           ) {
             const outcome = await executeGitWriteAction(action, params, {
               repoPath: options.repoPath,
@@ -467,7 +499,10 @@ async function main(): Promise<void> {
     stage: 'stage',
     unstage: 'unstage',
     commit: 'commit',
-    branch: 'branch'
+    branch: 'branch',
+    fetch: 'fetch',
+    pull: 'pull',
+    push: 'push'
   };
 
   const writeAction = writeActionMap[subcommand];
@@ -484,6 +519,28 @@ async function main(): Promise<void> {
       params = { message: getFlagValue(restArgs, '--message', '-m') };
     } else if (writeAction === 'branch') {
       params = parseBranchCliParams(restArgs);
+    } else if (writeAction === 'fetch' || writeAction === 'pull' || writeAction === 'push') {
+      const syncValueFlags = new Set(['--repo', '--remote', '--branch']);
+      const positionals = extractPositionalArgs(restArgs, syncValueFlags);
+      const remoteFlag = getFlagValue(restArgs, '--remote');
+      const branchFlag = getFlagValue(restArgs, '--branch');
+      const hasForceFlag = restArgs.some(
+        (arg) =>
+          arg === '--force' ||
+          arg === '-f' ||
+          arg === '--force-with-lease' ||
+          arg.startsWith('--force-with-lease=') ||
+          arg === '--force-if-includes'
+      );
+      params = {
+        remote: remoteFlag ?? positionals[0],
+        branch: branchFlag ?? (remoteFlag ? positionals[0] : positionals[1]),
+        setUpstream: restArgs.includes('--set-upstream') || restArgs.includes('-u'),
+        prune: restArgs.includes('--prune'),
+        tags: restArgs.includes('--tags'),
+        ffOnly: restArgs.includes('--no-ff-only') ? false : true,
+        force: hasForceFlag
+      };
     }
 
     const outcome = await executeGitWriteAction(writeAction, params, { repoPath, demo });

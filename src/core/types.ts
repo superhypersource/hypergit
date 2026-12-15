@@ -7,9 +7,21 @@ export type HyperActionName =
   | 'stage'
   | 'unstage'
   | 'commit'
-  | 'branch';
+  | 'branch'
+  | 'fetch'
+  | 'pull'
+  | 'push';
 
-export type HyperWriteActionName = 'stage' | 'unstage' | 'commit' | 'branch';
+export type HyperWriteActionName =
+  | 'stage'
+  | 'unstage'
+  | 'commit'
+  | 'branch'
+  | 'fetch'
+  | 'pull'
+  | 'push';
+
+export type RemoteSyncOperation = 'fetch' | 'pull' | 'push';
 
 export type BranchOperation = 'list' | 'create' | 'checkout' | 'delete';
 
@@ -19,6 +31,7 @@ export interface BranchRef {
   name: string;
   sha: string;
   isHead?: boolean;
+  upstream?: string;
   ahead?: number;
   behind?: number;
   laneColorIndex?: number;
@@ -218,7 +231,28 @@ export interface BranchActionResult {
   error?: string;
 }
 
-export type WriteActionResult = StageActionResult | CommitActionResult | BranchActionResult;
+export interface RemoteSyncActionResult {
+  ok: boolean;
+  operation: RemoteSyncOperation;
+  remote: string;
+  branch?: string;
+  upstream?: string;
+  setUpstream?: boolean;
+  ahead?: number;
+  behind?: number;
+  headBranch: string;
+  headSha: string;
+  branches: BranchRef[];
+  summary: string;
+  message: string;
+  error?: string;
+}
+
+export type WriteActionResult =
+  | StageActionResult
+  | CommitActionResult
+  | BranchActionResult
+  | RemoteSyncActionResult;
 
 export interface ActionParams {
   rev?: string;
@@ -235,6 +269,13 @@ export interface ActionParams {
   branchOperation?: BranchOperation;
   checkout?: boolean;
   startPoint?: string;
+  remote?: string;
+  branch?: string;
+  setUpstream?: boolean;
+  prune?: boolean;
+  tags?: boolean;
+  ffOnly?: boolean;
+  force?: boolean;
   writeResult?: WriteActionResult;
 }
 
