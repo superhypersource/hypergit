@@ -1,0 +1,118 @@
+name: Validate Workflows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: validate-workflows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate-workflow-refs:
+    name: Validate reusable workflow references
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify local and cross-repository reusable workflow references
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          import sys
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          wf_dir = pathlib.Path(".github/workflows")
+          if not wf_dir.is_dir():
+              print("No .github/workflows directory found; skipping workflow ref check.")
+              sys.exit(0)
+
+          uses_re = re.compile(r"^\s*uses:\s*(['\"]?)([^'\"#\s]+)\1")
+          remote_re = re.compile(
+              r"^(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)/(?P<path>.+\.ya?ml)@(?P<ref>.+)$"
+          )
+
+          token = os.environ.get("GITHUB_TOKEN", "")
+          checked = 0
+          errors = []
+
+          for wf in sorted(list(wf_dir.glob("*.yml")) + list(wf_dir.glob("*.yaml"))):
+              for lineno, line in enumerate(wf.read_text(encoding="utf-8").splitlines(), start=1):
+                  m = uses_re.match(line)
+                  if not m:
+                      continue
+                  target = m.group(2)
+                  if target.startswith("./") and (target.endswith(".yml") or target.endswith(".yaml")):
+                      checked += 1
+                      local_path = pathlib.Path(target)
+                      if not local_path.is_file():
+                          errors.append((str(wf), lineno, f"Missing local reusable workflow: {target}"))
+                      else:
+                          print(f"OK (local): {wf}:{lineno} -> {target}")
+                      continue
+
+                  rm = remote_re.match(target)
+                  if not rm:
+                      continue
+
+                  checked += 1
+                  owner = rm.group("owner")
+                  repo = rm.group("repo")
+                  path = rm.group("path")
+                  ref = rm.group("ref")
+                  quoted_path = urllib.parse.quote(path, safe="/")
+                  quoted_ref = urllib.parse.quote(ref, safe="")
+                  api_url = f"https://api.github.com/repos/{owner}/{repo}/contents/{quoted_path}?ref={quoted_ref}"
+                  raw_url = f"https://raw.githubusercontent.com/{owner}/{repo}/{urllib.parse.quote(ref, safe='/')}/{quoted_path}"
+
+                  def check_url(url, use_token=False):
+                      headers = {
+                          "Accept": "application/vnd.github+json",
+                          "User-Agent": "superhypersource-workflow-validator",
+                      }
+                      if use_token and token:
+                          headers["Authorization"] = f"Bearer {token}"
+                      req = urllib.request.Request(url, headers=headers)
+                      with urllib.request.urlopen(req, timeout=15) as resp:
+                          return resp.status
+
+                  try:
+                      if token:
+                          try:
+                              status = check_url(api_url, use_token=True)
+                          except urllib.error.HTTPError as exc:
+                              if exc.code == 403:
+                                  status = check_url(raw_url, use_token=False)
+                              else:
+                                  raise
+                      else:
+                          status = check_url(raw_url, use_token=False)
+                      if status == 200:
+                          print(f"OK (remote): {wf}:{lineno} -> {target}")
+                      else:
+                          errors.append((str(wf), lineno, f"Unexpected HTTP {status} for reusable workflow: {target}"))
+                  except urllib.error.HTTPError as exc:
+                      errors.append((str(wf), lineno, f"Reusable workflow not found (HTTP {exc.code}): {target}"))
+                  except Exception as exc:
+                      errors.append((str(wf), lineno, f"Failed to verify reusable workflow ({exc}): {target}"))
+
+          if errors:
+              for path, lineno, msg in errors:
+                  print(f"::error file={path},line={lineno}::{msg}")
+              sys.exit(1)
+
+          print(f"Reusable workflow reference check passed: {checked} reference(s) verified.")
+          PY
