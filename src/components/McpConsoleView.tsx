@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { executeHyperAction } from '../core/engine';
 import type { HyperActionName, RepoSnapshot } from '../core/types';
 import { CopyCodeBlock, formatCliCommand } from './CopyCodeBlock';
+import { Tab, TabList, TabPanel, Tabs, ToggleButton } from './AriaPrimitives';
 import { McpIcon } from './Icons';
 
 interface McpConsoleViewProps {
@@ -192,6 +193,10 @@ export function McpConsoleView({
           </div>
 
           <div className="hg-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <Tabs
+              value={outputTab}
+              onValueChange={(next) => setOutputTab(next as 'mcp' | 'tui' | 'agents')}
+            >
             <div
               style={{
                 display: 'flex',
@@ -201,29 +206,26 @@ export function McpConsoleView({
                 gap: 8
               }}
             >
-              <div className="hg-nav-tabs">
-                <button
-                  type="button"
+              <TabList className="hg-nav-tabs" aria-label="MCP console output format">
+                <Tab
+                  value="mcp"
                   className={`hg-nav-tab ${outputTab === 'mcp' ? 'active' : ''}`}
-                  onClick={() => setOutputTab('mcp')}
                 >
                   MCP JSON-RPC
-                </button>
-                <button
-                  type="button"
+                </Tab>
+                <Tab
+                  value="tui"
                   className={`hg-nav-tab ${outputTab === 'tui' ? 'active' : ''}`}
-                  onClick={() => setOutputTab('tui')}
                 >
                   CLI / TUI Output
-                </button>
-                <button
-                  type="button"
+                </Tab>
+                <Tab
+                  value="agents"
                   className={`hg-nav-tab ${outputTab === 'agents' ? 'active' : ''}`}
-                  onClick={() => setOutputTab('agents')}
                 >
                   Agent Configs
-                </button>
-              </div>
+                </Tab>
+              </TabList>
               <CopyCodeBlock
                 variant="inline"
                 text={publicCliCommand}
@@ -231,12 +233,11 @@ export function McpConsoleView({
               />
             </div>
 
-            {outputTab === 'tui' && (
+            <TabPanel value="tui">
               <CopyCodeBlock label="CLI / TUI Output" text={result.tuiText} />
-            )}
+            </TabPanel>
 
-            {outputTab === 'mcp' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <TabPanel value="mcp" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <CopyCodeBlock
                   label="Request (stdin → hypergit mcp)"
                   text={mcpRequestJson}
@@ -246,29 +247,27 @@ export function McpConsoleView({
                   text={mcpResponseJson}
                   maxHeight={280}
                 />
-              </div>
-            )}
+            </TabPanel>
 
-            {outputTab === 'agents' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <TabPanel value="agents" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   {(['opencode', 'REA', 'Gemini CLI'] as const).map((agent) => (
-                    <button
+                    <ToggleButton
                       key={agent}
-                      type="button"
+                      pressed={agentTarget === agent}
                       className={`hg-pill-btn ${agentTarget === agent ? 'active' : ''}`}
                       onClick={() => setAgentTarget(agent)}
                     >
                       {agent}
-                    </button>
+                    </ToggleButton>
                   ))}
                 </div>
                 <CopyCodeBlock
                   label={`${agentTarget} MCP Config`}
                   text={agentConfigSnippet}
                 />
-              </div>
-            )}
+            </TabPanel>
+            </Tabs>
           </div>
         </div>
       </div>
