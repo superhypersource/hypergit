@@ -139,7 +139,7 @@ export function McpConsoleView({
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <span className="hg-badge-count ok">stdio JSON-RPC 2.0</span>
-            <span className="mono" style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>
+            <span className="mono" style={{ fontSize: 'var(--hg-font-size-xs)', color: 'var(--hg-text-muted)' }}>
               {result.executionMs}ms
             </span>
           </div>
@@ -178,7 +178,7 @@ export function McpConsoleView({
                       <span className="mono" style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}>
                         {item.mcp}
                       </span>
-                      <span className="mono" style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>
+                      <span className="mono" style={{ fontSize: 'var(--hg-font-size-xs)', color: 'var(--hg-text-muted)' }}>
                         $ {item.cli}
                       </span>
                     </div>

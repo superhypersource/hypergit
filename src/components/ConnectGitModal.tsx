@@ -221,7 +221,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
               </button>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>Quick connect:</span>
+              <span style={{ fontSize: 'var(--hg-font-size-xs)', color: 'var(--hg-text-muted)' }}>Quick connect:</span>
               {[
                 { label: 'superhypersource (Org)', value: 'https://github.com/superhypersource' },
                 { label: 'superhypersource/super-cli', value: 'superhypersource/super-cli' },
@@ -264,7 +264,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   display: 'flex',
                   alignItems: 'center',
                   gap: 6,
-                  fontSize: 11.5,
+                  fontSize: 'var(--hg-font-size-xs)',
                   color: ghToken.trim() ? 'var(--hg-emerald)' : 'var(--hg-text-muted)'
                 }}
               >
@@ -304,14 +304,14 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                       <button
                         type="button"
                         className="hg-pill-btn"
-                        style={{ height: 32, padding: '0 10px', fontSize: 11.5 }}
+                        style={{ height: 32, padding: '0 10px', fontSize: 'var(--hg-font-size-xs)' }}
                         onClick={() => setGhToken('')}
                       >
                         Clear
                       </button>
                     )}
                   </div>
-                  <div style={{ fontSize: 11, color: 'var(--hg-text-muted)', lineHeight: 1.45 }}>
+                  <div style={{ fontSize: 'var(--hg-font-size-xs)', color: 'var(--hg-text-muted)', lineHeight: 1.45 }}>
                     Stays strictly in browser memory for this session—never persisted to{' '}
                     <span className="mono">localStorage</span>, URL parameters, or console logs. Raises
                     the GitHub REST API limit from 60 to 5,000 requests/hour.
@@ -425,14 +425,14 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                 <button
                   type="button"
                   className="hg-pill-btn"
-                  style={{ height: 32, padding: '0 10px', fontSize: 11.5 }}
+                  style={{ height: 32, padding: '0 10px', fontSize: 'var(--hg-font-size-xs)' }}
                   onClick={() => setBridgeToken('')}
                 >
                   Clear
                 </button>
               )}
             </div>
-            <div style={{ fontSize: 11, color: 'var(--hg-text-muted)', lineHeight: 1.45 }}>
+            <div style={{ fontSize: 'var(--hg-font-size-xs)', color: 'var(--hg-text-muted)', lineHeight: 1.45 }}>
               Paste the per-session bearer token printed when <span className="mono">hypergit bridge</span> starts.
               If serving this workbench from a custom origin, pass{' '}
               <span className="mono">--allow-origin &lt;origin&gt;</span>.

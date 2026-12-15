@@ -111,7 +111,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
                     <span
                       className="mono"
                       style={{
-                        fontSize: 10,
+                        fontSize: 'var(--hg-font-size-xs)',
                         padding: '1px 5px',
                         borderRadius: 3,
                         background: 'var(--hg-bg-void)',
@@ -129,7 +129,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
                     <div
                       className="mono"
                       style={{
-                        fontSize: 11,
+                        fontSize: 'var(--hg-font-size-xs)',
                         color: 'var(--hg-text-muted)',
                         marginTop: 2,
                         overflow: 'hidden',
