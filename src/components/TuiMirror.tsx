@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { executeHyperAction } from '../core/engine';
 import type { HyperActionName, RepoSnapshot } from '../core/types';
 import { CopyCodeBlock, formatCliCommand } from './CopyCodeBlock';
@@ -22,6 +22,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
   const [action, setAction] = useState<HyperActionName>('branch_graph');
   const [promptInput, setPromptInput] = useState('');
   const [promptError, setPromptError] = useState<string | null>(null);
+  const terminalRef = useRef<HTMLPreElement | null>(null);
 
   const result = useMemo(
     () => executeHyperAction(repo, action, { rev: selectedSha.slice(0, 7) }),
@@ -44,6 +45,16 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           target.isContentEditable);
 
       if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (document.querySelector('.hg-modal-backdrop')) return;
+        const el = terminalRef.current;
+        if (el && document.activeElement !== el) {
+          e.preventDefault();
+          el.scrollBy({ top: e.key === 'ArrowDown' ? 48 : -48 });
+        }
+        return;
+      }
 
       const matched = TUI_TABS.find((t) => t.key === e.key);
       if (matched) {
@@ -140,6 +151,9 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
       </div>
 
       <pre
+        ref={terminalRef}
+        tabIndex={0}
+        aria-label="TUI terminal output"
         className="hg-pre-terminal"
         style={{
           flex: 1,
