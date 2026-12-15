@@ -198,7 +198,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
               minWidth: 0,
               background: 'transparent',
               border: 'none',
-              outline: 'none',
+              borderRadius: 4,
               fontSize: 12
             }}
           />
