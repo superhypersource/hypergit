@@ -4,6 +4,7 @@ import { analyzeSecretRisk, evaluatePrReview } from './core/engine';
 import { connectGitHubRepo, fetchGitHubCommitDetail } from './core/gitBrowserConnector';
 import type { CommitNode, HyperActionName, RepoSnapshot } from './core/types';
 import { BranchGraph } from './components/BranchGraph';
+import { Tab, TabList, TabPanel, Tabs, ToggleButton } from './components/AriaPrimitives';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
 import { ConnectGitModal } from './components/ConnectGitModal';
 import { DiffViewer } from './components/DiffViewer';
@@ -517,15 +518,15 @@ export function App() {
         </button>
 
         <div className="hg-topbar-actions">
-          <button
-            type="button"
+          <ToggleButton
+            pressed={tuiMode}
             className={`hg-pill-btn ${tuiMode ? 'active' : ''}`}
             onClick={() => setTuiMode((v) => !v)}
             title="Toggle TUI Terminal Mirror (t)"
           >
             <TerminalIcon size={13} />
             <span className="hg-hide-tablet">TUI</span>
-          </button>
+          </ToggleButton>
           <button
             type="button"
             className="hg-pill-btn hg-hide-mobile"
@@ -555,43 +556,39 @@ export function App() {
       </header>
 
       {/* Navigation Subbar */}
+      <Tabs
+        value={tuiMode ? '' : view}
+        onValueChange={(next) => {
+          setTuiMode(false);
+          setView(next as PrimaryView);
+        }}
+      >
       <nav className="hg-subbar" aria-label="Workbench views">
-        <div className="hg-nav-tabs">
-          <button
-            type="button"
+        <TabList className="hg-nav-tabs" aria-label="Workbench views">
+          <Tab
+            value="workbench"
+            tabIndex={tuiMode ? 0 : undefined}
             className={`hg-nav-tab ${!tuiMode && view === 'workbench' ? 'active' : ''}`}
-            onClick={() => {
-              setTuiMode(false);
-              setView('workbench');
-            }}
           >
             <BranchIcon size={13} />
             <span>
               Graph<span className="hg-hide-mobile"> &amp; Diff</span>
             </span>
             <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>1</span>
-          </button>
+          </Tab>
 
-          <button
-            type="button"
+          <Tab
+            value="pr"
             className={`hg-nav-tab ${!tuiMode && view === 'pr' ? 'active' : ''}`}
-            onClick={() => {
-              setTuiMode(false);
-              setView('pr');
-            }}
           >
             <PrIcon size={13} />
             <span>PR #{repo.pr.number}</span>
             <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>2</span>
-          </button>
+          </Tab>
 
-          <button
-            type="button"
+          <Tab
+            value="secrets"
             className={`hg-nav-tab ${!tuiMode && view === 'secrets' ? 'active' : ''}`}
-            onClick={() => {
-              setTuiMode(false);
-              setView('secrets');
-            }}
           >
             <ShieldIcon size={13} />
             <span>Secret Audit</span>
@@ -601,23 +598,19 @@ export function App() {
               {commitSecretReport.passed ? '0' : commitSecretReport.findings.length}
             </span>
             <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>3</span>
-          </button>
+          </Tab>
 
-          <button
-            type="button"
+          <Tab
+            value="mcp"
             className={`hg-nav-tab ${!tuiMode && view === 'mcp' ? 'active' : ''}`}
-            onClick={() => {
-              setTuiMode(false);
-              setView('mcp');
-            }}
           >
             <McpIcon size={13} />
             <span>
               <span className="hg-hide-mobile">MCP </span>Console
             </span>
             <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>4</span>
-          </button>
-        </div>
+          </Tab>
+        </TabList>
 
         <div className="hg-subbar-meta hg-hide-tablet">
           <span>HEAD {repo.headSha.slice(0, 7)}</span>
@@ -753,27 +746,34 @@ export function App() {
             onExitTui={() => setTuiMode(false)}
           />
         ) : view === 'workbench' ? (
-          <div className="hg-cockpit">
-            <div className="hg-mobile-pane-bar">
-              <button
-                type="button"
+          <TabPanel value="workbench" className="hg-cockpit">
+            <Tabs
+              value={mobilePane}
+              onValueChange={(next) => setMobilePane(next as 'graph' | 'diff')}
+            >
+            <TabList className="hg-mobile-pane-bar" aria-label="Mobile workbench pane">
+              <Tab
+                value="graph"
                 className={`hg-pill-btn ${mobilePane === 'graph' ? 'active' : ''}`}
                 style={{ flex: 1, justifyContent: 'center' }}
-                onClick={() => setMobilePane('graph')}
               >
                 Branch Graph ({repo.commits.length})
-              </button>
-              <button
-                type="button"
+              </Tab>
+              <Tab
+                value="diff"
                 className={`hg-pill-btn ${mobilePane === 'diff' ? 'active' : ''}`}
                 style={{ flex: 1, justifyContent: 'center' }}
-                onClick={() => setMobilePane('diff')}
               >
                 Diff ({effectiveSelectedCommit.shortSha})
-              </button>
-            </div>
+              </Tab>
+            </TabList>
 
-            <div className={mobilePane === 'graph' ? 'hg-pane' : 'hg-pane hg-pane-hidden-mobile'}>
+            <TabPanel
+              value="graph"
+              forceMount
+              applyHiddenAttr={false}
+              className={mobilePane === 'graph' ? 'hg-pane' : 'hg-pane hg-pane-hidden-mobile'}
+            >
               <BranchGraph
                 commits={repo.commits}
                 branches={repo.branches}
@@ -785,9 +785,14 @@ export function App() {
                 error={activeRepoError}
                 onRetry={handleRetryHydration}
               />
-            </div>
+            </TabPanel>
 
-            <div className={mobilePane === 'diff' ? 'hg-pane' : 'hg-pane hg-pane-hidden-mobile'}>
+            <TabPanel
+              value="diff"
+              forceMount
+              applyHiddenAttr={false}
+              className={mobilePane === 'diff' ? 'hg-pane' : 'hg-pane hg-pane-hidden-mobile'}
+            >
               <DiffViewer
                 commit={effectiveSelectedCommit}
                 diffMode={diffMode}
@@ -806,9 +811,11 @@ export function App() {
                 error={activeDiffError}
                 onRetry={handleRetryHydration}
               />
-            </div>
-          </div>
+            </TabPanel>
+            </Tabs>
+          </TabPanel>
         ) : view === 'pr' ? (
+          <TabPanel value="pr" style={{ display: 'contents' }}>
           <PrReviewView
             repo={repo}
             headCommit={headCommit}
@@ -818,20 +825,26 @@ export function App() {
             onToggleSecretRemediation={() => setSecretRemediated((v) => !v)}
             onRunCliPrReview={() => openActionInMcp('pr_review')}
           />
+          </TabPanel>
         ) : view === 'secrets' ? (
+          <TabPanel value="secrets" style={{ display: 'contents' }}>
           <SecretCheckView
             commit={effectiveSelectedCommit}
             onRunCliSecretCheck={() => openActionInMcp('secret_check')}
           />
+          </TabPanel>
         ) : (
+          <TabPanel value="mcp" style={{ display: 'contents' }}>
           <McpConsoleView
             repo={repo}
             selectedAction={mcpAction}
             onSelectAction={setMcpAction}
             selectedSha={effectiveSelectedCommit.sha}
           />
+          </TabPanel>
         )}
       </main>
+      </Tabs>
 
       {/* Bottom Statusbar */}
       <footer className="hg-statusbar">

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { executeHyperAction } from '../core/engine';
 import type { HyperActionName, RepoSnapshot } from '../core/types';
 import { CopyCodeBlock, formatCliCommand } from './CopyCodeBlock';
+import { Tab, TabList, TabPanel, Tabs } from './AriaPrimitives';
 import { TerminalIcon } from './Icons';
 
 interface TuiMirrorProps {
@@ -89,17 +90,25 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
   };
 
   return (
-    <div
-      style={{
-        flex: 1,
-        minHeight: 0,
-        display: 'flex',
-        flexDirection: 'column',
-        background: '#030406',
-        padding: 12,
-        gap: 10
+    <Tabs
+      value={action}
+      onValueChange={(next) => {
+        setAction(next as HyperActionName);
+        setPromptError(null);
       }}
+      idPrefix="hg-tui-tabs"
     >
+      <div
+        style={{
+          flex: 1,
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          background: '#030406',
+          padding: 12,
+          gap: 10
+        }}
+      >
       <div
         style={{
           display: 'flex',
@@ -118,20 +127,18 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           <span className="mono" style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}>
             TUI MIRROR
           </span>
-          {TUI_TABS.map((tab) => (
-            <button
-              key={tab.action}
-              type="button"
-              className={`hg-pill-btn ${action === tab.action ? 'active' : ''}`}
-              style={{ height: 24, fontSize: 11 }}
-              onClick={() => {
-                setAction(tab.action);
-                setPromptError(null);
-              }}
-            >
-              [{tab.key}] {tab.cmd}
-            </button>
-          ))}
+          <TabList aria-label="TUI commands" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {TUI_TABS.map((tab) => (
+              <Tab
+                key={tab.action}
+                value={tab.action}
+                className={`hg-pill-btn ${action === tab.action ? 'active' : ''}`}
+                style={{ height: 24, fontSize: 11 }}
+              >
+                [{tab.key}] {tab.cmd}
+              </Tab>
+            ))}
+          </TabList>
         </div>
 
         <button type="button" className="hg-pill-btn" onClick={onExitTui}>
@@ -139,19 +146,29 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
         </button>
       </div>
 
-      <pre
-        className="hg-pre-terminal"
+      <TabPanel
+        value={action}
         style={{
           flex: 1,
           minHeight: 0,
-          overflow: 'auto',
-          fontSize: 12.5,
-          lineHeight: 1.55,
-          color: '#dbeafe'
+          display: 'flex',
+          flexDirection: 'column'
         }}
       >
-        {result.tuiText}
-      </pre>
+        <pre
+          className="hg-pre-terminal"
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflow: 'auto',
+            fontSize: 12.5,
+            lineHeight: 1.55,
+            color: '#dbeafe'
+          }}
+        >
+          {result.tuiText}
+        </pre>
+      </TabPanel>
 
       {promptError && (
         <div className="hg-tui-validation" role="alert">
@@ -209,6 +226,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           label="TUI CLI command"
         />
       </div>
-    </div>
+      </div>
+    </Tabs>
   );
 }
