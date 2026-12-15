@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { executeHyperAction } from '../core/engine';
 import type { HyperActionName, RepoSnapshot } from '../core/types';
 import { CopyCodeBlock, formatCliCommand } from './CopyCodeBlock';
+import { FieldError } from './form-a11y';
 import { TerminalIcon } from './Icons';
 
 interface TuiMirrorProps {
@@ -153,11 +154,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
         {result.tuiText}
       </pre>
 
-      {promptError && (
-        <div className="hg-tui-validation" role="alert">
-          {promptError}
-        </div>
-      )}
+      <FieldError id="hg-tui-prompt-error" message={promptError} className="hg-tui-validation" />
 
       <div
         style={{
@@ -168,7 +165,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           gap: 8,
           padding: '6px 10px',
           borderRadius: 6,
-          border: '1px solid var(--hg-border-default)',
+          border: `1px solid ${promptError ? 'var(--hg-rose)' : 'var(--hg-border-default)'}`,
           background: 'var(--hg-bg-base)'
         }}
       >
@@ -182,11 +179,19 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
             minWidth: 0
           }}
         >
-          <span className="mono" style={{ color: 'var(--hg-cyan)', fontWeight: 700 }}>
-            hypergit&gt;
-          </span>
-          <input
+          <label
+            htmlFor="hg-tui-prompt"
             className="mono"
+            style={{ color: 'var(--hg-cyan)', fontWeight: 700 }}
+          >
+            hypergit&gt;
+          </label>
+          <input
+            id="hg-tui-prompt"
+            className="mono"
+            aria-label="HyperGit TUI command prompt"
+            aria-invalid={promptError ? true : undefined}
+            aria-describedby={promptError ? 'hg-tui-prompt-error' : undefined}
             value={promptInput}
             onChange={(e) => {
               setPromptInput(e.target.value);
