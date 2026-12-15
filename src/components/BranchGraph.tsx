@@ -57,13 +57,13 @@ export const BranchGraph = memo(function BranchGraph({
           <span className="hg-lane-pill mono">{maxLaneCount} lanes</span>
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span className="mono" style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>
+          <span className="mono" style={{ fontSize: 'var(--hg-font-size-xs)', color: 'var(--hg-text-muted)' }}>
             j/k nav
           </span>
           <button
             type="button"
             className="hg-pill-btn"
-            style={{ height: 22, padding: '0 7px', fontSize: 11 }}
+            style={{ height: 22, padding: '0 7px', fontSize: 'var(--hg-font-size-xs)' }}
             onClick={onRunCliGraph}
             title="Inspect DAG via hypergit graph CLI / MCP"
           >
@@ -94,7 +94,7 @@ export const BranchGraph = memo(function BranchGraph({
               />
               <span>{b.name}</span>
               {b.ahead ? (
-                <span style={{ color: 'var(--hg-emerald)', fontSize: 10 }}>+{b.ahead}</span>
+                <span style={{ color: 'var(--hg-emerald)', fontSize: 'var(--hg-font-size-xs)' }}>+{b.ahead}</span>
               ) : null}
             </button>
           );
@@ -138,7 +138,7 @@ export const BranchGraph = memo(function BranchGraph({
               <button
                 type="button"
                 className="hg-pill-btn danger"
-                style={{ height: 24, fontSize: 11, flexShrink: 0 }}
+                style={{ height: 24, fontSize: 'var(--hg-font-size-xs)', flexShrink: 0 }}
                 onClick={onRetry}
               >
                 Retry

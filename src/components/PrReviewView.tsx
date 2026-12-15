@@ -75,7 +75,7 @@ export function PrReviewView({
             </div>
             <div
               className="mono"
-              style={{ fontSize: 11.5, color: 'var(--hg-text-muted)', marginTop: 6 }}
+              style={{ fontSize: 'var(--hg-font-size-xs)', color: 'var(--hg-text-muted)', marginTop: 6 }}
             >
               {report.headRef} → {report.baseRef} · {report.filesChanged} files ·{' '}
               <span style={{ color: 'var(--hg-emerald)' }}>+{report.additions}</span>{' '}
@@ -118,7 +118,7 @@ export function PrReviewView({
             <div className="hg-metric-value" style={{ color: riskColor }}>
               {report.mergeable ? 'READY' : 'BLOCKED'}
             </div>
-            <div style={{ fontSize: 11.5, color: 'var(--hg-text-muted)', marginTop: 4 }}>
+            <div style={{ fontSize: 'var(--hg-font-size-xs)', color: 'var(--hg-text-muted)', marginTop: 4 }}>
               Risk level: {report.riskLevel} ({report.riskScore}/100)
             </div>
           </div>
@@ -131,7 +131,7 @@ export function PrReviewView({
             >
               {secretReport.passed ? '0 LEAKS' : `${secretReport.findings.length} ALERT`}
             </div>
-            <div style={{ fontSize: 11.5, color: 'var(--hg-text-muted)', marginTop: 4 }}>
+            <div style={{ fontSize: 'var(--hg-font-size-xs)', color: 'var(--hg-text-muted)', marginTop: 4 }}>
               Scanned {secretReport.scannedLines} diff line(s)
             </div>
           </div>
@@ -141,7 +141,7 @@ export function PrReviewView({
             <div className="hg-metric-value" style={{ color: 'var(--hg-cyan)' }}>
               {report.blastRadius.length} MODULE(S)
             </div>
-            <div style={{ fontSize: 11.5, color: 'var(--hg-text-muted)', marginTop: 4 }}>
+            <div style={{ fontSize: 'var(--hg-font-size-xs)', color: 'var(--hg-text-muted)', marginTop: 4 }}>
               {report.blastRadius.map((b) => `${b.scope} (${b.files})`).join(' · ')}
             </div>
           </div>
@@ -177,15 +177,15 @@ export function PrReviewView({
                   >
                     <div>
                       <div style={{ fontWeight: 600, fontSize: 12.5 }}>{gate.label}</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--hg-text-secondary)', marginTop: 2 }}>
+                      <div style={{ fontSize: 'var(--hg-font-size-xs)', color: 'var(--hg-text-secondary)', marginTop: 2 }}>
                         {gate.detail}
                       </div>
                     </div>
                     <div className="mono" style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <div style={{ color: badgeColor, fontWeight: 700, fontSize: 11 }}>
+                      <div style={{ color: badgeColor, fontWeight: 700, fontSize: 'var(--hg-font-size-xs)' }}>
                         {gate.status.toUpperCase()}
                       </div>
-                      <div style={{ color: 'var(--hg-text-dim)', fontSize: 10.5 }}>
+                      <div style={{ color: 'var(--hg-text-dim)', fontSize: 'var(--hg-font-size-xs)' }}>
                         {gate.durationMs}ms
                       </div>
                     </div>
@@ -253,7 +253,7 @@ export function PrReviewView({
                     style={{
                       display: 'flex',
                       justifyContent: 'space-between',
-                      fontSize: 11,
+                      fontSize: 'var(--hg-font-size-xs)',
                       color: 'var(--hg-text-muted)'
                     }}
                   >
@@ -262,7 +262,7 @@ export function PrReviewView({
                     </span>
                     <span>{c.timestamp}</span>
                   </div>
-                  <div className="mono" style={{ fontSize: 10.5, color: 'var(--hg-text-dim)', marginTop: 2 }}>
+                  <div className="mono" style={{ fontSize: 'var(--hg-font-size-xs)', color: 'var(--hg-text-dim)', marginTop: 2 }}>
                     {c.file}:{c.line}
                   </div>
                   <div style={{ marginTop: 4, fontSize: 12, color: 'var(--hg-text-primary)' }}>

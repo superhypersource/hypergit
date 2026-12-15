@@ -117,11 +117,11 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
                       <span className="mono" style={{ color: 'var(--hg-rose)', fontWeight: 700 }}>
                         [{f.severity}] {f.ruleId} · {f.title}
                       </span>
-                      <span className="mono" style={{ fontSize: 11, color: 'var(--hg-amber)' }}>
+                      <span className="mono" style={{ fontSize: 'var(--hg-font-size-xs)', color: 'var(--hg-amber)' }}>
                         H = {f.entropy} bits
                       </span>
                     </div>
-                    <div className="mono" style={{ fontSize: 11.5, marginTop: 6 }}>
+                    <div className="mono" style={{ fontSize: 'var(--hg-font-size-xs)', marginTop: 6 }}>
                       {f.file}:{f.line} → <span style={{ color: 'var(--hg-cyan)' }}>{f.redactedPreview}</span>
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--hg-text-secondary)', marginTop: 6 }}>
@@ -146,7 +146,7 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
               <button
                 type="button"
                 className="hg-pill-btn"
-                style={{ height: 24, fontSize: 11 }}
+                style={{ height: 24, fontSize: 'var(--hg-font-size-xs)' }}
                 onClick={injectSampleLeak}
               >
                 Test Sample Key
@@ -169,7 +169,7 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
             />
             <div style={{ marginTop: 10 }}>
               {probeReport.findings.length === 0 ? (
-                <div className="mono" style={{ fontSize: 11.5, color: 'var(--hg-emerald)' }}>
+                <div className="mono" style={{ fontSize: 'var(--hg-font-size-xs)', color: 'var(--hg-emerald)' }}>
                   ✓ Probe clean ({probeReport.scannedLines} lines checked)
                 </div>
               ) : (
@@ -178,7 +178,7 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
                     key={hit.id}
                     className="mono"
                     style={{
-                      fontSize: 11.5,
+                      fontSize: 'var(--hg-font-size-xs)',
                       color: 'var(--hg-rose)',
                       padding: '6px 8px',
                       background: 'var(--hg-rose-soft)',

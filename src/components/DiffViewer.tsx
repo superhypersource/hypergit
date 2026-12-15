@@ -116,14 +116,14 @@ export function DiffViewer({
               borderRadius: 4,
               background: 'var(--hg-bg-void)',
               border: '1px solid var(--hg-border-default)',
-              fontSize: 11.5,
+              fontSize: 'var(--hg-font-size-xs)',
               outline: 'none'
             }}
           />
           <button
             type="button"
             className={`hg-pill-btn ${diffMode === 'split' ? 'active' : ''}`}
-            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+            style={{ height: 24, padding: '0 8px', fontSize: 'var(--hg-font-size-xs)' }}
             onClick={onToggleDiffMode}
             title="Toggle Split / Unified diff (d)"
           >
@@ -132,7 +132,7 @@ export function DiffViewer({
           <button
             type="button"
             className="hg-pill-btn hg-btn-violet"
-            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+            style={{ height: 24, padding: '0 8px', fontSize: 'var(--hg-font-size-xs)' }}
             onClick={onRunCliDiff}
           >
             Open in MCP
@@ -141,7 +141,7 @@ export function DiffViewer({
             <button
               type="button"
               className="hg-pill-btn active"
-              style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+              style={{ height: 24, padding: '0 8px', fontSize: 'var(--hg-font-size-xs)' }}
               onClick={onOpenPrGate}
             >
               PR Gate
@@ -163,7 +163,7 @@ export function DiffViewer({
           <div
             className="mono"
             style={{
-              fontSize: 11,
+              fontSize: 'var(--hg-font-size-xs)',
               color: 'var(--hg-text-muted)',
               marginTop: 4,
               display: 'flex',
@@ -265,7 +265,7 @@ export function DiffViewer({
               <button
                 type="button"
                 className="hg-pill-btn danger"
-                style={{ height: 26, fontSize: 11.5, flexShrink: 0 }}
+                style={{ height: 26, fontSize: 'var(--hg-font-size-xs)', flexShrink: 0 }}
                 onClick={onRetry}
               >
                 Retry
@@ -287,7 +287,7 @@ export function DiffViewer({
                       style={{
                         padding: '1px 5px',
                         borderRadius: 3,
-                        fontSize: 10,
+                        fontSize: 'var(--hg-font-size-xs)',
                         textTransform: 'uppercase',
                         background:
                           file.status === 'added'
@@ -315,7 +315,7 @@ export function DiffViewer({
                     <button
                       type="button"
                       className="hg-pill-btn"
-                      style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
+                      style={{ height: 22, padding: '0 7px', fontSize: 'var(--hg-font-size-xs)' }}
                       onClick={() => copyCliDiff(file)}
                     >
                       {copiedPath === file.path ? 'Copied' : 'Copy CLI'}
@@ -334,7 +334,7 @@ export function DiffViewer({
                     <button
                       type="button"
                       className="hg-pill-btn danger"
-                      style={{ height: 22, fontSize: 11 }}
+                      style={{ height: 22, fontSize: 'var(--hg-font-size-xs)' }}
                       onClick={onInspectSecrets}
                     >
                       Open Secret Gate
