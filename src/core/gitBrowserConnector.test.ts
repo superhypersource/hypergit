@@ -345,6 +345,7 @@ describe('connectLocalBridge authentication', () => {
 
     const withToken = await connectLocalBridge('http://127.0.0.1:7420/', '  my-bridge-token  ');
     assert.equal(withToken.id, 'bridge:local/demo');
+    assert.equal(withToken.source, 'bridge');
     assert.equal(receivedHeaders[0]['authorization'], 'Bearer my-bridge-token');
 
     await connectLocalBridge('http://127.0.0.1:7420', '   ');

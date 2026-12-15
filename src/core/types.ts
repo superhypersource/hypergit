@@ -162,8 +162,11 @@ export interface WorkingTreeEntry {
   deletions: number;
 }
 
+export type RepoSource = 'demo' | 'github' | 'local' | 'bridge' | 'cli';
+
 export interface RepoSnapshot {
   id: string;
+  source?: RepoSource;
   org: string;
   name: string;
   fullName: string;

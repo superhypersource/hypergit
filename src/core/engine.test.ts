@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { DEMO_REPOS } from './demoRepo.js';
+import {
+  applyDemoSecretRemediation,
+  buildMcpToolCallRequest,
+  DEMO_REPOS,
+  isDemoRepo
+} from './demoRepo.js';
 import {
   analyzeSecretRisk,
   computeGraphLanes,
@@ -397,12 +402,150 @@ describe('hypergit core engine', () => {
     const secretReport = analyzeSecretRisk(headCommit.files, { commitSha: headCommit.sha });
     const review = evaluatePrReview(repo, headCommit, secretReport);
 
-    assert.ok(review.gates.length >= 4);
+    assert.deepEqual(
+      review.gates.map((g) => g.id),
+      ['gate-secret', 'gate-oss']
+    );
     assert.equal(review.filesChanged, headCommit.files.length);
 
     const inspectResult = executeHyperAction(repo, 'inspect_repo');
     assert.equal(inspectResult.action, 'inspect_repo');
     assert.equal(inspectResult.mcpTool, 'hypergit_inspect_repo');
     assert.ok(inspectResult.tuiText.length > 0);
+  });
+
+  it('classifies demo vs live repositories with backward compatibility for legacy payloads', () => {
+    assert.equal(DEMO_REPOS[0].source, 'demo');
+    assert.equal(DEMO_REPOS[1].source, 'demo');
+    assert.equal(isDemoRepo(DEMO_REPOS[0]), true);
+    assert.equal(isDemoRepo(DEMO_REPOS[1]), true);
+
+    assert.equal(isDemoRepo({ id: 'gh:superhypersource/hypergit', source: 'github' }), false);
+    assert.equal(isDemoRepo({ id: 'local:my-repo', source: 'local' }), false);
+    assert.equal(isDemoRepo({ id: 'bridge:local/my-repo', source: 'bridge' }), false);
+    // CLI repo named "hypergit" must be treated as live because source is explicitly 'cli'
+    assert.equal(isDemoRepo({ id: 'hypergit', source: 'cli' }), false);
+
+    // Backward compatibility: missing source defaults to live unless ID matches a built-in demo fixture
+    assert.equal(isDemoRepo({ id: 'bridge:local/legacy' }), false);
+    assert.equal(isDemoRepo({ id: 'gh:org/repo' }), false);
+    assert.equal(isDemoRepo({ id: 'local:folder' }), false);
+    assert.equal(isDemoRepo({ id: 'unknown-repo' }), false);
+    assert.equal(isDemoRepo({ id: 'hypergit' }), true);
+    assert.equal(isDemoRepo({ id: 'rea-agent-bus' }), true);
+  });
+
+  it('builds MCP JSON-RPC requests with demo: true only for demo repositories', () => {
+    const sha = '9a4f8c21e0d7b1a44f6e2b91c8d7a3e01f2b88c1';
+
+    const demoInspect = buildMcpToolCallRequest(DEMO_REPOS[0], 'inspect_repo', 'hypergit_inspect_repo', sha);
+    assert.deepEqual(demoInspect.params.arguments, { demo: true });
+
+    const demoDiff = buildMcpToolCallRequest(DEMO_REPOS[0], 'visual_diff', 'hypergit_visual_diff', sha);
+    assert.deepEqual(demoDiff.params.arguments, { rev: '9a4f8c2', demo: true });
+
+    const liveSources: Array<Pick<RepoSnapshot, 'id' | 'source'>> = [
+      { id: 'gh:superhypersource/hypergit', source: 'github' },
+      { id: 'local:my-app', source: 'local' },
+      { id: 'bridge:local/my-app', source: 'bridge' },
+      { id: 'hypergit', source: 'cli' },
+      { id: 'bridge:local/legacy-no-source' }
+    ];
+
+    for (const liveRepo of liveSources) {
+      const inspectReq = buildMcpToolCallRequest(liveRepo, 'inspect_repo', 'hypergit_inspect_repo', sha);
+      assert.deepEqual(inspectReq.params.arguments, {});
+      assert.equal('demo' in inspectReq.params.arguments, false);
+
+      const diffReq = buildMcpToolCallRequest(liveRepo, 'visual_diff', 'hypergit_visual_diff', sha);
+      assert.deepEqual(diffReq.params.arguments, { rev: '9a4f8c2' });
+      assert.equal('demo' in diffReq.params.arguments, false);
+
+      const secretReq = buildMcpToolCallRequest(liveRepo, 'secret_check', 'hypergit_secret_check', sha);
+      assert.deepEqual(secretReq.params.arguments, { rev: '9a4f8c2' });
+      assert.equal('demo' in secretReq.params.arguments, false);
+    }
+  });
+
+  it('gates DEV_RELAY_TOKEN secret remediation strictly to demo repositories', () => {
+    const demoRepo = DEMO_REPOS[0];
+    const demoCommit = demoRepo.commits[0];
+
+    const unremediated = applyDemoSecretRemediation(demoRepo, demoCommit, false);
+    assert.equal(analyzeSecretRisk(unremediated.files).passed, false);
+
+    const remediatedDemo = applyDemoSecretRemediation(demoRepo, demoCommit, true);
+    assert.equal(analyzeSecretRisk(remediatedDemo.files).passed, true);
+
+    const liveRepo: RepoSnapshot = {
+      ...demoRepo,
+      id: 'gh:org/live-repo',
+      source: 'github'
+    };
+    const liveResult = applyDemoSecretRemediation(liveRepo, demoCommit, true);
+    assert.equal(liveResult, demoCommit);
+    assert.equal(analyzeSecretRisk(liveResult.files).passed, false);
+  });
+
+  it('omits unexecuted optional build gates in evaluatePrReview and includes executed ones', () => {
+    const cleanDiff = parseUnifiedDiff(
+      [
+        'diff --git a/app.py b/app.py',
+        '--- a/app.py',
+        '+++ b/app.py',
+        '@@ -1,1 +1,2 @@',
+        ' print("hi")',
+        '+print("live")'
+      ].join('\n')
+    );
+    const secretReport = analyzeSecretRisk(cleanDiff);
+
+    const liveNoChecks: RepoSnapshot = {
+      ...DEMO_REPOS[0],
+      id: 'gh:org/python-app',
+      source: 'github',
+      license: 'MIT',
+      checkResults: undefined
+    };
+    const noChecksReport = evaluatePrReview(liveNoChecks, liveNoChecks.commits[0], secretReport, {
+      files: cleanDiff
+    });
+    assert.deepEqual(
+      noChecksReport.gates.map((g) => g.id),
+      ['gate-secret', 'gate-oss']
+    );
+    assert.equal(noChecksReport.mergeable, true);
+
+    const tsOnlyRepo: RepoSnapshot = {
+      ...liveNoChecks,
+      source: 'cli',
+      checkResults: {
+        'gate-ts': { status: 'pass', detail: 'npm run typecheck passed', durationMs: 120 }
+      }
+    };
+    const tsOnlyReport = evaluatePrReview(tsOnlyRepo, tsOnlyRepo.commits[0], secretReport, {
+      files: cleanDiff
+    });
+    assert.deepEqual(
+      tsOnlyReport.gates.map((g) => g.id),
+      ['gate-secret', 'gate-ts', 'gate-oss']
+    );
+    assert.equal(tsOnlyReport.gates[1].status, 'pass');
+
+    const rustOnlyRepo: RepoSnapshot = {
+      ...liveNoChecks,
+      source: 'cli',
+      checkResults: {
+        'gate-rust': { status: 'fail', detail: 'cargo test failed', durationMs: 300 }
+      }
+    };
+    const rustOnlyReport = evaluatePrReview(rustOnlyRepo, rustOnlyRepo.commits[0], secretReport, {
+      files: cleanDiff
+    });
+    assert.deepEqual(
+      rustOnlyReport.gates.map((g) => g.id),
+      ['gate-secret', 'gate-rust', 'gate-oss']
+    );
+    assert.equal(rustOnlyReport.mergeable, false);
   });
 });
