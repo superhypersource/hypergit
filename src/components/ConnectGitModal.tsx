@@ -11,7 +11,9 @@ import {
 } from '../core/gitBrowserConnector';
 import type { RepoSnapshot } from '../core/types';
 import { CopyCodeBlock } from './CopyCodeBlock';
+import { Dialog } from './Dialog';
 import { BranchIcon } from './Icons';
+import { Tab, TabList, TabPanel, Tabs } from './Tabs';
 
 interface ConnectGitModalProps {
   open: boolean;
@@ -31,8 +33,6 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
-
-  if (!open) return null;
 
   const handleGitHubConnect = async (targetOverride?: string) => {
     const target = (targetOverride ?? ghInput).trim();
@@ -130,331 +130,318 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
   };
 
   return (
-    <div
-      className="hg-modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Connect Git Repository"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <Dialog
+      open={open}
+      onClose={onClose}
+      ariaLabelledBy="connect-git-dialog-title"
+      panelStyle={{ maxWidth: 560, padding: 16, gap: 12 }}
     >
-      <div className="hg-palette" style={{ maxWidth: 560, padding: 16, gap: 12 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <BranchIcon size={15} />
-            <span className="mono" style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}>
-              Connect Live Git Repository
-            </span>
-          </div>
-          <button type="button" className="hg-kbd" onClick={onClose}>
-            ESC
-          </button>
-        </div>
-
-        <div className="hg-nav-tabs" style={{ borderBottom: '1px solid var(--hg-border-subtle)', paddingBottom: 8 }}>
-          <button
-            type="button"
-            className={`hg-nav-tab ${tab === 'github' ? 'active' : ''}`}
-            onClick={() => {
-              setTab('github');
-              setError(null);
-            }}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <BranchIcon size={15} />
+          <span
+            id="connect-git-dialog-title"
+            className="mono"
+            style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}
           >
+            Connect Live Git Repository
+          </span>
+        </div>
+        <button type="button" className="hg-kbd" onClick={onClose}>
+          ESC
+        </button>
+      </div>
+
+      <Tabs<ConnectTab>
+        value={tab}
+        onValueChange={(nextTab) => {
+          setTab(nextTab);
+          setError(null);
+        }}
+        idPrefix="connect-git"
+      >
+        <TabList
+          ariaLabel="Connection methods"
+          className="hg-nav-tabs"
+          style={{ borderBottom: '1px solid var(--hg-border-subtle)', paddingBottom: 8 }}
+        >
+          <Tab value="github" className={`hg-nav-tab ${tab === 'github' ? 'active' : ''}`}>
             GitHub Live
-          </button>
-          <button
-            type="button"
-            className={`hg-nav-tab ${tab === 'local' ? 'active' : ''}`}
-            onClick={() => {
-              setTab('local');
-              setError(null);
-            }}
-          >
+          </Tab>
+          <Tab value="local" className={`hg-nav-tab ${tab === 'local' ? 'active' : ''}`}>
             Local .git Folder
-          </button>
-          <button
-            type="button"
-            className={`hg-nav-tab ${tab === 'bridge' ? 'active' : ''}`}
-            onClick={() => {
-              setTab('bridge');
-              setError(null);
+          </Tab>
+          <Tab value="bridge" className={`hg-nav-tab ${tab === 'bridge' ? 'active' : ''}`}>
+            Local CLI Bridge
+          </Tab>
+        </TabList>
+
+        <TabPanel value="github" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
+            Connect to any GitHub organization (<span className="mono">https://github.com/superhypersource</span>) or repository (<span className="mono">owner/repo</span>) to inspect live branches, commit graph, diffs, PRs, and secrets.
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input
+              className="mono"
+              aria-label="GitHub organization URL or owner/repo"
+              value={ghInput}
+              onChange={(e) => setGhInput(e.target.value)}
+              placeholder="https://github.com/superhypersource or owner/repo"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleGitHubConnect();
+              }}
+              style={{
+                flex: 1,
+                height: 34,
+                padding: '0 10px',
+                borderRadius: 6,
+                background: 'var(--hg-bg-void)',
+                border: '1px solid var(--hg-border-default)',
+                fontSize: 12.5,
+                outline: 'none'
+              }}
+            />
+            <button
+              type="button"
+              className="hg-pill-btn active"
+              style={{ height: 34, padding: '0 14px' }}
+              disabled={loading}
+              onClick={() => void handleGitHubConnect()}
+            >
+              {loading ? 'Connecting…' : 'Connect'}
+            </button>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>Quick connect:</span>
+            {[
+              { label: 'superhypersource (Org)', value: 'https://github.com/superhypersource' },
+              { label: 'superhypersource/super-cli', value: 'superhypersource/super-cli' },
+              { label: 'superhypersource/.github', value: 'superhypersource/.github' },
+              { label: 'vitejs/vite', value: 'vitejs/vite' }
+            ].map((preset) => (
+              <button
+                key={preset.value}
+                type="button"
+                className="hg-ref-chip"
+                disabled={loading}
+                onClick={() => {
+                  setGhInput(preset.value);
+                  void handleGitHubConnect(preset.value);
+                }}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+          <div
+            style={{
+              borderTop: '1px solid var(--hg-border-subtle)',
+              paddingTop: 8,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8
             }}
           >
-            Local CLI Bridge
-          </button>
-        </div>
-
-        {tab === 'github' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
-              Connect to any GitHub organization (<span className="mono">https://github.com/superhypersource</span>) or repository (<span className="mono">owner/repo</span>) to inspect live branches, commit graph, diffs, PRs, and secrets.
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input
-                className="mono"
-                value={ghInput}
-                onChange={(e) => setGhInput(e.target.value)}
-                placeholder="https://github.com/superhypersource or owner/repo"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleGitHubConnect();
-                }}
-                style={{
-                  flex: 1,
-                  height: 34,
-                  padding: '0 10px',
-                  borderRadius: 6,
-                  background: 'var(--hg-bg-void)',
-                  border: '1px solid var(--hg-border-default)',
-                  fontSize: 12.5,
-                  outline: 'none'
-                }}
-              />
-              <button
-                type="button"
-                className="hg-pill-btn active"
-                style={{ height: 34, padding: '0 14px' }}
-                disabled={loading}
-                onClick={() => void handleGitHubConnect()}
-              >
-                {loading ? 'Connecting…' : 'Connect'}
-              </button>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>Quick connect:</span>
-              {[
-                { label: 'superhypersource (Org)', value: 'https://github.com/superhypersource' },
-                { label: 'superhypersource/super-cli', value: 'superhypersource/super-cli' },
-                { label: 'superhypersource/.github', value: 'superhypersource/.github' },
-                { label: 'vitejs/vite', value: 'vitejs/vite' }
-              ].map((preset) => (
-                <button
-                  key={preset.value}
-                  type="button"
-                  className="hg-ref-chip"
-                  disabled={loading}
-                  onClick={() => {
-                    setGhInput(preset.value);
-                    void handleGitHubConnect(preset.value);
-                  }}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-            <div
+            <button
+              type="button"
+              aria-expanded={showTokenInput}
+              onClick={() => setShowTokenInput((v) => !v)}
               style={{
-                borderTop: '1px solid var(--hg-border-subtle)',
-                paddingTop: 8,
+                alignSelf: 'flex-start',
+                background: 'transparent',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
                 display: 'flex',
-                flexDirection: 'column',
-                gap: 8
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 11.5,
+                color: ghToken.trim() ? 'var(--hg-emerald)' : 'var(--hg-text-muted)'
               }}
             >
-              <button
-                type="button"
-                aria-expanded={showTokenInput}
-                onClick={() => setShowTokenInput((v) => !v)}
-                style={{
-                  alignSelf: 'flex-start',
-                  background: 'transparent',
-                  border: 'none',
-                  padding: 0,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  fontSize: 11.5,
-                  color: ghToken.trim() ? 'var(--hg-emerald)' : 'var(--hg-text-muted)'
-                }}
-              >
-                <span className="mono">{showTokenInput ? '▾' : '▸'}</span>
-                <span>
-                  Optional GitHub Token (5,000 req/hr)
-                  {ghToken.trim() ? ' · active in memory' : ''}
-                </span>
-              </button>
-              {showTokenInput && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <input
-                      type="password"
-                      className="mono"
-                      aria-label="Optional GitHub Personal Access Token"
-                      value={ghToken}
-                      onChange={(e) => setGhToken(e.target.value)}
-                      placeholder="Personal access token (in-memory only)"
-                      autoComplete="off"
-                      spellCheck={false}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') void handleGitHubConnect();
-                      }}
-                      style={{
-                        flex: 1,
-                        height: 32,
-                        padding: '0 10px',
-                        borderRadius: 6,
-                        background: 'var(--hg-bg-void)',
-                        border: '1px solid var(--hg-border-default)',
-                        fontSize: 12,
-                        outline: 'none'
-                      }}
-                    />
-                    {ghToken && (
-                      <button
-                        type="button"
-                        className="hg-pill-btn"
-                        style={{ height: 32, padding: '0 10px', fontSize: 11.5 }}
-                        onClick={() => setGhToken('')}
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-                  <div style={{ fontSize: 11, color: 'var(--hg-text-muted)', lineHeight: 1.45 }}>
-                    Stays strictly in browser memory for this session—never persisted to{' '}
-                    <span className="mono">localStorage</span>, URL parameters, or console logs. Raises
-                    the GitHub REST API limit from 60 to 5,000 requests/hour.
-                  </div>
+              <span className="mono">{showTokenInput ? '▾' : '▸'}</span>
+              <span>
+                Optional GitHub Token (5,000 req/hr)
+                {ghToken.trim() ? ' · active in memory' : ''}
+              </span>
+            </button>
+            {showTokenInput && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    type="password"
+                    className="mono"
+                    aria-label="Optional GitHub Personal Access Token"
+                    value={ghToken}
+                    onChange={(e) => setGhToken(e.target.value)}
+                    placeholder="Personal access token (in-memory only)"
+                    autoComplete="off"
+                    spellCheck={false}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void handleGitHubConnect();
+                    }}
+                    style={{
+                      flex: 1,
+                      height: 32,
+                      padding: '0 10px',
+                      borderRadius: 6,
+                      background: 'var(--hg-bg-void)',
+                      border: '1px solid var(--hg-border-default)',
+                      fontSize: 12,
+                      outline: 'none'
+                    }}
+                  />
+                  {ghToken && (
+                    <button
+                      type="button"
+                      className="hg-pill-btn"
+                      style={{ height: 32, padding: '0 10px', fontSize: 11.5 }}
+                      onClick={() => setGhToken('')}
+                    >
+                      Clear
+                    </button>
+                  )}
                 </div>
-              )}
-            </div>
+                <div style={{ fontSize: 11, color: 'var(--hg-text-muted)', lineHeight: 1.45 }}>
+                  Stays strictly in browser memory for this session—never persisted to{' '}
+                  <span className="mono">localStorage</span>, URL parameters, or console logs. Raises
+                  the GitHub REST API limit from 60 to 5,000 requests/hour.
+                </div>
+              </div>
+            )}
           </div>
-        )}
+        </TabPanel>
 
-        {tab === 'local' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
-              Pick any local Git folder from your computer. <span className="mono">hypergit</span> reads <span className="mono">.git/HEAD</span>, branches, and Git objects directly in your browser—zero files leave your device.
-            </div>
+        <TabPanel value="local" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
+            Pick any local Git folder from your computer. <span className="mono">hypergit</span> reads <span className="mono">.git/HEAD</span>, branches, and Git objects directly in your browser—zero files leave your device.
+          </div>
+          <input
+            ref={folderInputRef}
+            type="file"
+            style={{ display: 'none' }}
+            {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+            onChange={(e) => void handleFallbackFiles(e.target.files)}
+          />
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="hg-pill-btn active"
+              style={{ height: 34, padding: '0 14px' }}
+              disabled={loading}
+              onClick={() => void handleDirectoryPicker()}
+            >
+              {loading ? 'Reading .git…' : 'Choose Local Git Folder'}
+            </button>
+            <button
+              type="button"
+              className="hg-pill-btn"
+              style={{ height: 34, padding: '0 12px' }}
+              disabled={loading}
+              onClick={() => folderInputRef.current?.click()}
+            >
+              Fallback Folder Picker
+            </button>
+          </div>
+        </TabPanel>
+
+        <TabPanel value="bridge" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
+            Run the local <span className="mono">hypergit</span> CLI bridge inside any repository for full native <span className="mono">git</span> binary speed (packed objects, working tree status, and staged diffs):
+          </div>
+          <CopyCodeBlock
+            label="Local CLI Bridge Command"
+            text="npx @superhypersource/hypergit bridge --repo /path/to/your/repo"
+            fontSize={11.5}
+          />
+          <div style={{ display: 'flex', gap: 8 }}>
             <input
-              ref={folderInputRef}
-              type="file"
-              style={{ display: 'none' }}
-              {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
-              onChange={(e) => void handleFallbackFiles(e.target.files)}
+              className="mono"
+              aria-label="Bridge URL"
+              value={bridgeUrl}
+              onChange={(e) => setBridgeUrl(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleBridgeConnect();
+              }}
+              style={{
+                flex: 1,
+                height: 34,
+                padding: '0 10px',
+                borderRadius: 6,
+                background: 'var(--hg-bg-void)',
+                border: '1px solid var(--hg-border-default)',
+                fontSize: 12.5,
+                outline: 'none'
+              }}
             />
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="hg-pill-btn active"
-                style={{ height: 34, padding: '0 14px' }}
-                disabled={loading}
-                onClick={() => void handleDirectoryPicker()}
-              >
-                {loading ? 'Reading .git…' : 'Choose Local Git Folder'}
-              </button>
+            <button
+              type="button"
+              className="hg-pill-btn active"
+              style={{ height: 34, padding: '0 14px' }}
+              disabled={loading}
+              onClick={() => void handleBridgeConnect()}
+            >
+              {loading ? 'Connecting…' : 'Connect Bridge'}
+            </button>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input
+              type="password"
+              className="mono"
+              aria-label="Bridge Bearer Token"
+              value={bridgeToken}
+              onChange={(e) => setBridgeToken(e.target.value)}
+              placeholder="Paste Bridge token printed on startup"
+              autoComplete="off"
+              spellCheck={false}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleBridgeConnect();
+              }}
+              style={{
+                flex: 1,
+                height: 32,
+                padding: '0 10px',
+                borderRadius: 6,
+                background: 'var(--hg-bg-void)',
+                border: '1px solid var(--hg-border-default)',
+                fontSize: 12,
+                outline: 'none'
+              }}
+            />
+            {bridgeToken && (
               <button
                 type="button"
                 className="hg-pill-btn"
-                style={{ height: 34, padding: '0 12px' }}
-                disabled={loading}
-                onClick={() => folderInputRef.current?.click()}
+                style={{ height: 32, padding: '0 10px', fontSize: 11.5 }}
+                onClick={() => setBridgeToken('')}
               >
-                Fallback Folder Picker
+                Clear
               </button>
-            </div>
+            )}
           </div>
-        )}
+          <div style={{ fontSize: 11, color: 'var(--hg-text-muted)', lineHeight: 1.45 }}>
+            Paste the per-session bearer token printed when <span className="mono">hypergit bridge</span> starts.
+            If serving this workbench from a custom origin, pass{' '}
+            <span className="mono">--allow-origin &lt;origin&gt;</span>.
+          </div>
+        </TabPanel>
+      </Tabs>
 
-        {tab === 'bridge' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
-              Run the local <span className="mono">hypergit</span> CLI bridge inside any repository for full native <span className="mono">git</span> binary speed (packed objects, working tree status, and staged diffs):
-            </div>
-            <CopyCodeBlock
-              label="Local CLI Bridge Command"
-              text="npx @superhypersource/hypergit bridge --repo /path/to/your/repo"
-              fontSize={11.5}
-            />
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input
-                className="mono"
-                aria-label="Bridge URL"
-                value={bridgeUrl}
-                onChange={(e) => setBridgeUrl(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleBridgeConnect();
-                }}
-                style={{
-                  flex: 1,
-                  height: 34,
-                  padding: '0 10px',
-                  borderRadius: 6,
-                  background: 'var(--hg-bg-void)',
-                  border: '1px solid var(--hg-border-default)',
-                  fontSize: 12.5,
-                  outline: 'none'
-                }}
-              />
-              <button
-                type="button"
-                className="hg-pill-btn active"
-                style={{ height: 34, padding: '0 14px' }}
-                disabled={loading}
-                onClick={() => void handleBridgeConnect()}
-              >
-                {loading ? 'Connecting…' : 'Connect Bridge'}
-              </button>
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input
-                type="password"
-                className="mono"
-                aria-label="Bridge Bearer Token"
-                value={bridgeToken}
-                onChange={(e) => setBridgeToken(e.target.value)}
-                placeholder="Paste Bridge token printed on startup"
-                autoComplete="off"
-                spellCheck={false}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleBridgeConnect();
-                }}
-                style={{
-                  flex: 1,
-                  height: 32,
-                  padding: '0 10px',
-                  borderRadius: 6,
-                  background: 'var(--hg-bg-void)',
-                  border: '1px solid var(--hg-border-default)',
-                  fontSize: 12,
-                  outline: 'none'
-                }}
-              />
-              {bridgeToken && (
-                <button
-                  type="button"
-                  className="hg-pill-btn"
-                  style={{ height: 32, padding: '0 10px', fontSize: 11.5 }}
-                  onClick={() => setBridgeToken('')}
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--hg-text-muted)', lineHeight: 1.45 }}>
-              Paste the per-session bearer token printed when <span className="mono">hypergit bridge</span> starts.
-              If serving this workbench from a custom origin, pass{' '}
-              <span className="mono">--allow-origin &lt;origin&gt;</span>.
-            </div>
-          </div>
-        )}
-
-        {error && (
-          <div
-            style={{
-              padding: '8px 10px',
-              borderRadius: 6,
-              background: 'var(--hg-rose-soft)',
-              border: '1px solid rgba(251, 113, 133, 0.35)',
-              color: '#fecdd3',
-              fontSize: 12
-            }}
-          >
-            {error}
-          </div>
-        )}
-      </div>
-    </div>
+      {error && (
+        <div
+          role="alert"
+          style={{
+            padding: '8px 10px',
+            borderRadius: 6,
+            background: 'var(--hg-rose-soft)',
+            border: '1px solid rgba(251, 113, 133, 0.35)',
+            color: '#fecdd3',
+            fontSize: 12
+          }}
+        >
+          {error}
+        </div>
+      )}
+    </Dialog>
   );
 }
