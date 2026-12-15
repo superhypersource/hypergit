@@ -6,6 +6,7 @@ import type { CommitNode, HyperActionName, RepoSnapshot } from './core/types';
 import { BranchGraph } from './components/BranchGraph';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
 import { ConnectGitModal } from './components/ConnectGitModal';
+import { Dialog } from './components/Dialog';
 import { DiffViewer } from './components/DiffViewer';
 import {
   BranchIcon,
@@ -19,6 +20,7 @@ import {
 import { McpConsoleView } from './components/McpConsoleView';
 import { PrReviewView } from './components/PrReviewView';
 import { SecretCheckView } from './components/SecretCheckView';
+import { Tab, TabList, TabPanel, Tabs } from './components/Tabs';
 import { TuiMirror } from './components/TuiMirror';
 
 type PrimaryView = 'workbench' | 'pr' | 'secrets' | 'mcp';
@@ -315,7 +317,16 @@ export function App() {
         return;
       }
 
-      if (isTyping) return;
+      const anyModalOpen = paletteOpen || connectOpen || shortcutsOpen;
+      if (e.key === 'Escape' && anyModalOpen) {
+        e.preventDefault();
+        setPaletteOpen(false);
+        setConnectOpen(false);
+        setShortcutsOpen(false);
+        return;
+      }
+
+      if (isTyping || anyModalOpen) return;
 
       if (e.key === '/') {
         e.preventDefault();
@@ -350,7 +361,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [stepCommit, tuiMode]);
+  }, [connectOpen, paletteOpen, shortcutsOpen, stepCommit, tuiMode]);
 
   const paletteCommands: PaletteCommand[] = useMemo(() => {
     const base: PaletteCommand[] = [
@@ -555,81 +566,74 @@ export function App() {
       </header>
 
       {/* Navigation Subbar */}
-      <nav className="hg-subbar" aria-label="Workbench views">
-        <div className="hg-nav-tabs">
-          <button
-            type="button"
-            className={`hg-nav-tab ${!tuiMode && view === 'workbench' ? 'active' : ''}`}
-            onClick={() => {
-              setTuiMode(false);
-              setView('workbench');
-            }}
-          >
-            <BranchIcon size={13} />
-            <span>
-              Graph<span className="hg-hide-mobile"> &amp; Diff</span>
-            </span>
-            <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>1</span>
-          </button>
-
-          <button
-            type="button"
-            className={`hg-nav-tab ${!tuiMode && view === 'pr' ? 'active' : ''}`}
-            onClick={() => {
-              setTuiMode(false);
-              setView('pr');
-            }}
-          >
-            <PrIcon size={13} />
-            <span>PR #{repo.pr.number}</span>
-            <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>2</span>
-          </button>
-
-          <button
-            type="button"
-            className={`hg-nav-tab ${!tuiMode && view === 'secrets' ? 'active' : ''}`}
-            onClick={() => {
-              setTuiMode(false);
-              setView('secrets');
-            }}
-          >
-            <ShieldIcon size={13} />
-            <span>Secret Audit</span>
-            <span
-              className={`hg-badge-count ${commitSecretReport.passed ? 'ok' : 'alert'}`}
+      <Tabs<PrimaryView>
+        value={tuiMode ? null : view}
+        defaultTabbableValue="workbench"
+        onValueChange={(nextView) => {
+          setTuiMode(false);
+          setView(nextView);
+        }}
+        idPrefix="hg-workbench"
+      >
+        <nav className="hg-subbar" aria-label="Workbench views">
+          <TabList ariaLabel="Workbench views" className="hg-nav-tabs">
+            <Tab
+              value="workbench"
+              className={`hg-nav-tab ${!tuiMode && view === 'workbench' ? 'active' : ''}`}
             >
-              {commitSecretReport.passed ? '0' : commitSecretReport.findings.length}
-            </span>
-            <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>3</span>
-          </button>
+              <BranchIcon size={13} />
+              <span>
+                Graph<span className="hg-hide-mobile"> &amp; Diff</span>
+              </span>
+              <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>1</span>
+            </Tab>
 
-          <button
-            type="button"
-            className={`hg-nav-tab ${!tuiMode && view === 'mcp' ? 'active' : ''}`}
-            onClick={() => {
-              setTuiMode(false);
-              setView('mcp');
-            }}
-          >
-            <McpIcon size={13} />
-            <span>
-              <span className="hg-hide-mobile">MCP </span>Console
-            </span>
-            <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>4</span>
-          </button>
-        </div>
+            <Tab
+              value="pr"
+              className={`hg-nav-tab ${!tuiMode && view === 'pr' ? 'active' : ''}`}
+            >
+              <PrIcon size={13} />
+              <span>PR #{repo.pr.number}</span>
+              <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>2</span>
+            </Tab>
 
-        <div className="hg-subbar-meta hg-hide-tablet">
-          <span>HEAD {repo.headSha.slice(0, 7)}</span>
-          <span>·</span>
-          <span>dirty:{repo.dirtyCount}</span>
-          <span>·</span>
-          <span className="hg-mcp-ready-pill">
-            <span className="hg-mcp-dot" aria-hidden="true" />
-            MCP:ready
-          </span>
-        </div>
-      </nav>
+            <Tab
+              value="secrets"
+              className={`hg-nav-tab ${!tuiMode && view === 'secrets' ? 'active' : ''}`}
+            >
+              <ShieldIcon size={13} />
+              <span>Secret Audit</span>
+              <span
+                className={`hg-badge-count ${commitSecretReport.passed ? 'ok' : 'alert'}`}
+              >
+                {commitSecretReport.passed ? '0' : commitSecretReport.findings.length}
+              </span>
+              <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>3</span>
+            </Tab>
+
+            <Tab
+              value="mcp"
+              className={`hg-nav-tab ${!tuiMode && view === 'mcp' ? 'active' : ''}`}
+            >
+              <McpIcon size={13} />
+              <span>
+                <span className="hg-hide-mobile">MCP </span>Console
+              </span>
+              <span className={`hg-kbd hg-hide-mobile ${tuiMode ? 'dimmed' : ''}`}>4</span>
+            </Tab>
+          </TabList>
+
+          <div className="hg-subbar-meta hg-hide-tablet">
+            <span>HEAD {repo.headSha.slice(0, 7)}</span>
+            <span>·</span>
+            <span>dirty:{repo.dirtyCount}</span>
+            <span>·</span>
+            <span className="hg-mcp-ready-pill">
+              <span className="hg-mcp-dot" aria-hidden="true" />
+              MCP:ready
+            </span>
+          </div>
+        </nav>
 
       {/* Stitch KPI Telemetry Ribbon */}
       {!tuiMode && (
@@ -746,13 +750,17 @@ export function App() {
 
       {/* Main Content */}
       <main className="hg-workspace">
-        {tuiMode ? (
+        {tuiMode && (
           <TuiMirror
             repo={repo}
             selectedSha={effectiveSelectedCommit.sha}
             onExitTui={() => setTuiMode(false)}
           />
-        ) : view === 'workbench' ? (
+        )}
+        <TabPanel
+          value="workbench"
+          style={{ display: 'flex', flex: 1, minHeight: 0, width: '100%' }}
+        >
           <div className="hg-cockpit">
             <div className="hg-mobile-pane-bar">
               <button
@@ -808,7 +816,8 @@ export function App() {
               />
             </div>
           </div>
-        ) : view === 'pr' ? (
+        </TabPanel>
+        <TabPanel value="pr" style={{ display: 'flex', flex: 1, minHeight: 0, width: '100%' }}>
           <PrReviewView
             repo={repo}
             headCommit={headCommit}
@@ -818,20 +827,26 @@ export function App() {
             onToggleSecretRemediation={() => setSecretRemediated((v) => !v)}
             onRunCliPrReview={() => openActionInMcp('pr_review')}
           />
-        ) : view === 'secrets' ? (
+        </TabPanel>
+        <TabPanel
+          value="secrets"
+          style={{ display: 'flex', flex: 1, minHeight: 0, width: '100%' }}
+        >
           <SecretCheckView
             commit={effectiveSelectedCommit}
             onRunCliSecretCheck={() => openActionInMcp('secret_check')}
           />
-        ) : (
+        </TabPanel>
+        <TabPanel value="mcp" style={{ display: 'flex', flex: 1, minHeight: 0, width: '100%' }}>
           <McpConsoleView
             repo={repo}
             selectedAction={mcpAction}
             onSelectAction={setMcpAction}
             selectedSha={effectiveSelectedCommit.sha}
           />
-        )}
+        </TabPanel>
       </main>
+      </Tabs>
 
       {/* Bottom Statusbar */}
       <footer className="hg-statusbar">
@@ -873,58 +888,56 @@ export function App() {
         onConnected={handleRepoConnected}
       />
 
-      {shortcutsOpen && (
+      <Dialog
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        ariaLabelledBy="shortcuts-dialog-title"
+        panelStyle={{ maxWidth: 460, padding: 16 }}
+      >
         <div
-          className="hg-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShortcutsOpen(false);
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: 12
           }}
         >
-          <div className="hg-palette" style={{ maxWidth: 460, padding: 16 }}>
+          <span
+            id="shortcuts-dialog-title"
+            className="mono"
+            style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}
+          >
+            hypergit Keyboard Map
+          </span>
+          <button type="button" className="hg-kbd" onClick={() => setShortcutsOpen(false)}>
+            ESC
+          </button>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
+          {[
+            ['⌘K / /', 'Open Command Palette'],
+            ['1 – 4', 'Switch Graph&Diff / PR / Secrets / MCP (Web)'],
+            ['1 – 5', 'Switch :graph / :diff / :inspect / :pr / :secret (TUI)'],
+            ['j / k', 'Select next / previous commit'],
+            ['d', 'Toggle Split vs Unified diff'],
+            ['t', 'Toggle TUI Terminal Mirror'],
+            ['?', 'Toggle this keyboard reference']
+          ].map(([key, label]) => (
             <div
+              key={key}
               style={{
                 display: 'flex',
                 justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: 12
+                padding: '6px 0',
+                borderBottom: '1px solid var(--hg-border-subtle)'
               }}
             >
-              <span className="mono" style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}>
-                hypergit Keyboard Map
-              </span>
-              <button type="button" className="hg-kbd" onClick={() => setShortcutsOpen(false)}>
-                ESC
-              </button>
+              <span style={{ color: 'var(--hg-text-secondary)' }}>{label}</span>
+              <span className="hg-kbd">{key}</span>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
-              {[
-                ['⌘K / /', 'Open Command Palette'],
-                ['1 – 4', 'Switch Graph&Diff / PR / Secrets / MCP (Web)'],
-                ['1 – 5', 'Switch :graph / :diff / :inspect / :pr / :secret (TUI)'],
-                ['j / k', 'Select next / previous commit'],
-                ['d', 'Toggle Split vs Unified diff'],
-                ['t', 'Toggle TUI Terminal Mirror'],
-                ['?', 'Toggle this keyboard reference']
-              ].map(([key, label]) => (
-                <div
-                  key={key}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    padding: '6px 0',
-                    borderBottom: '1px solid var(--hg-border-subtle)'
-                  }}
-                >
-                  <span style={{ color: 'var(--hg-text-secondary)' }}>{label}</span>
-                  <span className="hg-kbd">{key}</span>
-                </div>
-              ))}
-            </div>
-          </div>
+          ))}
         </div>
-      )}
+      </Dialog>
     </div>
   );
 }
