@@ -39,4 +39,6 @@
   --hg-radius-sm: 5px;
   --hg-radius-md: 8px;
   --hg-radius-lg: 12px;
+
+  --shs-size-target-min: 24px;
 }
