@@ -5,7 +5,8 @@ import {
   clearGitHubConnectorCache,
   connectGitHubOrg,
   connectGitHubRepo,
-  connectLocalBridge
+  connectLocalBridge,
+  fetchGitHubCommitDetail
 } from './gitBrowserConnector.js';
 
 interface RecordedCall {
@@ -305,6 +306,300 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
     await connectGitHubRepo('superhypersource/repo-21');
     const repo21Retry = calls.slice(115);
     assert.ok(repo21Retry.every((c) => Boolean(c.headers['if-none-match'])));
+  });
+
+  function createMemoryStorage(options?: { maxBytes?: number }) {
+    const store = new Map<string, string>();
+    const maxBytes = options?.maxBytes;
+    let totalWrittenBytes = 0;
+    const setItemCalls: Array<{ key: string; bytes: number }> = [];
+    const getItemCalls: string[] = [];
+
+    const currentBytes = () => {
+      let sum = 0;
+      for (const [k, v] of store.entries()) {
+        sum += k.length + v.length;
+      }
+      return sum;
+    };
+
+    const storage: Storage = {
+      get length() {
+        return store.size;
+      },
+      clear() {
+        store.clear();
+      },
+      key(index: number) {
+        return Array.from(store.keys())[index] ?? null;
+      },
+      getItem(key: string) {
+        getItemCalls.push(key);
+        return store.has(key) ? store.get(key)! : null;
+      },
+      removeItem(key: string) {
+        store.delete(key);
+      },
+      setItem(key: string, value: string) {
+        const strVal = String(value);
+        if (maxBytes !== undefined) {
+          const prevSize = store.has(key) ? key.length + store.get(key)!.length : 0;
+          const nextSize = currentBytes() - prevSize + key.length + strVal.length;
+          if (nextSize > maxBytes) {
+            const err = new Error('QuotaExceededError');
+            err.name = 'QuotaExceededError';
+            throw err;
+          }
+        }
+        store.set(key, strVal);
+        totalWrittenBytes += strVal.length;
+        setItemCalls.push({ key, bytes: strVal.length });
+      }
+    };
+
+    return {
+      storage,
+      store,
+      setItemCalls,
+      getItemCalls,
+      get totalWrittenBytes() {
+        return totalWrittenBytes;
+      }
+    };
+  }
+
+  it('persists entries per key with v2 index, cleans up legacy v1 blob, and lazily hydrates across reloads via HTTP 304', async () => {
+    const mem = createMemoryStorage();
+    const V1_KEY = 'hypergit:gh-etag-cache:v1';
+    const V2_INDEX_KEY = 'hypergit:gh-etag-cache:v2:index';
+    const V2_ENTRY_PREFIX = 'hypergit:gh-etag-cache:v2:entry:';
+
+    mem.storage.setItem(V1_KEY, JSON.stringify([['stale-key', { etag: 'W/"old"', data: {} }]]));
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      value: mem.storage,
+      configurable: true,
+      writable: true
+    });
+
+    const { mockFetch, calls } = buildMockGitHubFetch(['hypergit', 'super-cli'], { support304: true });
+    globalThis.fetch = mockFetch;
+
+    const first = await connectGitHubRepo('superhypersource/hypergit');
+    await connectGitHubRepo('superhypersource/super-cli');
+    assert.equal(calls.length, 10);
+
+    // Legacy v1 blob is removed and v2 per-entry keys + compact index are populated
+    assert.equal(mem.store.has(V1_KEY), false);
+    assert.equal(mem.store.has(V2_INDEX_KEY), true);
+    const indexKeys = JSON.parse(mem.store.get(V2_INDEX_KEY)!) as string[];
+    assert.equal(indexKeys.length, 10);
+    for (const k of indexKeys) {
+      assert.equal(mem.store.has(`${V2_ENTRY_PREFIX}${k}`), true);
+    }
+
+    // Simulate a fresh page reload with a separate module instance sharing globalThis.sessionStorage
+    mem.getItemCalls.length = 0;
+    const reloaded = (await import(
+      `./gitBrowserConnector.js?reload-hydration=${Date.now()}`
+    )) as typeof import('./gitBrowserConnector.js');
+
+    const second = await reloaded.connectGitHubRepo('superhypersource/hypergit');
+    assert.equal(calls.length, 15);
+    const reloadCalls = calls.slice(10);
+    assert.ok(reloadCalls.every((c) => Boolean(c.headers['if-none-match'])));
+    assert.equal(second.fullName, first.fullName);
+    assert.equal(second.commits[0].files[0].path, first.commits[0].files[0].path);
+
+    // Lazy hydration only read the v2 index and the 5 entries for hypergit (not super-cli's 5 entries)
+    const entryReads = mem.getItemCalls.filter((k) => k.startsWith(V2_ENTRY_PREFIX));
+    assert.equal(entryReads.length, 5);
+    assert.ok(entryReads.every((k) => k.includes('/repos/superhypersource/hypergit')));
+  });
+
+  it('evicts oldest persisted entries on QuotaExceededError while keeping etagMemoryCache intact', async () => {
+    // First measure exact bytes for 1 repo (5 entries) so we can set a quota that fits ~1 repo + index
+    const probe = createMemoryStorage();
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      value: probe.storage,
+      configurable: true,
+      writable: true
+    });
+    const probeFetch = buildMockGitHubFetch(['repo-a']);
+    globalThis.fetch = probeFetch.mockFetch;
+    await connectGitHubRepo('superhypersource/repo-a');
+    let oneRepoBytes = 0;
+    for (const [k, v] of probe.store.entries()) {
+      oneRepoBytes += k.length + v.length;
+    }
+    clearGitHubCache();
+
+    // Allow ~1.4x one repo so repo-b forces eviction of oldest persisted entries from repo-a
+    const quotaBytes = Math.ceil(oneRepoBytes * 1.4);
+    const bounded = createMemoryStorage({ maxBytes: quotaBytes });
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      value: bounded.storage,
+      configurable: true,
+      writable: true
+    });
+
+    const { mockFetch, calls } = buildMockGitHubFetch(['repo-a', 'repo-b'], { support304: true });
+    globalThis.fetch = mockFetch;
+
+    await connectGitHubRepo('superhypersource/repo-a');
+    await connectGitHubRepo('superhypersource/repo-b');
+    assert.equal(calls.length, 10);
+
+    const indexKeys = JSON.parse(bounded.store.get('hypergit:gh-etag-cache:v2:index')!) as string[];
+    assert.ok(indexKeys.length > 0 && indexKeys.length < 10);
+    // Newest repo-b entries survived eviction in storage
+    assert.ok(indexKeys.some((k) => k.includes('/repos/superhypersource/repo-b')));
+    // Oldest repo-a entry was evicted from storage
+    assert.equal(
+      bounded.store.has('hypergit:gh-etag-cache:v2:entry:anon:https://api.github.com/repos/superhypersource/repo-a'),
+      false
+    );
+
+    // etagMemoryCache still holds repo-a intact despite storage eviction
+    clearGitHubConnectorCache();
+    await connectGitHubRepo('superhypersource/repo-a');
+    const repoARetry = calls.slice(10);
+    assert.ok(repoARetry.every((c) => Boolean(c.headers['if-none-match'])));
+  });
+
+  it('recovers cleanly from malformed JSON in v2 index and individual entry keys', async () => {
+    const V2_INDEX_KEY = 'hypergit:gh-etag-cache:v2:index';
+    const V2_ENTRY_PREFIX = 'hypergit:gh-etag-cache:v2:entry:';
+
+    // Case 1: Malformed v2 index
+    const mem1 = createMemoryStorage();
+    mem1.storage.setItem(V2_INDEX_KEY, '{not-valid-json');
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      value: mem1.storage,
+      configurable: true,
+      writable: true
+    });
+    const fetch1 = buildMockGitHubFetch(['hypergit'], { support304: true });
+    globalThis.fetch = fetch1.mockFetch;
+
+    const reloaded1 = (await import(
+      `./gitBrowserConnector.js?corrupt-index=${Date.now()}`
+    )) as typeof import('./gitBrowserConnector.js');
+    const snap1 = await reloaded1.connectGitHubRepo('superhypersource/hypergit');
+    assert.equal(snap1.fullName, 'superhypersource/hypergit');
+    const repairedIndex = JSON.parse(mem1.store.get(V2_INDEX_KEY)!) as string[];
+    assert.equal(repairedIndex.length, 5);
+
+    // Case 2: Valid index with a corrupt entry payload
+    const mem2 = createMemoryStorage();
+    const corruptCacheKey = 'anon:https://api.github.com/repos/superhypersource/hypergit';
+    mem2.storage.setItem(V2_INDEX_KEY, JSON.stringify([corruptCacheKey]));
+    mem2.storage.setItem(`${V2_ENTRY_PREFIX}${corruptCacheKey}`, '{corrupt-entry-json');
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      value: mem2.storage,
+      configurable: true,
+      writable: true
+    });
+    const fetch2 = buildMockGitHubFetch(['hypergit'], { support304: true });
+    globalThis.fetch = fetch2.mockFetch;
+
+    const reloaded2 = (await import(
+      `./gitBrowserConnector.js?corrupt-entry=${Date.now()}`
+    )) as typeof import('./gitBrowserConnector.js');
+    const snap2 = await reloaded2.connectGitHubRepo('superhypersource/hypergit');
+    assert.equal(snap2.fullName, 'superhypersource/hypergit');
+    assert.equal(fetch2.calls[0].headers['if-none-match'], undefined);
+    // Corrupt entry was replaced with valid serialized entry
+    const repairedEntry = JSON.parse(mem2.store.get(`${V2_ENTRY_PREFIX}${corruptCacheKey}`)!) as { etag: string };
+    assert.equal(typeof repairedEntry.etag, 'string');
+  });
+
+  it('clearGitHubCache removes all per-entry keys, v2 index, and legacy v1 key while preserving unrelated keys', async () => {
+    const mem = createMemoryStorage();
+    mem.storage.setItem('hypergit:gh-etag-cache:v1', 'legacy');
+    mem.storage.setItem('hypergit:unrelated-pref', 'keep-me');
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      value: mem.storage,
+      configurable: true,
+      writable: true
+    });
+
+    const { mockFetch } = buildMockGitHubFetch(['hypergit']);
+    globalThis.fetch = mockFetch;
+
+    await connectGitHubRepo('superhypersource/hypergit');
+    // Re-seed v1 key to verify clearGitHubCache removes it explicitly too
+    mem.storage.setItem('hypergit:gh-etag-cache:v1', 'legacy-again');
+    assert.ok(mem.store.size >= 7);
+
+    clearGitHubCache();
+
+    assert.equal(mem.store.has('hypergit:gh-etag-cache:v1'), false);
+    assert.equal(mem.store.has('hypergit:gh-etag-cache:v2:index'), false);
+    for (const key of mem.store.keys()) {
+      assert.equal(key.startsWith('hypergit:gh-etag-cache:v2:entry:'), false);
+    }
+    assert.equal(mem.store.get('hypergit:unrelated-pref'), 'keep-me');
+  });
+
+  it('scales linearly O(K * P) in serialized sessionStorage bytes across 100 writes', async () => {
+    const mem = createMemoryStorage();
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      value: mem.storage,
+      configurable: true,
+      writable: true
+    });
+
+    const patchBody = `+${'x'.repeat(200)}\n`.repeat(50); // ~10 KiB per commit payload
+    let callCount = 0;
+    globalThis.fetch = (async (input) => {
+      callCount++;
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const sha = url.slice(url.lastIndexOf('/') + 1);
+      return new Response(
+        JSON.stringify({
+          sha,
+          files: [
+            {
+              filename: `src/file-${callCount}.ts`,
+              status: 'modified',
+              additions: 50,
+              deletions: 0,
+              patch: `@@ -0,0 +1,50 @@\n${patchBody}`
+            }
+          ]
+        }),
+        {
+          status: 200,
+          headers: {
+            'content-type': 'application/json',
+            etag: `W/"commit-${callCount}"`
+          }
+        }
+      );
+    }) as typeof fetch;
+
+    const count = 100;
+    for (let i = 0; i < count; i++) {
+      const sha = String(i).padStart(40, 'a');
+      await fetchGitHubCommitDetail('superhypersource/hypergit', sha);
+    }
+
+    assert.equal(callCount, count);
+    const indexKeys = JSON.parse(mem.store.get('hypergit:gh-etag-cache:v2:index')!) as string[];
+    assert.equal(indexKeys.length, count);
+
+    // Compute exact sum of stored entry payload sizes (~1 MiB)
+    let cumulativePayloadBytes = 0;
+    for (const key of indexKeys) {
+      cumulativePayloadBytes += mem.store.get(`hypergit:gh-etag-cache:v2:entry:${key}`)!.length;
+    }
+
+    // With per-entry persistence, total written bytes = O(K * P) + small index overhead (~0.5 MiB),
+    // far below quadratic monolithic persistence (~50x cumulativePayloadBytes = ~50 MiB).
+    assert.ok(
+      mem.totalWrittenBytes < cumulativePayloadBytes * 2,
+      `Expected linear totalWrittenBytes (< ${cumulativePayloadBytes * 2}), got ${mem.totalWrittenBytes}`
+    );
   });
 });
 
