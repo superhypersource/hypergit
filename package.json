@@ -26,7 +26,9 @@
     "prepack": "npm run build:cli",
     "prepublishOnly": "npm run build:cli",
     "typecheck": "tsc -b --noEmit && tsc -p tsconfig.cli.json --noEmit",
-    "test": "npm run build:cli && node --test dist-cli/src/core/*.test.js dist-cli/cli/*.test.js dist-cli/mcp/*.test.js tests/*.test.mjs",
+    "test": "npm run build:cli && node --enable-source-maps --test dist-cli/src/core/*.test.js dist-cli/cli/*.test.js dist-cli/mcp/*.test.js tests/*.test.mjs",
+    "test:fast": "node --enable-source-maps --test dist-cli/src/core/*.test.js dist-cli/cli/*.test.js dist-cli/mcp/*.test.js tests/*.test.mjs",
+    "test:watch": "npm run build:cli && (tsc -p tsconfig.cli.json --watch --preserveWatchOutput & TSC_PID=$!; trap 'kill $TSC_PID 2>/dev/null || true' EXIT INT TERM; node --enable-source-maps --test --watch dist-cli/src/core/*.test.js dist-cli/cli/*.test.js dist-cli/mcp/*.test.js tests/*.test.mjs)",
     "mcp": "node dist-cli/mcp/server.js --demo"
   },
   "dependencies": {
