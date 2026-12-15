@@ -371,14 +371,15 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
       });
       assert.equal((demoStage?.result as { isError?: boolean }).isError, true);
 
-      // Reject missing required message on commit
+      // Reject missing required message on commit with JSON-RPC -32602
       const missingMsg = await handleRequest({
         jsonrpc: '2.0',
         id: 21,
         method: 'tools/call',
         params: { name: 'hypergit_commit', arguments: { repoPath: repoDir } }
       });
-      assert.equal((missingMsg?.result as { isError?: boolean }).isError, true);
+      assert.equal(missingMsg?.error?.code, -32602);
+      assert.equal(missingMsg?.result, undefined);
 
       // Reject leading dash in path
       const dashPath = await handleRequest({
@@ -796,5 +797,93 @@ describe('hypergit MCP stdio contract conformance', () => {
     assert.ok(responses[5].result?.structuredContent);
     assert.equal(responses[6].id, 5);
     assert.ok(responses[6].result?.structuredContent);
+  });
+
+  it('aborts in-flight write actions on notifications/cancelled and enforces _meta.mesh deadlineMs', async () => {
+    let writeAborted = false;
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolveStart) => {
+      markStarted = resolveStart;
+    });
+
+    const { handleRequest } = createMcpRequestHandler({
+      writeExecutor: async (_action, _params, opts) => {
+        markStarted();
+        return new Promise((_resolve, reject) => {
+          const onAbort = () => {
+            writeAborted = true;
+            const abortErr = new Error('Cancelled');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+          };
+          if (opts?.signal?.aborted) {
+            onAbort();
+            return;
+          }
+          opts?.signal?.addEventListener('abort', onAbort, { once: true });
+        });
+      }
+    });
+
+    const inFlight = handleRequest({
+      jsonrpc: '2.0',
+      id: 401,
+      method: 'tools/call',
+      params: {
+        name: 'hypergit_stage',
+        arguments: { all: true }
+      }
+    });
+    await started;
+
+    const cancelReply = await handleRequest({
+      jsonrpc: '2.0',
+      method: 'notifications/cancelled',
+      params: { requestId: 401, reason: 'client_cancelled' }
+    });
+    assert.equal(cancelReply, null);
+
+    const writeReply = await inFlight;
+    assert.equal(writeAborted, true, 'Expected in-flight write action to receive AbortSignal cancellation');
+    assert.equal(writeReply, null, 'Cancelled write request must not emit a JSON-RPC response');
+
+    // Expired _meta.mesh.deadlineMs must halt before execution
+    let executedAfterExpiry = false;
+    const { handleRequest: handleExpired } = createMcpRequestHandler({
+      writeExecutor: async () => {
+        executedAfterExpiry = true;
+        throw new Error('Should not run');
+      }
+    });
+    const expiredRes = await handleExpired({
+      jsonrpc: '2.0',
+      id: 402,
+      method: 'tools/call',
+      params: {
+        name: 'hypergit_stage',
+        arguments: { all: true },
+        _meta: {
+          mesh: {
+            traceId: 'trace-hg-expired',
+            hopCount: 1,
+            maxHops: 12,
+            depth: 1,
+            maxDepth: 4,
+            deadlineMs: Date.now() - 1000,
+            visitedEdges: ['super-cli:super_mesh_run']
+          }
+        }
+      }
+    });
+    assert.equal(executedAfterExpiry, false);
+    assert.equal((expiredRes?.result as { isError?: boolean })?.isError, true);
+    assert.equal(
+      (expiredRes?.result as { structuredContent?: { code?: string; traceId?: string } })?.structuredContent?.code,
+      'DEADLINE_EXCEEDED'
+    );
+    assert.equal(
+      (expiredRes?.result as { structuredContent?: { traceId?: string } })?.structuredContent?.traceId,
+      'trace-hg-expired'
+    );
   });
 });

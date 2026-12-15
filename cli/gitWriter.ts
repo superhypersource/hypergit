@@ -32,6 +32,30 @@ export interface ExecuteWriteActionOptions {
   repoPath?: string;
   demo?: boolean;
   snapshotLoader?: SnapshotLoader;
+  signal?: AbortSignal;
+}
+
+function createAbortError(signal?: AbortSignal): Error {
+  const reason = signal?.reason;
+  const message =
+    reason instanceof Error
+      ? reason.message
+      : typeof reason === 'string' && reason.length > 0
+        ? reason
+        : 'Git write action aborted';
+  const err = new Error(message);
+  err.name = 'AbortError';
+  return err;
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw createAbortError(signal);
+  }
+}
+
+function isAbortError(err: unknown, signal?: AbortSignal): boolean {
+  return Boolean(signal?.aborted) || (err instanceof Error && err.name === 'AbortError');
 }
 
 export interface WriteExecutionOutcome {
@@ -50,12 +74,16 @@ const EMPTY_SECRET_REPORT: SecretScanReport = {
   findings: []
 };
 
-async function resolveCanonicalRepoRoot(repoPath?: string): Promise<string> {
+async function resolveCanonicalRepoRoot(repoPath?: string, signal?: AbortSignal): Promise<string> {
+  throwIfAborted(signal);
   const targetDir = repoPath ?? process.cwd();
   let root: string;
   try {
-    root = await runGit(targetDir, ['rev-parse', '--show-toplevel']);
-  } catch {
+    root = await runGit(targetDir, ['rev-parse', '--show-toplevel'], { signal });
+  } catch (err) {
+    if (isAbortError(err, signal)) {
+      throw err;
+    }
     throw new GitWriteValidationError(`Not a Git repository: ${targetDir}`);
   }
   try {
@@ -117,7 +145,12 @@ export async function validateRepoPaths(repoRoot: string, rawPaths: string[]): P
   return validated;
 }
 
-export async function validateBranchName(repoRoot: string, rawName: string): Promise<string> {
+export async function validateBranchName(
+  repoRoot: string,
+  rawName: string,
+  signal?: AbortSignal
+): Promise<string> {
+  throwIfAborted(signal);
   if (typeof rawName !== 'string') {
     throw new GitWriteValidationError('Branch name must be a non-empty string.');
   }
@@ -146,22 +179,33 @@ export async function validateBranchName(repoRoot: string, rawName: string): Pro
   }
 
   try {
-    await runGit(repoRoot, ['check-ref-format', '--branch', name]);
-  } catch {
+    await runGit(repoRoot, ['check-ref-format', '--branch', name], { signal });
+  } catch (err) {
+    if (isAbortError(err, signal)) {
+      throw err;
+    }
     throw new GitWriteValidationError(`Invalid Git branch name "${name}".`);
   }
 
   return name;
 }
 
-async function validateStartPoint(repoRoot: string, rawRef: string): Promise<string> {
+async function validateStartPoint(
+  repoRoot: string,
+  rawRef: string,
+  signal?: AbortSignal
+): Promise<string> {
+  throwIfAborted(signal);
   const ref = rawRef.trim();
   if (!ref || ref.startsWith('-') || ref.includes('\0') || /\s/.test(ref)) {
     throw new GitWriteValidationError(`Invalid startPoint "${rawRef}".`);
   }
   try {
-    await runGit(repoRoot, ['rev-parse', '--verify', `${ref}^{commit}`]);
-  } catch {
+    await runGit(repoRoot, ['rev-parse', '--verify', `${ref}^{commit}`], { signal });
+  } catch (err) {
+    if (isAbortError(err, signal)) {
+      throw err;
+    }
     throw new GitWriteValidationError(`Invalid startPoint "${ref}": ref does not resolve to a commit.`);
   }
   return ref;
@@ -242,12 +286,14 @@ function makeRejectedResult(
 
 async function loadFreshSnapshot(
   repoPath: string | undefined,
-  snapshotLoader?: SnapshotLoader
+  snapshotLoader?: SnapshotLoader,
+  signal?: AbortSignal
 ): Promise<RepoSnapshot> {
+  throwIfAborted(signal);
   if (snapshotLoader) {
-    return snapshotLoader.load({ repoPath, demo: false });
+    return snapshotLoader.load({ repoPath, demo: false, signal });
   }
-  return loadRepoSnapshot({ repoPath, demo: false });
+  return loadRepoSnapshot({ repoPath, demo: false, signal });
 }
 
 export async function executeGitWriteAction(
@@ -255,8 +301,11 @@ export async function executeGitWriteAction(
   params: ActionParams,
   options: ExecuteWriteActionOptions = {}
 ): Promise<WriteExecutionOutcome> {
+  const { signal } = options;
+  throwIfAborted(signal);
+
   if (options.demo) {
-    const demoSnapshot = await loadRepoSnapshot({ demo: true });
+    const demoSnapshot = await loadRepoSnapshot({ demo: true, signal });
     const err = `Write action "${action}" is rejected while demo mode is active.`;
     const writeResult = makeRejectedResult(action, params, demoSnapshot, err);
     return {
@@ -268,8 +317,11 @@ export async function executeGitWriteAction(
 
   let repoRoot: string;
   try {
-    repoRoot = await resolveCanonicalRepoRoot(options.repoPath);
+    repoRoot = await resolveCanonicalRepoRoot(options.repoPath, signal);
   } catch (err) {
+    if (isAbortError(err, signal)) {
+      throw err;
+    }
     const message = err instanceof Error ? err.message : String(err);
     const fallbackSnapshot = buildRejectedSnapshot(options.repoPath);
     const writeResult = makeRejectedResult(action, params, fallbackSnapshot, message);
@@ -281,16 +333,18 @@ export async function executeGitWriteAction(
   }
 
   try {
+    throwIfAborted(signal);
     if (action === 'stage') {
       const paths = params.all ? [] : await validateRepoPaths(repoRoot, params.paths ?? []);
+      throwIfAborted(signal);
       if (params.all) {
-        await runGit(repoRoot, ['add', '-A']);
+        await runGit(repoRoot, ['add', '-A'], { signal });
       } else {
-        await runGit(repoRoot, ['add', '--', ...paths]);
+        await runGit(repoRoot, ['add', '--', ...paths], { signal });
       }
 
       await options.snapshotLoader?.invalidate?.(repoRoot);
-      const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader);
+      const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader, signal);
       const stagedFiles = snapshot.workingTree.filter((w) => w.status === 'staged');
       const writeResult: StageActionResult = {
         ok: true,
@@ -312,24 +366,28 @@ export async function executeGitWriteAction(
 
     if (action === 'unstage') {
       const paths = params.all ? [] : await validateRepoPaths(repoRoot, params.paths ?? []);
-      const hasHead = await runGit(repoRoot, ['rev-parse', '--verify', 'HEAD'])
+      throwIfAborted(signal);
+      const hasHead = await runGit(repoRoot, ['rev-parse', '--verify', 'HEAD'], { signal })
         .then(() => true)
-        .catch(() => false);
+        .catch((err) => {
+          if (isAbortError(err, signal)) throw err;
+          return false;
+        });
 
       if (params.all) {
         if (hasHead) {
-          await runGit(repoRoot, ['reset', '-q', 'HEAD', '--', '.']);
+          await runGit(repoRoot, ['reset', '-q', 'HEAD', '--', '.'], { signal });
         } else {
-          await runGit(repoRoot, ['rm', '--cached', '-r', '--ignore-unmatch', '--', '.']);
+          await runGit(repoRoot, ['rm', '--cached', '-r', '--ignore-unmatch', '--', '.'], { signal });
         }
       } else if (hasHead) {
-        await runGit(repoRoot, ['reset', '-q', 'HEAD', '--', ...paths]);
+        await runGit(repoRoot, ['reset', '-q', 'HEAD', '--', ...paths], { signal });
       } else {
-        await runGit(repoRoot, ['rm', '--cached', '-r', '--ignore-unmatch', '--', ...paths]);
+        await runGit(repoRoot, ['rm', '--cached', '-r', '--ignore-unmatch', '--', ...paths], { signal });
       }
 
       await options.snapshotLoader?.invalidate?.(repoRoot);
-      const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader);
+      const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader, signal);
       const stagedFiles = snapshot.workingTree.filter((w) => w.status === 'staged');
       const writeResult: StageActionResult = {
         ok: true,
@@ -355,10 +413,10 @@ export async function executeGitWriteAction(
         throw new GitWriteValidationError('Commit message is required and must not be empty.');
       }
 
-      const stagedNamesOut = await runGit(repoRoot, ['diff', '--cached', '--name-only']);
+      const stagedNamesOut = await runGit(repoRoot, ['diff', '--cached', '--name-only'], { signal });
       const stagedNames = stagedNamesOut.split(/\r?\n/).filter(Boolean);
       if (stagedNames.length === 0) {
-        const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader);
+        const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader, signal);
         const err = 'No staged changes to commit. Stage files before committing.';
         const writeResult = makeRejectedResult('commit', params, snapshot, err);
         return {
@@ -372,13 +430,15 @@ export async function executeGitWriteAction(
       const rawStagedDiff = await runGitStreaming(
         repoRoot,
         ['diff', '--cached', '--unified=3', '--no-color', '--no-ext-diff'],
-        maxDiffBytes
+        maxDiffBytes,
+        { signal }
       );
+      throwIfAborted(signal);
       const stagedDiffFiles = parseUnifiedDiff(rawStagedDiff);
       const secretReport = analyzeSecretRisk(stagedDiffFiles);
 
       if (!secretReport.passed) {
-        const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader);
+        const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader, signal);
         const err = `Commit blocked by pre-commit secret scan: ${secretReport.criticalCount} critical, ${secretReport.highCount} high-severity finding(s).`;
         const writeResult = makeRejectedResult('commit', params, snapshot, err, secretReport);
         return {
@@ -388,10 +448,10 @@ export async function executeGitWriteAction(
         };
       }
 
-      await runGit(repoRoot, ['commit', '-m', commitMessage]);
+      await runGit(repoRoot, ['commit', '-m', commitMessage], { signal });
 
       await options.snapshotLoader?.invalidate?.(repoRoot);
-      const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader);
+      const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader, signal);
       const writeResult: CommitActionResult = {
         ok: true,
         committed: true,
@@ -414,7 +474,7 @@ export async function executeGitWriteAction(
       params.branchOperation ?? (params.branchName ? 'create' : 'list');
 
     if (operation === 'list') {
-      const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader);
+      const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader, signal);
       const writeResult: BranchActionResult = {
         ok: true,
         operation: 'list',
@@ -434,37 +494,40 @@ export async function executeGitWriteAction(
       };
     }
 
-    const branchName = await validateBranchName(repoRoot, params.branchName ?? '');
+    const branchName = await validateBranchName(repoRoot, params.branchName ?? '', signal);
 
     if (operation === 'create') {
       const startPoint = params.startPoint
-        ? await validateStartPoint(repoRoot, params.startPoint)
+        ? await validateStartPoint(repoRoot, params.startPoint, signal)
         : undefined;
       if (params.checkout) {
         const args = ['checkout', '-b', branchName];
         if (startPoint) args.push(startPoint);
-        await runGit(repoRoot, args);
+        await runGit(repoRoot, args, { signal });
       } else {
         const args = ['branch', branchName];
         if (startPoint) args.push(startPoint);
-        await runGit(repoRoot, args);
+        await runGit(repoRoot, args, { signal });
       }
     } else if (operation === 'checkout') {
       try {
-        await runGit(repoRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${branchName}`]);
-      } catch {
+        await runGit(repoRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${branchName}`], {
+          signal
+        });
+      } catch (err) {
+        if (isAbortError(err, signal)) throw err;
         throw new GitWriteValidationError(`Local branch "${branchName}" does not exist.`);
       }
-      await runGit(repoRoot, ['checkout', branchName]);
+      await runGit(repoRoot, ['checkout', branchName], { signal });
     } else if (operation === 'delete') {
       // Safe delete only (-d); never force-delete (-D).
-      await runGit(repoRoot, ['branch', '-d', branchName]);
+      await runGit(repoRoot, ['branch', '-d', branchName], { signal });
     } else {
       throw new GitWriteValidationError(`Unsupported branch operation: "${String(operation)}".`);
     }
 
     await options.snapshotLoader?.invalidate?.(repoRoot);
-    const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader);
+    const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader, signal);
     const actionVerb =
       operation === 'create'
         ? params.checkout
@@ -494,8 +557,11 @@ export async function executeGitWriteAction(
       })
     };
   } catch (err) {
+    if (isAbortError(err, signal)) {
+      throw err;
+    }
     const message = err instanceof Error ? err.message : String(err);
-    const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader).catch(() =>
+    const snapshot = await loadFreshSnapshot(repoRoot, options.snapshotLoader, signal).catch(() =>
       buildRejectedSnapshot(repoRoot)
     );
     const writeResult = makeRejectedResult(action, params, snapshot, message);

@@ -54,7 +54,19 @@ export interface McpServerDefaults {
   repoPath?: string;
   demo?: boolean;
   snapshotLoader?: SnapshotLoader;
+  writeExecutor?: typeof executeGitWriteAction;
   sendNotification?: (msg: unknown) => void;
+}
+
+export interface MeshEnvelope {
+  traceId: string;
+  parentSpanId?: string;
+  hopCount: number;
+  maxHops: number;
+  depth: number;
+  maxDepth: number;
+  deadlineMs?: number;
+  visitedEdges: string[];
 }
 
 export interface McpHandlerContext {
@@ -317,8 +329,48 @@ function validateWriteToolArgs(
   };
 }
 
+function parseMeshEnvelope(raw: unknown): MeshEnvelope | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return undefined;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.traceId !== 'string' || obj.traceId.trim().length === 0) {
+    return undefined;
+  }
+  const hopCount = typeof obj.hopCount === 'number' && Number.isFinite(obj.hopCount) ? obj.hopCount : 0;
+  const maxHops = typeof obj.maxHops === 'number' && Number.isFinite(obj.maxHops) ? obj.maxHops : 12;
+  const depth = typeof obj.depth === 'number' && Number.isFinite(obj.depth) ? obj.depth : 0;
+  const maxDepth = typeof obj.maxDepth === 'number' && Number.isFinite(obj.maxDepth) ? obj.maxDepth : 4;
+  const deadlineMs =
+    typeof obj.deadlineMs === 'number' && Number.isFinite(obj.deadlineMs)
+      ? obj.deadlineMs
+      : undefined;
+  const visitedEdges = Array.isArray(obj.visitedEdges)
+    ? obj.visitedEdges.filter((edge): edge is string => typeof edge === 'string')
+    : [];
+
+  return {
+    traceId: obj.traceId,
+    ...(typeof obj.parentSpanId === 'string' ? { parentSpanId: obj.parentSpanId } : {}),
+    hopCount,
+    maxHops,
+    depth,
+    maxDepth,
+    ...(deadlineMs !== undefined ? { deadlineMs } : {}),
+    visitedEdges
+  };
+}
+
+function combineSignals(...signals: Array<AbortSignal | undefined>): AbortSignal | undefined {
+  const active = signals.filter((s): s is AbortSignal => s !== undefined);
+  if (active.length === 0) return undefined;
+  if (active.length === 1) return active[0];
+  return AbortSignal.any(active);
+}
+
 export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
   const snapshotLoader = defaults.snapshotLoader ?? createSnapshotLoader();
+  const writeExecutor = defaults.writeExecutor ?? executeGitWriteAction;
   const activeRequests = new Map<string, AbortController>();
 
   function abortAll(reason = 'Transport closed'): void {
@@ -463,11 +515,34 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
         typeof rawToken === 'string' || (typeof rawToken === 'number' && Number.isFinite(rawToken))
           ? rawToken
           : undefined;
+      const mesh = parseMeshEnvelope(meta?.mesh);
 
       const { key, controller } = registerController(requestId);
-      const effectiveSignal = externalSignal
+      const cancelSignal = externalSignal
         ? AbortSignal.any([controller.signal, externalSignal])
         : controller.signal;
+
+      let deadlineController: AbortController | undefined;
+      let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+      if (mesh?.deadlineMs !== undefined) {
+        const remainingMs = mesh.deadlineMs - Date.now();
+        if (remainingMs <= 0) {
+          activeRequests.delete(key);
+          return makeToolError(requestId, 'Mesh deadline exceeded', {
+            code: 'DEADLINE_EXCEEDED',
+            traceId: mesh.traceId
+          });
+        }
+        deadlineController = new AbortController();
+        deadlineTimer = setTimeout(() => {
+          const timeoutErr = new Error('Mesh deadline exceeded');
+          timeoutErr.name = 'TimeoutError';
+          deadlineController?.abort(timeoutErr);
+        }, remainingMs);
+      }
+
+      const deadlineSignal = deadlineController?.signal;
+      const effectiveSignal = combineSignals(cancelSignal, deadlineSignal) ?? cancelSignal;
 
       const emitProgress = (progress: number, total: number, message: string): void => {
         if (progressToken === undefined || effectiveSignal.aborted || !defaults.sendNotification) return;
@@ -484,26 +559,49 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
       };
 
       if (isWriteAction(action)) {
-        activeRequests.delete(key);
-        if (demo) {
-          return makeToolError(
-            requestId,
-            `Write tool "${toolName}" is not permitted while demo mode is active.`
-          );
-        }
-
-        const validated = validateWriteToolArgs(action, toolArgs);
-        if (!validated.ok) {
-          return makeToolError(requestId, validated.error);
-        }
-
         try {
+          if (demo) {
+            return makeToolError(
+              requestId,
+              `Write tool "${toolName}" is not permitted while demo mode is active.`
+            );
+          }
+
+          const validated = validateWriteToolArgs(action, toolArgs);
+          if (!validated.ok) {
+            return {
+              jsonrpc: '2.0',
+              id: requestId,
+              error: { code: -32602, message: validated.error }
+            };
+          }
+
+          if (cancelSignal.aborted) {
+            return null;
+          }
+          if (deadlineSignal?.aborted) {
+            return makeToolError(requestId, 'Mesh deadline exceeded', {
+              code: 'DEADLINE_EXCEEDED',
+              traceId: mesh?.traceId
+            });
+          }
+
           emitProgress(0, 2, `Executing ${toolName}`);
-          const outcome = await executeGitWriteAction(action, validated.params, {
+          const outcome = await writeExecutor(action, validated.params, {
             repoPath,
             demo: false,
-            snapshotLoader
+            snapshotLoader,
+            signal: effectiveSignal
           });
+          if (cancelSignal.aborted) {
+            return null;
+          }
+          if (deadlineSignal?.aborted) {
+            return makeToolError(requestId, 'Mesh deadline exceeded', {
+              code: 'DEADLINE_EXCEEDED',
+              traceId: mesh?.traceId
+            });
+          }
           emitProgress(2, 2, `Completed ${toolName}`);
           return {
             jsonrpc: '2.0',
@@ -514,12 +612,27 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
               structuredContent: outcome.actionResult
             }
           };
-        } catch (err) {
+        } catch (err: unknown) {
+          if (cancelSignal.aborted) {
+            return null;
+          }
+          if (deadlineSignal?.aborted) {
+            return makeToolError(requestId, 'Mesh deadline exceeded', {
+              code: 'DEADLINE_EXCEEDED',
+              traceId: mesh?.traceId
+            });
+          }
+          if (err instanceof Error && err.name === 'AbortError') {
+            return null;
+          }
           return {
             jsonrpc: '2.0',
             id: requestId,
             error: { code: -32603, message: err instanceof Error ? err.message : String(err) }
           };
+        } finally {
+          clearTimeout(deadlineTimer);
+          activeRequests.delete(key);
         }
       }
 
@@ -547,13 +660,25 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
           runChecks: action === 'pr_review',
           signal: effectiveSignal
         });
-        if (effectiveSignal.aborted) {
+        if (cancelSignal.aborted) {
           return null;
+        }
+        if (deadlineSignal?.aborted) {
+          return makeToolError(requestId, 'Mesh deadline exceeded', {
+            code: 'DEADLINE_EXCEEDED',
+            traceId: mesh?.traceId
+          });
         }
         emitProgress(1, 2, `Executing ${toolName}`);
         const result = executeHyperAction(snapshot, action, params);
-        if (effectiveSignal.aborted) {
+        if (cancelSignal.aborted) {
           return null;
+        }
+        if (deadlineSignal?.aborted) {
+          return makeToolError(requestId, 'Mesh deadline exceeded', {
+            code: 'DEADLINE_EXCEEDED',
+            traceId: mesh?.traceId
+          });
         }
 
         let isError = false;
@@ -581,7 +706,16 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
           }
         };
       } catch (err: unknown) {
-        if (effectiveSignal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        if (cancelSignal.aborted) {
+          return null;
+        }
+        if (deadlineSignal?.aborted) {
+          return makeToolError(requestId, 'Mesh deadline exceeded', {
+            code: 'DEADLINE_EXCEEDED',
+            traceId: mesh?.traceId
+          });
+        }
+        if (err instanceof Error && err.name === 'AbortError') {
           return null;
         }
         return {
@@ -590,6 +724,7 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
           error: { code: -32603, message: err instanceof Error ? err.message : String(err) }
         };
       } finally {
+        clearTimeout(deadlineTimer);
         activeRequests.delete(key);
       }
     }
