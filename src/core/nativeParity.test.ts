@@ -76,10 +76,28 @@ describe('hypergit phase2-rust / phase1-ts parity and fallback', () => {
     }
   });
 
-  it('produces identical diff, graph, and secret outputs between phase2-rust and phase1-ts', () => {
+  it('produces identical diff, graph, and secret outputs between phase2-rust and phase1-ts', (t) => {
+    const requireNative = process.env.HYPERGIT_REQUIRE_NATIVE === '1';
+    const hasNativeAddon = existsSync(nativeAddonPath);
+
+    if (!hasNativeAddon) {
+      if (requireNative) {
+        assert.fail(
+          `Native addon missing at ${nativeAddonPath}. Run "npm run build:native" before running native parity tests.`
+        );
+      }
+      t.skip(
+        `Native addon not built at ${nativeAddonPath}. Run "npm run build:native" or "npm run test:native" to verify phase2-rust parity.`
+      );
+      return;
+    }
+
     resetNativeEngineCache();
-    const expectedBackend = existsSync(nativeAddonPath) ? 'phase2-rust' : 'phase1-ts';
-    assert.equal(getEngineBackendId(), expectedBackend);
+    assert.equal(
+      getEngineBackendId(),
+      'phase2-rust',
+      `Expected phase2-rust backend when ${nativeAddonPath} is present, but loaded phase1-ts.`
+    );
 
     // 1. Diff parsing parity
     const parsedActive = parseUnifiedDiff(SAMPLE_DIFF);
