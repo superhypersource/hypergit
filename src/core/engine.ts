@@ -43,13 +43,29 @@ interface NativeHypergitAddon {
   shannonEntropy?: (input: string) => number;
 }
 
+export interface NativeLoadAttempt {
+  readonly path: string;
+  readonly existsOnDisk: boolean;
+  readonly error: string;
+}
+
+export interface NativeLoadDiagnostics {
+  readonly requestedBackend: string | null;
+  readonly nativePathEnv: string | null;
+  readonly attempts: readonly NativeLoadAttempt[];
+  readonly reason: string;
+}
+
 interface NodeProcessLike {
   versions?: { node?: string };
   env?: Record<string, string | undefined>;
   getBuiltinModule?: (id: string) => unknown;
+  stderr?: { write?: (chunk: string) => unknown };
 }
 
 let nativeAddonCache: NativeHypergitAddon | null | undefined = undefined;
+let lastNativeLoadDiagnostics: Readonly<NativeLoadDiagnostics> | null = null;
+let hasWarnedNativeLoadFailure = false;
 
 function getNodeProcess(): NodeProcessLike | undefined {
   return (globalThis as { process?: NodeProcessLike }).process;
@@ -57,61 +73,190 @@ function getNodeProcess(): NodeProcessLike | undefined {
 
 export function resetNativeEngineCache(): void {
   nativeAddonCache = undefined;
+  lastNativeLoadDiagnostics = null;
+  hasWarnedNativeLoadFailure = false;
+}
+
+export function getNativeLoadDiagnostics(): Readonly<NativeLoadDiagnostics> | null {
+  return lastNativeLoadDiagnostics;
+}
+
+function formatErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+function freezeDiagnostics(diagnostics: NativeLoadDiagnostics): Readonly<NativeLoadDiagnostics> {
+  const frozenAttempts = Object.freeze(diagnostics.attempts.map((a) => Object.freeze({ ...a })));
+  return Object.freeze({
+    ...diagnostics,
+    attempts: frozenAttempts
+  });
+}
+
+function formatNativeFailureSummary(diagnostics: NativeLoadDiagnostics): string {
+  if (diagnostics.attempts.length === 0) {
+    return diagnostics.reason;
+  }
+  const details = diagnostics.attempts
+    .map((a) => `  - ${a.path} (exists=${a.existsOnDisk}): ${a.error}`)
+    .join('\n');
+  return `${diagnostics.reason}\nAttempted paths:\n${details}`;
+}
+
+function emitOneTimeNativeWarning(
+  nodeProcess: NodeProcessLike | undefined,
+  diagnostics: NativeLoadDiagnostics
+): void {
+  if (hasWarnedNativeLoadFailure) {
+    return;
+  }
+  hasWarnedNativeLoadFailure = true;
+  const message = `[hypergit] Warning: Failed to load native phase2-rust addon; falling back to phase1-ts.\n${formatNativeFailureSummary(diagnostics)}\n`;
+  if (typeof nodeProcess?.stderr?.write === 'function') {
+    nodeProcess.stderr.write(message);
+  } else {
+    console.warn(message.trimEnd());
+  }
 }
 
 function loadNativeAddon(): NativeHypergitAddon | null {
+  const nodeProcess = getNodeProcess();
+  const requestedBackend = nodeProcess?.env?.HYPERGIT_BACKEND ?? null;
+  const nativePathEnv = nodeProcess?.env?.HYPERGIT_NATIVE_PATH || null;
+
   if (nativeAddonCache !== undefined) {
+    if (nativeAddonCache === null && requestedBackend === 'phase2-rust') {
+      const summary = lastNativeLoadDiagnostics
+        ? formatNativeFailureSummary(lastNativeLoadDiagnostics)
+        : 'Native addon is unavailable.';
+      throw new Error(`HYPERGIT_BACKEND=phase2-rust failed to load native addon: ${summary}`);
+    }
     return nativeAddonCache;
   }
 
-  const nodeProcess = getNodeProcess();
-  if (!nodeProcess?.versions?.node || typeof nodeProcess.getBuiltinModule !== 'function') {
+  if (requestedBackend === 'phase1-ts') {
     nativeAddonCache = null;
+    lastNativeLoadDiagnostics = null;
     return null;
   }
 
-  if (nodeProcess.env?.HYPERGIT_BACKEND === 'phase1-ts') {
+  const requireNative = requestedBackend === 'phase2-rust';
+
+  if (!nodeProcess?.versions?.node || typeof nodeProcess.getBuiltinModule !== 'function') {
+    const diagnostics = freezeDiagnostics({
+      requestedBackend,
+      nativePathEnv,
+      attempts: [],
+      reason: 'Native phase2-rust addon requires Node.js with process.getBuiltinModule support.'
+    });
+    lastNativeLoadDiagnostics = diagnostics;
     nativeAddonCache = null;
+    if (requireNative) {
+      throw new Error(
+        `HYPERGIT_BACKEND=phase2-rust failed to load native addon: ${formatNativeFailureSummary(diagnostics)}`
+      );
+    }
     return null;
   }
+
+  const attempts: NativeLoadAttempt[] = [];
+  let failureReason = 'Failed to load hypergit_core.node native addon.';
 
   try {
     const nodeModule = nodeProcess.getBuiltinModule('node:module') as
       | { createRequire?: (url: string) => (id: string) => unknown }
       | undefined;
+    const nodeFs = nodeProcess.getBuiltinModule('node:fs') as
+      | { existsSync?: (path: string) => boolean }
+      | undefined;
+    const nodePath = nodeProcess.getBuiltinModule('node:path') as
+      | { dirname?: (p: string) => string; isAbsolute?: (p: string) => boolean; resolve?: (...p: string[]) => string }
+      | undefined;
+    const nodeUrl = nodeProcess.getBuiltinModule('node:url') as
+      | { fileURLToPath?: (url: string) => string }
+      | undefined;
+
     const req = nodeModule?.createRequire?.(import.meta.url);
     if (!req) {
-      nativeAddonCache = null;
-      return null;
-    }
+      failureReason = 'node:module createRequire is unavailable in this runtime.';
+    } else {
+      const moduleDir =
+        nodePath?.dirname && nodeUrl?.fileURLToPath
+          ? nodePath.dirname(nodeUrl.fileURLToPath(import.meta.url))
+          : null;
 
-    const candidates: string[] = [];
-    if (nodeProcess.env?.HYPERGIT_NATIVE_PATH) {
-      candidates.push(nodeProcess.env.HYPERGIT_NATIVE_PATH);
-    }
-    candidates.push('../../rust/hypergit_core.node', '../../../rust/hypergit_core.node');
+      const rawCandidates = nativePathEnv
+        ? [nativePathEnv]
+        : ['../../rust/hypergit_core.node', '../../../rust/hypergit_core.node'];
 
-    for (const candidate of candidates) {
-      try {
-        const mod = req(candidate) as Partial<NativeHypergitAddon> | null;
-        if (
-          mod &&
-          typeof mod.parseUnifiedDiff === 'function' &&
-          typeof mod.assignLanes === 'function' &&
-          typeof mod.analyzeSecretRisk === 'function'
-        ) {
-          nativeAddonCache = mod as NativeHypergitAddon;
-          return nativeAddonCache;
+      for (const candidate of rawCandidates) {
+        const resolvedPath =
+          nativePathEnv && nodePath?.resolve
+            ? nodePath.isAbsolute?.(candidate)
+              ? candidate
+              : nodePath.resolve(candidate)
+            : moduleDir && nodePath?.resolve
+              ? nodePath.resolve(moduleDir, candidate)
+              : candidate;
+        const existsOnDisk =
+          typeof nodeFs?.existsSync === 'function' ? nodeFs.existsSync(resolvedPath) : false;
+
+        try {
+          const mod = req(nativePathEnv ? resolvedPath : candidate) as
+            | Partial<NativeHypergitAddon>
+            | null;
+          if (
+            mod &&
+            typeof mod.parseUnifiedDiff === 'function' &&
+            typeof mod.assignLanes === 'function' &&
+            typeof mod.analyzeSecretRisk === 'function'
+          ) {
+            nativeAddonCache = mod as NativeHypergitAddon;
+            lastNativeLoadDiagnostics = null;
+            return nativeAddonCache;
+          }
+          attempts.push({
+            path: resolvedPath,
+            existsOnDisk,
+            error:
+              'Loaded module is missing required native exports (parseUnifiedDiff, assignLanes, analyzeSecretRisk).'
+          });
+        } catch (error) {
+          attempts.push({
+            path: resolvedPath,
+            existsOnDisk,
+            error: formatErrorMessage(error)
+          });
         }
-      } catch {
-        // Try next candidate path.
       }
     }
-  } catch {
-    // Fall back silently to phase1-ts.
+  } catch (error) {
+    failureReason = `Unexpected error while initializing native addon loader: ${formatErrorMessage(error)}`;
   }
 
+  const diagnostics = freezeDiagnostics({
+    requestedBackend,
+    nativePathEnv,
+    attempts,
+    reason: failureReason
+  });
+  lastNativeLoadDiagnostics = diagnostics;
   nativeAddonCache = null;
+
+  if (requireNative) {
+    throw new Error(
+      `HYPERGIT_BACKEND=phase2-rust failed to load native addon: ${formatNativeFailureSummary(diagnostics)}`
+    );
+  }
+
+  const shouldWarn = Boolean(nativePathEnv) || attempts.some((a) => a.existsOnDisk);
+  if (shouldWarn) {
+    emitOneTimeNativeWarning(nodeProcess, diagnostics);
+  }
+
   return null;
 }
 
