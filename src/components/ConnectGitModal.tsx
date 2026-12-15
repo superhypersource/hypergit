@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   connectGitHubOrg,
   connectGitHubRepo,
@@ -31,6 +31,97 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+
+  // Track the last focused element outside the modal so focus can be restored on close.
+  useEffect(() => {
+    const handleFocusIn = (event: FocusEvent) => {
+      if (openRef.current) return;
+      const target = event.target as HTMLElement | null;
+      if (!target || target === document.body || target === document.documentElement) return;
+      if (panelRef.current?.contains(target)) return;
+      previouslyFocusedRef.current = target;
+    };
+    document.addEventListener('focusin', handleFocusIn);
+    return () => document.removeEventListener('focusin', handleFocusIn);
+  }, []);
+
+  // Move focus into the modal on open and restore focus to the trigger on close.
+  useEffect(() => {
+    if (!open) return;
+
+    if (
+      !previouslyFocusedRef.current &&
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body &&
+      document.activeElement !== document.documentElement
+    ) {
+      previouslyFocusedRef.current = document.activeElement;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (panelRef.current?.contains(document.activeElement)) return;
+      const firstFocusable = panelRef.current?.querySelector<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      firstFocusable?.focus();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timer);
+      const restoreTo = previouslyFocusedRef.current;
+      if (restoreTo && restoreTo.isConnected) {
+        restoreTo.focus?.();
+      }
+    };
+  }, [open]);
+
+  // Escape dismissal and Tab / Shift+Tab focus trapping.
+  useEffect(() => {
+    if (!open) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+
+      if (e.key !== 'Tab' || !panelRef.current) return;
+
+      const focusables = Array.from(
+        panelRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((el) => el.style.display !== 'none' && el.offsetParent !== null);
+
+      if (focusables.length === 0) return;
+
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+
+      if (!active || !panelRef.current.contains(active)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+        return;
+      }
+
+      if (e.shiftKey && active === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -139,7 +230,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="hg-palette" style={{ maxWidth: 560, padding: 16, gap: 12 }}>
+      <div ref={panelRef} className="hg-palette" style={{ maxWidth: 560, padding: 16, gap: 12 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <BranchIcon size={15} />
@@ -206,8 +297,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   borderRadius: 6,
                   background: 'var(--hg-bg-void)',
                   border: '1px solid var(--hg-border-default)',
-                  fontSize: 12.5,
-                  outline: 'none'
+                  fontSize: 12.5
                 }}
               />
               <button
@@ -296,8 +386,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                         borderRadius: 6,
                         background: 'var(--hg-bg-void)',
                         border: '1px solid var(--hg-border-default)',
-                        fontSize: 12,
-                        outline: 'none'
+                        fontSize: 12
                       }}
                     />
                     {ghToken && (
@@ -383,8 +472,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   borderRadius: 6,
                   background: 'var(--hg-bg-void)',
                   border: '1px solid var(--hg-border-default)',
-                  fontSize: 12.5,
-                  outline: 'none'
+                  fontSize: 12.5
                 }}
               />
               <button
@@ -417,8 +505,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   borderRadius: 6,
                   background: 'var(--hg-bg-void)',
                   border: '1px solid var(--hg-border-default)',
-                  fontSize: 12,
-                  outline: 'none'
+                  fontSize: 12
                 }}
               />
               {bridgeToken && (
