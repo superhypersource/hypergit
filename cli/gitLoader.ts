@@ -48,6 +48,8 @@ export interface LoadRepoSnapshotOptions {
   runChecks?: boolean;
   checkTimeoutMs?: number;
   maxDiffBytes?: number;
+  includeCommitPatches?: boolean;
+  includeCommits?: boolean;
   signal?: AbortSignal;
 }
 
@@ -1151,15 +1153,20 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
       ? 'master'
       : headBranch;
 
-  const needCommitPatches = hasHeadCommit && !options.stagedOnly && !options.base && !options.head;
+  const includeCommits = options.includeCommits ?? true;
+  const includeCommitPatches = options.includeCommitPatches ?? true;
+  const needCommitPatches =
+    hasHeadCommit && includeCommitPatches && !options.stagedOnly && !options.base && !options.head;
 
   if (options.rev && options.rev.startsWith('-')) {
     throw new DiffLoadError(`Invalid revision "${options.rev}": revisions must not start with "-"`);
   }
 
   const [logOut, batchedPatchesOut, stagedFiles, prRangeFiles, checkResults] = await Promise.all([
-    hasHeadCommit ? runGit(root, ['log', '-n', String(logLimit), `--format=${logFormat}`], signal) : Promise.resolve(''),
-    needCommitPatches
+    hasHeadCommit && includeCommits
+      ? runGit(root, ['log', '-n', String(logLimit), `--format=${logFormat}`], signal)
+      : Promise.resolve(''),
+    needCommitPatches && includeCommits
       ? runGitStreaming(
           root,
           ['log', '-n', '5', '-p', '--cc', '--unified=3', `--format=${COMMIT_PATCH_MARKER}%H`],
@@ -1305,7 +1312,9 @@ export function createSnapshotLoader(config: SnapshotLoaderOptions = {}): Snapsh
         return loader(options);
       }
 
-      const scopeSuffix = `\0${options.stagedOnly ? 'staged' : ''}\0${options.base ?? ''}\0${options.head ?? ''}\0${options.rev ?? ''}\0${options.limit ?? ''}\0${options.runChecks ? 'checks' : ''}`;
+      const includeCommitPatches = options.includeCommitPatches ?? true;
+      const includeCommits = options.includeCommits ?? true;
+      const scopeSuffix = `\0${options.stagedOnly ? 'staged' : ''}\0${options.base ?? ''}\0${options.head ?? ''}\0${options.rev ?? ''}\0${options.limit ?? ''}\0${options.runChecks ? 'checks' : ''}\0${includeCommitPatches ? 'patches' : 'nopatches'}\0${includeCommits ? 'commits' : 'nocommits'}`;
       const key = `${keyInfo.key}${scopeSuffix}`;
       const { repoRoot } = keyInfo;
       const now = Date.now();

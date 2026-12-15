@@ -1,8 +1,10 @@
 #!/usr/bin/env node
+import { basename, resolve } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { executeHyperAction } from '../src/core/engine.js';
+import { DEMO_REPOS } from '../src/core/demoRepo.js';
+import { executeHyperAction, executeSnippetSecretCheck } from '../src/core/engine.js';
 import type {
   ActionParams,
   BranchOperation,
@@ -465,6 +467,35 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
         snippet: typeof toolArgs.snippet === 'string' ? toolArgs.snippet : undefined
       };
 
+      if (action === 'secret_check' && typeof params.snippet === 'string' && params.snippet.length > 0) {
+        if (controller.signal.aborted) {
+          return null;
+        }
+        emitProgress(0, 2, `Executing ${toolName}`);
+        const repoFullName = demo
+          ? DEMO_REPOS[0].fullName
+          : `local/${basename(resolve(repoPath ?? process.cwd()))}`;
+        const result = executeSnippetSecretCheck(params.snippet, {
+          repoFullName,
+          stagedOnly: params.stagedOnly
+        });
+        if (controller.signal.aborted) {
+          return null;
+        }
+        const report = result.data as SecretScanReport;
+        const isError = report.passed === false;
+        emitProgress(2, 2, `Completed ${toolName}`);
+        return {
+          jsonrpc: '2.0',
+          id: requestId,
+          result: {
+            ...(isError ? { isError: true } : {}),
+            content: [{ type: 'text', text: result.tuiText }],
+            structuredContent: result
+          }
+        };
+      }
+
       emitProgress(0, 2, `Loading repository snapshot for ${toolName}`);
 
       try {
@@ -477,6 +508,8 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
           rev: params.rev,
           limit: params.limit,
           runChecks: action === 'pr_review',
+          includeCommitPatches: action !== 'inspect_repo' && action !== 'branch_graph',
+          includeCommits: action !== 'inspect_repo',
           signal: controller.signal
         });
         if (controller.signal.aborted) {

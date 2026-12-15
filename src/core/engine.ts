@@ -986,3 +986,24 @@ export function executeHyperAction(
     data
   };
 }
+
+export function executeSnippetSecretCheck(
+  snippet: string,
+  options?: { repoFullName?: string; stagedOnly?: boolean }
+): HyperActionResult {
+  const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const report = analyzeSecretRisk([], { rawSnippet: snippet });
+  const cliCommand = `hypergit secret-check${options?.stagedOnly ? ' --staged' : ''} --json`;
+  const mcpTool = 'hypergit_secret_check';
+  const repoFullName = options?.repoFullName ?? 'inline-snippet';
+  const end = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return {
+    action: 'secret_check',
+    repo: repoFullName,
+    cliCommand,
+    mcpTool,
+    executionMs: Math.max(1, Number((end - start).toFixed(2))),
+    tuiText: renderTuiOutput('secret_check', { fullName: repoFullName } as RepoSnapshot, report),
+    data: report
+  };
+}
