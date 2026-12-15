@@ -1,3 +1,6 @@
+@import '../design/shs-tokens.css';
+@import '../design/shs-hypergit.css';
+@import '../design/primitives.css';
 @import '../design/tokens.css';
 
 *,
