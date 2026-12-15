@@ -244,10 +244,16 @@ async function loadFreshSnapshot(
   repoPath: string | undefined,
   snapshotLoader?: SnapshotLoader
 ): Promise<RepoSnapshot> {
+  const loadOptions = {
+    repoPath,
+    demo: false,
+    includeCommitPatches: false,
+    includeCommits: false
+  };
   if (snapshotLoader) {
-    return snapshotLoader.load({ repoPath, demo: false });
+    return snapshotLoader.load(loadOptions);
   }
-  return loadRepoSnapshot({ repoPath, demo: false });
+  return loadRepoSnapshot(loadOptions);
 }
 
 export async function executeGitWriteAction(

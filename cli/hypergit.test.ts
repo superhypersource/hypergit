@@ -517,4 +517,143 @@ describe('hypergit bridge CORS allowlist and bearer token authentication', () =>
       rmSync(repoDir, { recursive: true, force: true });
     }
   });
+
+  it('allows write actions, inspect, and graph when recent commits exceed HYPERGIT_MAX_DIFF_BYTES', async () => {
+    const { executeGitWriteAction } = await import('./gitWriter.js');
+    const repoDir = createTempRepo();
+    const prevMaxDiff = process.env.HYPERGIT_MAX_DIFF_BYTES;
+    try {
+      const filler = 'export const data = "0123456789abcdef0123456789abcdef0123456789abcdef";\n';
+      const largeFile = filler.repeat(Math.ceil((320 * 1024) / filler.length));
+      writeFileSync(join(repoDir, 'large.ts'), largeFile);
+      git(repoDir, ['add', 'large.ts']);
+      git(repoDir, ['commit', '-m', 'large commit exceeding 256 KiB']);
+
+      const limitEnv = { HYPERGIT_MAX_DIFF_BYTES: String(262_144) };
+
+      // diff still fails closed with DiffLoadError
+      const diffRes = runCli(['diff', '--repo', repoDir, '--json'], limitEnv);
+      assert.equal(diffRes.status, 1);
+      assert.match(diffRes.stderr, /exceeded limit/i);
+
+      // inspect and graph succeed without DiffLoadError
+      const inspectRes = runCli(['inspect', '--repo', repoDir, '--json'], limitEnv);
+      assert.equal(inspectRes.status, 0, `inspect failed: ${inspectRes.stderr}`);
+      const inspectParsed = JSON.parse(inspectRes.stdout) as { data: { headBranch: string } };
+      assert.equal(inspectParsed.data.headBranch, 'main');
+
+      const graphRes = runCli(['graph', '--repo', repoDir, '--json'], limitEnv);
+      assert.equal(graphRes.status, 0, `graph failed: ${graphRes.stderr}`);
+      const graphParsed = JSON.parse(graphRes.stdout) as {
+        data: { nodes: Array<{ subject: string }> };
+      };
+      assert.equal(graphParsed.data.nodes[0].subject, 'large commit exceeding 256 KiB');
+
+      // executeGitWriteAction (stage, unstage, commit, branch) succeeds under 262,144 byte limit
+      process.env.HYPERGIT_MAX_DIFF_BYTES = String(262_144);
+      writeFileSync(join(repoDir, 'small.ts'), 'export const small = 1;\n');
+
+      const stageOutcome = await executeGitWriteAction('stage', { paths: ['small.ts'] }, { repoPath: repoDir });
+      assert.equal(stageOutcome.ok, true);
+
+      const unstageOutcome = await executeGitWriteAction('unstage', { paths: ['small.ts'] }, { repoPath: repoDir });
+      assert.equal(unstageOutcome.ok, true);
+
+      const restageOutcome = await executeGitWriteAction('stage', { paths: ['small.ts'] }, { repoPath: repoDir });
+      assert.equal(restageOutcome.ok, true);
+
+      const commitOutcome = await executeGitWriteAction(
+        'commit',
+        { message: 'small clean commit' },
+        { repoPath: repoDir }
+      );
+      assert.equal(commitOutcome.ok, true);
+
+      const branchOutcome = await executeGitWriteAction(
+        'branch',
+        { branchOperation: 'list' },
+        { repoPath: repoDir }
+      );
+      assert.equal(branchOutcome.ok, true);
+    } finally {
+      if (prevMaxDiff === undefined) {
+        delete process.env.HYPERGIT_MAX_DIFF_BYTES;
+      } else {
+        process.env.HYPERGIT_MAX_DIFF_BYTES = prevMaxDiff;
+      }
+      rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+
+  it('short-circuits POST /api/action secret_check with non-empty snippet without calling snapshotLoader.load', async () => {
+    const { createBridgeServer } = await import('./hypergit.js');
+    let loadCalls = 0;
+    const bridgeToken = 'test-token-1111';
+    const server = createBridgeServer({
+      repoPath: tmpdir(),
+      bridgeToken,
+      snapshotLoader: {
+        async load() {
+          loadCalls++;
+          throw new Error('snapshotLoader.load must not be called for inline snippet scans');
+        }
+      }
+    });
+
+    await new Promise<void>((resolvePromise) => {
+      server.listen(0, '127.0.0.1', () => resolvePromise());
+    });
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+
+    try {
+      const cleanResp = await fetch(`http://127.0.0.1:${port}/api/action`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${bridgeToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          action: 'secret_check',
+          params: { snippet: 'export const safeValue = 42;' }
+        })
+      });
+      assert.equal(cleanResp.status, 200);
+      const cleanBody = (await cleanResp.json()) as {
+        action: string;
+        mcpTool: string;
+        tuiText: string;
+        data: { passed: boolean; scannedFiles: number; findings: unknown[] };
+      };
+      assert.equal(cleanBody.action, 'secret_check');
+      assert.equal(cleanBody.mcpTool, 'hypergit_secret_check');
+      assert.equal(cleanBody.data.passed, true);
+      assert.equal(cleanBody.data.scannedFiles, 1);
+      assert.ok(cleanBody.tuiText.includes('HYPERGIT SECRET GATE :: PASS'));
+
+      const fakeToken = ['gho_', '9912AbCdEfGhIjKlMnOpQrSt'].join('');
+      const secretResp = await fetch(`http://127.0.0.1:${port}/api/action`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${bridgeToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          action: 'secret_check',
+          params: { snippet: `const token = "${fakeToken}";` }
+        })
+      });
+      assert.equal(secretResp.status, 200);
+      const secretBody = (await secretResp.json()) as {
+        tuiText: string;
+        data: { passed: boolean; criticalCount: number };
+      };
+      assert.equal(secretBody.data.passed, false);
+      assert.equal(secretBody.data.criticalCount, 1);
+      assert.ok(secretBody.tuiText.includes('HYPERGIT SECRET GATE :: BLOCKED'));
+      assert.equal(loadCalls, 0);
+    } finally {
+      await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));
+    }
+  });
 });
