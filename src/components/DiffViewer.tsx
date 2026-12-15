@@ -246,13 +246,14 @@ export function DiffViewer({
         ) : error ? (
           <div
             role="alert"
+            data-non-form-alert="true"
             style={{
               margin: 16,
               padding: '12px 14px',
               borderRadius: 6,
               background: 'var(--hg-rose-soft)',
-              border: '1px solid rgba(251, 113, 133, 0.35)',
-              color: '#fecdd3',
+              border: '1px solid var(--hg-rose)',
+              color: 'var(--hg-rose)',
               fontSize: 12.5,
               display: 'flex',
               alignItems: 'center',

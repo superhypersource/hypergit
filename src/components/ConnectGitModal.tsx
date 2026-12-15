@@ -11,6 +11,7 @@ import {
 } from '../core/gitBrowserConnector';
 import type { RepoSnapshot } from '../core/types';
 import { CopyCodeBlock } from './CopyCodeBlock';
+import { FieldError } from './form-a11y';
 import { BranchIcon } from './Icons';
 
 interface ConnectGitModalProps {
@@ -190,25 +191,25 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
             <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
               Connect to any GitHub organization (<span className="mono">https://github.com/superhypersource</span>) or repository (<span className="mono">owner/repo</span>) to inspect live branches, commit graph, diffs, PRs, and secrets.
             </div>
+            <label htmlFor="hg-github-target" className="hg-form-label">
+              GitHub Organization URL or owner/repo
+            </label>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
-                className="mono"
+                id="hg-github-target"
+                className="mono hg-form-control hg-form-input"
                 value={ghInput}
-                onChange={(e) => setGhInput(e.target.value)}
+                onChange={(e) => {
+                  setGhInput(e.target.value);
+                  if (error) setError(null);
+                }}
+                aria-invalid={error && tab === 'github' ? true : undefined}
+                aria-describedby={error && tab === 'github' ? 'hg-connect-error' : undefined}
                 placeholder="https://github.com/superhypersource or owner/repo"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') void handleGitHubConnect();
                 }}
-                style={{
-                  flex: 1,
-                  height: 34,
-                  padding: '0 10px',
-                  borderRadius: 6,
-                  background: 'var(--hg-bg-void)',
-                  border: '1px solid var(--hg-border-default)',
-                  fontSize: 12.5,
-                  outline: 'none'
-                }}
+                style={{ flex: 1 }}
               />
               <button
                 type="button"
@@ -330,6 +331,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
             <input
               ref={folderInputRef}
               type="file"
+              aria-label="Select local Git repository folder"
               style={{ display: 'none' }}
               {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
               onChange={(e) => void handleFallbackFiles(e.target.files)}
@@ -369,23 +371,19 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
             />
             <div style={{ display: 'flex', gap: 8 }}>
               <input
-                className="mono"
+                className="mono hg-form-control hg-form-input"
                 aria-label="Bridge URL"
+                aria-invalid={error && tab === 'bridge' ? true : undefined}
+                aria-describedby={error && tab === 'bridge' ? 'hg-connect-error' : undefined}
                 value={bridgeUrl}
-                onChange={(e) => setBridgeUrl(e.target.value)}
+                onChange={(e) => {
+                  setBridgeUrl(e.target.value);
+                  if (error) setError(null);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') void handleBridgeConnect();
                 }}
-                style={{
-                  flex: 1,
-                  height: 34,
-                  padding: '0 10px',
-                  borderRadius: 6,
-                  background: 'var(--hg-bg-void)',
-                  border: '1px solid var(--hg-border-default)',
-                  fontSize: 12.5,
-                  outline: 'none'
-                }}
+                style={{ flex: 1 }}
               />
               <button
                 type="button"
@@ -400,26 +398,22 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
             <div style={{ display: 'flex', gap: 8 }}>
               <input
                 type="password"
-                className="mono"
+                className="mono hg-form-control hg-form-input"
                 aria-label="Bridge Bearer Token"
+                aria-invalid={error && tab === 'bridge' ? true : undefined}
+                aria-describedby={error && tab === 'bridge' ? 'hg-connect-error' : undefined}
                 value={bridgeToken}
-                onChange={(e) => setBridgeToken(e.target.value)}
+                onChange={(e) => {
+                  setBridgeToken(e.target.value);
+                  if (error) setError(null);
+                }}
                 placeholder="Paste Bridge token printed on startup"
                 autoComplete="off"
                 spellCheck={false}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') void handleBridgeConnect();
                 }}
-                style={{
-                  flex: 1,
-                  height: 32,
-                  padding: '0 10px',
-                  borderRadius: 6,
-                  background: 'var(--hg-bg-void)',
-                  border: '1px solid var(--hg-border-default)',
-                  fontSize: 12,
-                  outline: 'none'
-                }}
+                style={{ flex: 1, height: 32, fontSize: 12 }}
               />
               {bridgeToken && (
                 <button
@@ -440,20 +434,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
           </div>
         )}
 
-        {error && (
-          <div
-            style={{
-              padding: '8px 10px',
-              borderRadius: 6,
-              background: 'var(--hg-rose-soft)',
-              border: '1px solid rgba(251, 113, 133, 0.35)',
-              color: '#fecdd3',
-              fontSize: 12
-            }}
-          >
-            {error}
-          </div>
-        )}
+        <FieldError id="hg-connect-error" message={error} />
       </div>
     </div>
   );

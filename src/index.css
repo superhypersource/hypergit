@@ -1304,3 +1304,80 @@ button {
     padding: 0 8px;
   }
 }
+
+/* Shared Form Accessibility Primitives (--hg-* tokens only) */
+.hg-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.hg-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.hg-form-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--hg-text-muted);
+}
+
+.hg-form-control {
+  background: var(--hg-bg-void);
+  color: var(--hg-text-primary);
+  border: 1px solid var(--hg-border-default);
+  border-radius: var(--hg-radius-sm);
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.hg-form-control:focus {
+  border-color: var(--hg-border-focus);
+  box-shadow: var(--hg-glow-cyan);
+}
+
+.hg-form-control-invalid,
+.hg-form-control[aria-invalid='true'] {
+  border-color: var(--hg-rose);
+}
+
+.hg-form-input {
+  height: 34px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.hg-form-textarea {
+  width: 100%;
+  padding: 8px 10px;
+  font-size: 12px;
+  resize: vertical;
+}
+
+.hg-form-hint {
+  font-size: 11px;
+  color: var(--hg-text-muted);
+  line-height: 1.45;
+}
+
+.hg-form-error {
+  padding: 6px 10px;
+  border-radius: var(--hg-radius-sm);
+  background: var(--hg-rose-soft);
+  border: 1px solid var(--hg-rose);
+  color: var(--hg-rose);
+  font-size: 12px;
+  line-height: 1.4;
+}
+

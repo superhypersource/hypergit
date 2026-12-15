@@ -6,6 +6,7 @@ import type {
   RepoSnapshot,
   SecretScanReport
 } from '../core/types';
+import { FormSelect, FormTextarea } from './form-a11y';
 import { PrIcon, ShieldIcon } from './Icons';
 
 interface PrReviewViewProps {
@@ -30,11 +31,16 @@ export function PrReviewView({
   const [comments, setComments] = useState<PrReviewComment[]>(repo.pr.comments);
   const [draftBody, setDraftBody] = useState('');
   const [draftFile, setDraftFile] = useState(headCommit.files[0]?.path ?? 'src/core/engine.ts');
+  const [draftError, setDraftError] = useState<string | null>(null);
   const [decision, setDecision] = useState<'pending' | 'approved'>('pending');
 
   const submitComment = () => {
     const body = draftBody.trim();
-    if (!body) return;
+    if (!body) {
+      setDraftError('Enter a review note or agent directive before posting.');
+      return;
+    }
+    setDraftError(null);
     setComments((prev) => [
       {
         id: `c-user-${Date.now()}`,
@@ -200,10 +206,11 @@ export function PrReviewView({
               Agent &amp; Reviewer Thread ({comments.length})
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
-              <select
+              <FormSelect
+                id="hg-pr-review-file"
+                label="Target file"
                 value={draftFile}
                 onChange={(e) => setDraftFile(e.target.value)}
-                className="hg-repo-select"
                 style={{ maxWidth: '100%' }}
               >
                 {headCommit.files.map((f) => (
@@ -211,21 +218,18 @@ export function PrReviewView({
                     {f.path}
                   </option>
                 ))}
-              </select>
-              <textarea
+              </FormSelect>
+              <FormTextarea
+                id="hg-pr-review-note"
+                label="Review note"
                 rows={2}
                 placeholder="Add inline PR review note or agent directive…"
                 value={draftBody}
-                onChange={(e) => setDraftBody(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: 8,
-                  borderRadius: 5,
-                  background: 'var(--hg-bg-void)',
-                  border: '1px solid var(--hg-border-default)',
-                  fontSize: 12,
-                  resize: 'vertical'
+                onChange={(e) => {
+                  setDraftBody(e.target.value);
+                  if (draftError) setDraftError(null);
                 }}
+                error={draftError}
               />
               <button
                 type="button"
