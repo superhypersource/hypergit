@@ -169,7 +169,13 @@ export const BranchGraph = memo(function BranchGraph({
               }}
             >
               <div className="hg-graph-svg-cell" style={{ width: svgWidth }}>
-                <svg width={svgWidth} height={ROW_HEIGHT} viewBox={`0 0 ${svgWidth} ${ROW_HEIGHT}`}>
+                <svg
+                  width={svgWidth}
+                  height={ROW_HEIGHT}
+                  viewBox={`0 0 ${svgWidth} ${ROW_HEIGHT}`}
+                  aria-hidden="true"
+                  focusable="false"
+                >
                   {/* Active vertical rails passing through */}
                   {row.activeLanes.map((tipSha, laneIdx) => {
                     if (!tipSha) return null;
