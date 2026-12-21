@@ -8,6 +8,10 @@ interface TuiMirrorProps {
   repo: RepoSnapshot;
   selectedSha: string;
   onExitTui: () => void;
+  action?: HyperActionName;
+  onActionChange?: (action: HyperActionName) => void;
+  promptInput?: string;
+  onPromptInputChange?: (input: string) => void;
 }
 
 const TUI_TABS: { key: string; action: HyperActionName; cmd: string }[] = [
@@ -18,9 +22,21 @@ const TUI_TABS: { key: string; action: HyperActionName; cmd: string }[] = [
   { key: '5', action: 'secret_check', cmd: ':secret' }
 ];
 
-export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
-  const [action, setAction] = useState<HyperActionName>('branch_graph');
-  const [promptInput, setPromptInput] = useState('');
+export function TuiMirror({
+  repo,
+  selectedSha,
+  onExitTui,
+  action: controlledAction,
+  onActionChange,
+  promptInput: controlledPromptInput,
+  onPromptInputChange
+}: TuiMirrorProps) {
+  const [localAction, setLocalAction] = useState<HyperActionName>('branch_graph');
+  const [localPromptInput, setLocalPromptInput] = useState('');
+  const action = controlledAction ?? localAction;
+  const setAction = onActionChange ?? setLocalAction;
+  const promptInput = controlledPromptInput ?? localPromptInput;
+  const setPromptInput = onPromptInputChange ?? setLocalPromptInput;
   const [promptError, setPromptError] = useState<string | null>(null);
 
   const result = useMemo(
@@ -55,7 +71,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [setAction]);
 
   const runPrompt = (e: React.FormEvent) => {
     e.preventDefault();

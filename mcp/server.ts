@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+import { realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { delimiter, resolve, sep } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -16,6 +19,8 @@ import { executeGitWriteAction } from '../cli/gitWriter.js';
 import { createMcpLifecycle } from '../cli/lifecycle.js';
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
+export const DEFAULT_MAX_CONCURRENT_TOOL_CALLS = 4;
+export const DEFAULT_MAX_QUEUED_TOOL_CALLS = 32;
 
 export interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -34,6 +39,9 @@ export interface JsonRpcResponse {
 export interface StartMcpServerOptions {
   repoPath?: string;
   demo?: boolean;
+  allowedRoots?: string[];
+  maxConcurrentToolCalls?: number;
+  maxQueuedToolCalls?: number;
   snapshotLoader?: SnapshotLoader;
   input?: Readable;
   output?: Writable;
@@ -284,19 +292,192 @@ function validateWriteToolArgs(
 export interface McpServerDefaults {
   repoPath?: string;
   demo?: boolean;
+  allowedRoots?: string[];
+  maxConcurrentToolCalls?: number;
+  maxQueuedToolCalls?: number;
   snapshotLoader?: SnapshotLoader;
   sendNotification?: (msg: unknown) => void;
+}
+
+function resolvePositiveIntOption(
+  explicit: number | undefined,
+  envValue: string | undefined,
+  fallback: number,
+  allowZero = false
+): number {
+  const minVal = allowZero ? 0 : 1;
+  if (typeof explicit === 'number' && Number.isFinite(explicit) && explicit >= minVal) {
+    return Math.floor(explicit);
+  }
+  if (envValue !== undefined && envValue.trim().length > 0) {
+    const parsed = Number(envValue);
+    if (Number.isFinite(parsed) && parsed >= minVal) {
+      return Math.floor(parsed);
+    }
+  }
+  return fallback;
+}
+
+function resolveConfiguredRoots(defaults: McpServerDefaults): string[] {
+  if (defaults.allowedRoots && defaults.allowedRoots.length > 0) {
+    return defaults.allowedRoots.filter((r) => r.trim().length > 0);
+  }
+  const envRoots = process.env.HYPERGIT_MCP_ALLOWED_ROOTS;
+  if (envRoots && envRoots.trim().length > 0) {
+    const parsed = envRoots
+      .split(delimiter)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (parsed.length > 0) {
+      return parsed;
+    }
+  }
+  if (defaults.repoPath && defaults.repoPath.trim().length > 0) {
+    return [defaults.repoPath];
+  }
+  return [process.cwd(), tmpdir()];
+}
+
+function isPathWithinRoot(canonicalTarget: string, canonicalRoot: string): boolean {
+  if (canonicalTarget === canonicalRoot) return true;
+  const rootPrefix = canonicalRoot.endsWith(sep) ? canonicalRoot : `${canonicalRoot}${sep}`;
+  return canonicalTarget.startsWith(rootPrefix);
+}
+
+async function validateRepoPathAgainstRoots(
+  rawRepoPath: string,
+  configuredRoots: string[]
+): Promise<{ ok: true; resolvedPath: string } | { ok: false; message: string }> {
+  let canonicalTarget: string;
+  try {
+    canonicalTarget = await realpath(resolve(rawRepoPath));
+  } catch {
+    return {
+      ok: false,
+      message: `Invalid repoPath "${rawRepoPath}": path does not exist or cannot be resolved.`
+    };
+  }
+
+  const canonicalRoots: string[] = [];
+  for (const root of configuredRoots) {
+    try {
+      canonicalRoots.push(await realpath(resolve(root)));
+    } catch {
+      // Skip non-existent allowed roots
+    }
+  }
+
+  if (canonicalRoots.length === 0) {
+    return {
+      ok: false,
+      message: 'Forbidden repoPath: no valid allowed MCP roots are configured.'
+    };
+  }
+
+  for (const root of canonicalRoots) {
+    if (isPathWithinRoot(canonicalTarget, root)) {
+      return { ok: true, resolvedPath: canonicalTarget };
+    }
+  }
+
+  return {
+    ok: false,
+    message: `Forbidden repoPath "${rawRepoPath}": path resolves outside allowed MCP roots.`
+  };
+}
+
+interface QueuedToolCall {
+  key: string;
+  controller: AbortController;
+  grant: () => void;
+  reject: (err: Error) => void;
 }
 
 export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
   const snapshotLoader = defaults.snapshotLoader ?? createSnapshotLoader();
   const activeRequests = new Map<string, AbortController>();
+  const configuredRoots = resolveConfiguredRoots(defaults);
+  const maxConcurrentToolCalls = resolvePositiveIntOption(
+    defaults.maxConcurrentToolCalls,
+    process.env.HYPERGIT_MCP_MAX_CONCURRENCY,
+    DEFAULT_MAX_CONCURRENT_TOOL_CALLS
+  );
+  const maxQueuedToolCalls = resolvePositiveIntOption(
+    defaults.maxQueuedToolCalls,
+    process.env.HYPERGIT_MCP_MAX_QUEUE,
+    DEFAULT_MAX_QUEUED_TOOL_CALLS,
+    true
+  );
+  let inFlightToolCalls = 0;
+  const toolCallQueue: QueuedToolCall[] = [];
 
   function abortAll(reason = 'Transport closed'): void {
+    while (toolCallQueue.length > 0) {
+      const queued = toolCallQueue.shift()!;
+      queued.controller.abort(reason);
+      const err = new Error(reason);
+      err.name = 'AbortError';
+      queued.reject(err);
+    }
     for (const controller of activeRequests.values()) {
       controller.abort(reason);
     }
     activeRequests.clear();
+  }
+
+  function releaseToolSlot(): void {
+    while (toolCallQueue.length > 0) {
+      const next = toolCallQueue.shift()!;
+      if (!next.controller.signal.aborted) {
+        next.grant();
+        return;
+      }
+    }
+    inFlightToolCalls = Math.max(0, inFlightToolCalls - 1);
+  }
+
+  function acquireToolSlot(
+    key: string,
+    controller: AbortController
+  ): 'acquired' | 'overflow' | Promise<'acquired'> {
+    if (inFlightToolCalls < maxConcurrentToolCalls) {
+      inFlightToolCalls += 1;
+      return 'acquired';
+    }
+    if (toolCallQueue.length >= maxQueuedToolCalls) {
+      return 'overflow';
+    }
+    return new Promise<'acquired'>((resolveGrant, rejectGrant) => {
+      const entry: QueuedToolCall = {
+        key,
+        controller,
+        grant: () => {
+          controller.signal.removeEventListener('abort', onAbort);
+          resolveGrant('acquired');
+        },
+        reject: (err: Error) => {
+          controller.signal.removeEventListener('abort', onAbort);
+          rejectGrant(err);
+        }
+      };
+
+      const onAbort = () => {
+        const idx = toolCallQueue.indexOf(entry);
+        if (idx !== -1) {
+          toolCallQueue.splice(idx, 1);
+        }
+        const err = new Error(
+          typeof controller.signal.reason === 'string'
+            ? controller.signal.reason
+            : 'Request cancelled'
+        );
+        err.name = 'AbortError';
+        rejectGrant(err);
+      };
+
+      controller.signal.addEventListener('abort', onAbort, { once: true });
+      toolCallQueue.push(entry);
+    });
   }
 
   async function handleRequest(req: JsonRpcRequest): Promise<JsonRpcResponse | null> {
@@ -382,8 +563,29 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
         };
       }
 
-      const repoPath = typeof toolArgs.repoPath === 'string' ? toolArgs.repoPath : defaults.repoPath;
+      if (toolArgs.repoPath !== undefined && (typeof toolArgs.repoPath !== 'string' || !toolArgs.repoPath.trim())) {
+        return {
+          jsonrpc: '2.0',
+          id: requestId,
+          error: { code: -32602, message: 'Invalid "repoPath": expected a non-empty string.' }
+        };
+      }
+
+      const rawRepoPath = typeof toolArgs.repoPath === 'string' ? toolArgs.repoPath : defaults.repoPath;
       const demo = typeof toolArgs.demo === 'boolean' ? toolArgs.demo : Boolean(defaults.demo);
+
+      let repoPath = rawRepoPath;
+      if (!demo && rawRepoPath !== undefined) {
+        const validatedPath = await validateRepoPathAgainstRoots(rawRepoPath, configuredRoots);
+        if (!validatedPath.ok) {
+          return {
+            jsonrpc: '2.0',
+            id: requestId,
+            error: { code: -32602, message: validatedPath.message }
+          };
+        }
+        repoPath = validatedPath.resolvedPath;
+      }
 
       const meta =
         typeof req.params?._meta === 'object' &&
@@ -401,6 +603,35 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
       const controller = new AbortController();
       activeRequests.set(key, controller);
 
+      const slotOutcome = acquireToolSlot(key, controller);
+      if (slotOutcome === 'overflow') {
+        activeRequests.delete(key);
+        return {
+          jsonrpc: '2.0',
+          id: requestId,
+          error: {
+            code: -32001,
+            message: `Server busy: tools/call concurrency (${maxConcurrentToolCalls}) and queue cap (${maxQueuedToolCalls}) exceeded.`
+          }
+        };
+      }
+
+      if (slotOutcome !== 'acquired') {
+        try {
+          await slotOutcome;
+        } catch (err: unknown) {
+          activeRequests.delete(key);
+          if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+            return null;
+          }
+          return {
+            jsonrpc: '2.0',
+            id: requestId,
+            error: { code: -32603, message: err instanceof Error ? err.message : String(err) }
+          };
+        }
+      }
+
       const emitProgress = (progress: number, total: number, message: string): void => {
         if (progressToken === undefined || controller.signal.aborted || !defaults.sendNotification) return;
         defaults.sendNotification({
@@ -415,21 +646,24 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
         });
       };
 
-      if (isWriteAction(action)) {
-        activeRequests.delete(key);
-        if (demo) {
-          return makeToolError(
-            requestId,
-            `Write tool "${toolName}" is not permitted while demo mode is active.`
-          );
+      try {
+        if (controller.signal.aborted) {
+          return null;
         }
 
-        const validated = validateWriteToolArgs(action, toolArgs);
-        if (!validated.ok) {
-          return makeToolError(requestId, validated.error);
-        }
+        if (isWriteAction(action)) {
+          if (demo) {
+            return makeToolError(
+              requestId,
+              `Write tool "${toolName}" is not permitted while demo mode is active.`
+            );
+          }
 
-        try {
+          const validated = validateWriteToolArgs(action, toolArgs);
+          if (!validated.ok) {
+            return makeToolError(requestId, validated.error);
+          }
+
           emitProgress(0, 2, `Executing ${toolName}`);
           const outcome = await executeGitWriteAction(action, validated.params, {
             repoPath,
@@ -446,28 +680,20 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
               structuredContent: outcome.actionResult
             }
           };
-        } catch (err) {
-          return {
-            jsonrpc: '2.0',
-            id: requestId,
-            error: { code: -32603, message: err instanceof Error ? err.message : String(err) }
-          };
         }
-      }
 
-      const params: ActionParams = {
-        rev: typeof toolArgs.rev === 'string' ? toolArgs.rev : undefined,
-        file: typeof toolArgs.file === 'string' ? toolArgs.file : undefined,
-        limit: typeof toolArgs.limit === 'number' ? toolArgs.limit : undefined,
-        base: typeof toolArgs.base === 'string' ? toolArgs.base : undefined,
-        head: typeof toolArgs.head === 'string' ? toolArgs.head : undefined,
-        stagedOnly: typeof toolArgs.stagedOnly === 'boolean' ? toolArgs.stagedOnly : undefined,
-        snippet: typeof toolArgs.snippet === 'string' ? toolArgs.snippet : undefined
-      };
+        const params: ActionParams = {
+          rev: typeof toolArgs.rev === 'string' ? toolArgs.rev : undefined,
+          file: typeof toolArgs.file === 'string' ? toolArgs.file : undefined,
+          limit: typeof toolArgs.limit === 'number' ? toolArgs.limit : undefined,
+          base: typeof toolArgs.base === 'string' ? toolArgs.base : undefined,
+          head: typeof toolArgs.head === 'string' ? toolArgs.head : undefined,
+          stagedOnly: typeof toolArgs.stagedOnly === 'boolean' ? toolArgs.stagedOnly : undefined,
+          snippet: typeof toolArgs.snippet === 'string' ? toolArgs.snippet : undefined
+        };
 
-      emitProgress(0, 2, `Loading repository snapshot for ${toolName}`);
+        emitProgress(0, 2, `Loading repository snapshot for ${toolName}`);
 
-      try {
         const snapshot = await snapshotLoader.load({
           repoPath,
           demo,
@@ -523,6 +749,7 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
         };
       } finally {
         activeRequests.delete(key);
+        releaseToolSlot();
       }
     }
 
@@ -622,5 +849,16 @@ if (isDirectEntry) {
   const demo = process.argv.includes('--demo');
   const repoIdx = process.argv.indexOf('--repo');
   const repoPath = repoIdx !== -1 ? process.argv[repoIdx + 1] : undefined;
-  startMcpServer({ demo, repoPath });
+  const allowedRoots: string[] = [];
+  for (let i = 0; i < process.argv.length; i++) {
+    if (process.argv[i] === '--allow-root' && i + 1 < process.argv.length) {
+      allowedRoots.push(process.argv[i + 1]);
+      i++;
+    }
+  }
+  startMcpServer({
+    demo,
+    repoPath,
+    ...(allowedRoots.length > 0 ? { allowedRoots } : {})
+  });
 }

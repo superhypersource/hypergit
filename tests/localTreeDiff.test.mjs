@@ -1,6 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { connectLocalGitFiles } from '../dist-cli/src/core/gitBrowserConnector.js';
+import {
+  connectLocalGitFiles,
+  readDirectoryPickerGitEntries
+} from '../dist-cli/src/core/gitBrowserConnector.js';
 import { SyntheticGitRepoBuilder, buildLargeUnchangedTreeFixture } from './helpers/gitFixture.mjs';
 
 describe('connectLocalGitFiles tree diffing', () => {
@@ -335,5 +338,143 @@ describe('connectLocalGitFiles tree diffing', () => {
       snapshot.commits[1].files.map((f) => ({ path: f.path, status: f.status })),
       [{ path: 'padded/x.ts', status: 'modified' }]
     );
+  });
+
+  it('terminates cyclic git tree objects without infinite recursion and enforces maxTreeDepth', async () => {
+    const repo = new SyntheticGitRepoBuilder();
+    const leafBlob = repo.writeBlob('export const safe = true;\n');
+
+    // Create an indirect 2-node tree cycle by overwriting a tree object entry with a cyclic pointer
+    // Tree A -> { 'file.ts': leafBlob, 'loop': treeB }
+    // Tree B -> { 'back': treeA }
+    // We can craft this by writing a placeholder SHA, then storing raw compressed tree bytes at that SHA's path.
+    const fakeShaA = 'a'.repeat(40);
+    const fakeShaB = 'b'.repeat(40);
+
+    const encodeTree = (entries) => {
+      const chunks = [];
+      for (const e of entries) {
+        chunks.push(Buffer.from(`${e.mode} ${e.name}\0`, 'utf8'));
+        chunks.push(Buffer.from(e.sha, 'hex'));
+      }
+      const body = Buffer.concat(chunks);
+      const raw = Buffer.concat([Buffer.from(`tree ${body.length}\0`, 'utf8'), body]);
+      return raw;
+    };
+
+    const { deflateSync } = await import('node:zlib');
+    repo.files.set(
+      `.git/objects/${fakeShaA.slice(0, 2)}/${fakeShaA.slice(2)}`,
+      new Uint8Array(
+        deflateSync(
+          encodeTree([
+            { mode: '100644', name: 'file.ts', sha: leafBlob },
+            { mode: '40000', name: 'loop', sha: fakeShaB }
+          ])
+        )
+      )
+    );
+    repo.files.set(
+      `.git/objects/${fakeShaB.slice(0, 2)}/${fakeShaB.slice(2)}`,
+      new Uint8Array(deflateSync(encodeTree([{ mode: '40000', name: 'back', sha: fakeShaA }])))
+    );
+
+    const cyclicCommit = repo.writeCommit({
+      tree: fakeShaA,
+      timestampSec: 1700000500,
+      message: 'Commit with cyclic tree'
+    });
+    repo.setHeadBranch('main', cyclicCommit);
+
+    const snapshot = await connectLocalGitFiles(repo.toLocalEntries().entries, 'cyclic-repo');
+    assert.equal(snapshot.commits.length, 1);
+    assert.deepEqual(
+      snapshot.commits[0].files.map((f) => f.path),
+      ['file.ts']
+    );
+
+    // Also verify maxTreeDepth caps deeply nested non-cyclic trees
+    const deepRepo = new SyntheticGitRepoBuilder();
+    const deepRoot = deepRepo.writeNestedTree({
+      'root.ts': 'root\n',
+      l1: {
+        l2: {
+          l3: {
+            l4: {
+              'deep.ts': 'deep\n'
+            }
+          }
+        }
+      }
+    });
+    const deepCommit = deepRepo.writeCommit({
+      tree: deepRoot,
+      timestampSec: 1700000600,
+      message: 'Deep tree'
+    });
+    deepRepo.setHeadBranch('main', deepCommit);
+
+    const shallowSnap = await connectLocalGitFiles(deepRepo.toLocalEntries().entries, 'deep-repo', {
+      maxTreeDepth: 2
+    });
+    assert.deepEqual(
+      shallowSnap.commits[0].files.map((f) => f.path),
+      ['root.ts']
+    );
+  });
+
+  it('caps readDirectoryPickerGitEntries by maxDepth and maxEntries', async () => {
+    const makeFileHandle = (content) => ({
+      kind: 'file',
+      async getFile() {
+        return {
+          async arrayBuffer() {
+            return new TextEncoder().encode(content).buffer;
+          }
+        };
+      }
+    });
+
+    const makeDirHandle = (children) => ({
+      kind: 'directory',
+      async getDirectoryHandle(name) {
+        const hit = children[name];
+        if (!hit || hit.kind !== 'directory') throw new Error('Not found');
+        return hit;
+      },
+      async *entries() {
+        for (const [name, handle] of Object.entries(children)) {
+          yield [name, handle];
+        }
+      }
+    });
+
+    const mockRoot = makeDirHandle({
+      '.git': makeDirHandle({
+        HEAD: makeFileHandle('ref: refs/heads/main\n'),
+        f1: makeFileHandle('1'),
+        f2: makeFileHandle('2'),
+        f3: makeFileHandle('3'),
+        d1: makeDirHandle({
+          a: makeFileHandle('a'),
+          d2: makeDirHandle({
+            b: makeFileHandle('b'),
+            d3: makeDirHandle({
+              c: makeFileHandle('c')
+            })
+          })
+        })
+      })
+    });
+
+    const cappedByEntries = await readDirectoryPickerGitEntries(mockRoot, { maxEntries: 3 });
+    assert.equal(cappedByEntries.length, 3);
+
+    const cappedByDepth = await readDirectoryPickerGitEntries(mockRoot, { maxDepth: 1 });
+    const paths = cappedByDepth.map((e) => e.path);
+    assert.ok(paths.includes('.git/HEAD'));
+    assert.ok(paths.includes('.git/d1/a'));
+    assert.ok(!paths.includes('.git/d1/d2/b'), 'depth > maxDepth must not be traversed');
+    assert.ok(!paths.includes('.git/d1/d2/d3/c'), 'depth > maxDepth must not be traversed');
   });
 });

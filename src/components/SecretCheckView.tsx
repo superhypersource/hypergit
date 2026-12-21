@@ -1,17 +1,27 @@
 import { useMemo, useState } from 'react';
 import { analyzeSecretRisk } from '../core/engine';
 import type { CommitNode } from '../core/types';
+import { DEFAULT_SECRET_PROBE_INPUT } from '../core/workbenchState';
 import { ShieldIcon } from './Icons';
 
 interface SecretCheckViewProps {
   commit: CommitNode;
   onRunCliSecretCheck: () => void;
+  probeInput?: string;
+  onProbeInputChange?: (value: string) => void;
+  onOpenFileInDiff?: (filePath: string) => void;
 }
 
-export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckViewProps) {
-  const [probeInput, setProbeInput] = useState(
-    'const HYPERGIT_ENV = process.env.HYPERGIT_TOKEN;\n// Paste a config line or key snippet here to test Shannon entropy + rule matching.'
-  );
+export function SecretCheckView({
+  commit,
+  onRunCliSecretCheck,
+  probeInput: controlledProbeInput,
+  onProbeInputChange,
+  onOpenFileInDiff
+}: SecretCheckViewProps) {
+  const [localProbeInput, setLocalProbeInput] = useState(DEFAULT_SECRET_PROBE_INPUT);
+  const probeInput = controlledProbeInput ?? localProbeInput;
+  const setProbeInput = onProbeInputChange ?? setLocalProbeInput;
 
   const commitReport = useMemo(
     () => analyzeSecretRisk(commit.files, { commitSha: commit.shortSha }),
@@ -122,7 +132,22 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
                       </span>
                     </div>
                     <div className="mono" style={{ fontSize: 11.5, marginTop: 6 }}>
-                      {f.file}:{f.line} → <span style={{ color: 'var(--hg-cyan)' }}>{f.redactedPreview}</span>
+                      {onOpenFileInDiff ? (
+                        <button
+                          type="button"
+                          className="mono hg-file-link"
+                          style={{ fontSize: 11.5 }}
+                          onClick={() => onOpenFileInDiff(f.file)}
+                          title={`Open ${f.file} in Diff Viewer`}
+                        >
+                          {f.file}:{f.line}
+                        </button>
+                      ) : (
+                        <span>
+                          {f.file}:{f.line}
+                        </span>
+                      )}{' '}
+                      → <span style={{ color: 'var(--hg-cyan)' }}>{f.redactedPreview}</span>
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--hg-text-secondary)', marginTop: 6 }}>
                       Remediation: {f.remediation}

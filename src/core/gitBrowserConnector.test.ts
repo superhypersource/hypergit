@@ -368,4 +368,51 @@ describe('connectLocalBridge authentication', () => {
       /HTTP 403.*--allow-origin/i
     );
   });
+
+  it('aborts stalled connectLocalBridge and fetchJson requests via AbortSignal.timeout', async () => {
+    const stalledFetch: typeof fetch = (_input, init) =>
+      new Promise((_resolve, reject) => {
+        const signal = init?.signal;
+        if (!signal) {
+          reject(new Error('Expected AbortSignal to be passed to fetch'));
+          return;
+        }
+        if (signal.aborted) {
+          reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+          return;
+        }
+        // Keep the Node event loop alive like an open TCP socket until AbortSignal.timeout fires
+        const keepAlive = setTimeout(() => {}, 2000);
+        signal.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(keepAlive);
+            reject(signal.reason ?? new DOMException('Timed out', 'TimeoutError'));
+          },
+          { once: true }
+        );
+      });
+
+    globalThis.fetch = stalledFetch;
+
+    const bridgeStart = Date.now();
+    await assert.rejects(() => connectLocalBridge('http://127.0.0.1:7420', 'tok', { timeoutMs: 50 }));
+    assert.ok(Date.now() - bridgeStart < 1500, 'connectLocalBridge should abort promptly on timeout');
+
+    const prevEnv = process.env.HYPERGIT_HTTP_TIMEOUT_MS;
+    process.env.HYPERGIT_HTTP_TIMEOUT_MS = '50';
+    clearGitHubCache();
+    try {
+      const ghStart = Date.now();
+      await assert.rejects(() => connectGitHubRepo('superhypersource/stalled-repo'));
+      assert.ok(Date.now() - ghStart < 1500, 'fetchJson should abort promptly on timeout');
+    } finally {
+      if (prevEnv === undefined) {
+        delete process.env.HYPERGIT_HTTP_TIMEOUT_MS;
+      } else {
+        process.env.HYPERGIT_HTTP_TIMEOUT_MS = prevEnv;
+      }
+      clearGitHubCache();
+    }
+  });
 });

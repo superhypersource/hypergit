@@ -1,8 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEMO_REPOS } from './core/demoRepo';
 import { analyzeSecretRisk, evaluatePrReview } from './core/engine';
 import { connectGitHubRepo, fetchGitHubCommitDetail } from './core/gitBrowserConnector';
 import type { CommitNode, HyperActionName, RepoSnapshot } from './core/types';
+import {
+  createDefaultRepoViewState,
+  parseWorkbenchSearch,
+  serializeWorkbenchSearch,
+  type DiffMode,
+  type PrimaryView,
+  type RepoViewState
+} from './core/workbenchState';
 import { BranchGraph } from './components/BranchGraph';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
 import { ConnectGitModal } from './components/ConnectGitModal';
@@ -20,8 +28,6 @@ import { McpConsoleView } from './components/McpConsoleView';
 import { PrReviewView } from './components/PrReviewView';
 import { SecretCheckView } from './components/SecretCheckView';
 import { TuiMirror } from './components/TuiMirror';
-
-type PrimaryView = 'workbench' | 'pr' | 'secrets' | 'mcp';
 
 const EMPTY_COMMIT_PLACEHOLDER: CommitNode = {
   sha: '',
@@ -41,30 +47,113 @@ const EMPTY_COMMIT_PLACEHOLDER: CommitNode = {
 };
 
 export function App() {
+  const initialUrlState = useMemo(
+    () =>
+      parseWorkbenchSearch(
+        typeof window !== 'undefined' ? window.location.search : '',
+        DEMO_REPOS
+      ),
+    []
+  );
+
   const [customRepos, setCustomRepos] = useState<RepoSnapshot[]>([]);
   const allRepos = useMemo(() => [...customRepos, ...DEMO_REPOS], [customRepos]);
-  const [repoId, setRepoId] = useState(DEMO_REPOS[0].id);
+  const [repoId, setRepoId] = useState(initialUrlState.repoId);
   const repo = useMemo(
     () => allRepos.find((r) => r.id === repoId) ?? allRepos[0],
     [allRepos, repoId]
   );
 
-  const [selectedSha, setSelectedSha] = useState(() => repo.commits[0]?.sha ?? '');
-  const [selectedFile, setSelectedFile] = useState<string | null>(null);
-  const [view, setView] = useState<PrimaryView>('workbench');
+  const [selectedSha, setSelectedSha] = useState(initialUrlState.selectedSha);
+  const [selectedFile, setSelectedFile] = useState<string | null>(initialUrlState.selectedFile);
+  const [view, setView] = useState<PrimaryView>(initialUrlState.view);
   const [mobilePane, setMobilePane] = useState<'graph' | 'diff'>('graph');
-  const [diffMode, setDiffMode] = useState<'split' | 'unified'>('split');
-  const [tuiMode, setTuiMode] = useState(false);
+  const [diffMode, setDiffMode] = useState<DiffMode>(initialUrlState.diffMode);
+  const [tuiMode, setTuiMode] = useState(initialUrlState.tuiMode);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [mcpAction, setMcpAction] = useState<HyperActionName>('inspect_repo');
-  const [secretRemediated, setSecretRemediated] = useState(false);
+  const [mcpAction, setMcpAction] = useState<HyperActionName>(initialUrlState.mcpAction);
+  const [repoViewStates, setRepoViewStates] = useState<Record<string, RepoViewState>>({});
   const [hydratingRepoId, setHydratingRepoId] = useState<string | null>(null);
   const [loadingCommitKey, setLoadingCommitKey] = useState<string | null>(null);
   const [hydrationError, setHydrationError] = useState<{ key: string; message: string } | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [ghToken, setGhToken] = useState<string | undefined>(undefined);
+
+  const didInitUrlRef = useRef(false);
+  const isPoppingHistoryRef = useRef(false);
+
+  const activeRepoViewState = useMemo(
+    () => repoViewStates[repo.id] ?? createDefaultRepoViewState(repo),
+    [repo, repoViewStates]
+  );
+
+  const updateActiveRepoViewState = useCallback(
+    (updater: (prev: RepoViewState) => RepoViewState) => {
+      setRepoViewStates((prevMap) => {
+        const current = prevMap[repo.id] ?? createDefaultRepoViewState(repo);
+        return {
+          ...prevMap,
+          [repo.id]: updater(current)
+        };
+      });
+    },
+    [repo]
+  );
+
+  const secretRemediated = activeRepoViewState.secretRemediated;
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = parseWorkbenchSearch(window.location.search, allRepos);
+      isPoppingHistoryRef.current = true;
+      setRepoId(next.repoId);
+      setView(next.view);
+      setTuiMode(next.tuiMode);
+      setSelectedSha(next.selectedSha);
+      setSelectedFile(next.selectedFile);
+      setDiffMode(next.diffMode);
+      setMcpAction(next.mcpAction);
+      setHydrationError(null);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [allRepos]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const nextSearch = serializeWorkbenchSearch(
+      {
+        repoId: repo.id,
+        view,
+        tuiMode,
+        selectedSha,
+        selectedFile,
+        diffMode,
+        mcpAction
+      },
+      allRepos
+    );
+    const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
+    if (!didInitUrlRef.current) {
+      didInitUrlRef.current = true;
+      if (window.location.search !== nextSearch) {
+        window.history.replaceState(null, '', nextUrl);
+      }
+      return;
+    }
+    if (isPoppingHistoryRef.current) {
+      isPoppingHistoryRef.current = false;
+      if (window.location.search !== nextSearch) {
+        window.history.replaceState(null, '', nextUrl);
+      }
+      return;
+    }
+    if (window.location.search !== nextSearch) {
+      window.history.pushState(null, '', nextUrl);
+    }
+  }, [allRepos, diffMode, mcpAction, repo.id, selectedFile, selectedSha, tuiMode, view]);
 
   const handleSelectRepo = useCallback(
     (nextId: string) => {
@@ -72,7 +161,6 @@ export function App() {
       setRepoId(found.id);
       setSelectedSha(found.commits[0]?.sha ?? '');
       setSelectedFile(null);
-      setSecretRemediated(false);
       setHydrationError(null);
     },
     [allRepos]
@@ -89,7 +177,6 @@ export function App() {
     setRepoId(primary.id);
     setSelectedSha(primary.commits[0]?.sha ?? '');
     setSelectedFile(null);
-    setSecretRemediated(false);
     setHydratingRepoId(null);
     setLoadingCommitKey(null);
     setHydrationError(null);
@@ -282,6 +369,27 @@ export function App() {
     setHydrationError(null);
     setMobilePane('diff');
   }, []);
+
+  const handleOpenFileInDiff = useCallback(
+    (filePath: string, commitSha?: string) => {
+      if (commitSha) {
+        setSelectedSha(commitSha);
+      }
+      setSelectedFile(filePath);
+      setTuiMode(false);
+      setView('workbench');
+      setMobilePane('diff');
+      setHydrationError(null);
+      updateActiveRepoViewState((prev) => {
+        const q = prev.diffFilterQuery.trim().toLowerCase();
+        if (q && !filePath.toLowerCase().includes(q)) {
+          return { ...prev, diffFilterQuery: '' };
+        }
+        return prev;
+      });
+    },
+    [updateActiveRepoViewState]
+  );
 
   const handleRunCliGraph = useCallback(() => {
     openActionInMcp('branch_graph');
@@ -751,6 +859,14 @@ export function App() {
             repo={repo}
             selectedSha={effectiveSelectedCommit.sha}
             onExitTui={() => setTuiMode(false)}
+            action={activeRepoViewState.tuiAction}
+            onActionChange={(nextAction) =>
+              updateActiveRepoViewState((prev) => ({ ...prev, tuiAction: nextAction }))
+            }
+            promptInput={activeRepoViewState.tuiPromptInput}
+            onPromptInputChange={(nextPrompt) =>
+              updateActiveRepoViewState((prev) => ({ ...prev, tuiPromptInput: nextPrompt }))
+            }
           />
         ) : view === 'workbench' ? (
           <div className="hg-cockpit">
@@ -805,23 +921,45 @@ export function App() {
                 }
                 error={activeDiffError}
                 onRetry={handleRetryHydration}
+                filterQuery={activeRepoViewState.diffFilterQuery}
+                onFilterQueryChange={(query) =>
+                  updateActiveRepoViewState((prev) => ({ ...prev, diffFilterQuery: query }))
+                }
               />
             </div>
           </div>
         ) : view === 'pr' ? (
           <PrReviewView
+            key={repo.id}
             repo={repo}
             headCommit={headCommit}
             secretReport={headSecretReport}
             report={prReviewReport}
             secretRemediated={secretRemediated}
-            onToggleSecretRemediation={() => setSecretRemediated((v) => !v)}
+            onToggleSecretRemediation={() =>
+              updateActiveRepoViewState((prev) => ({
+                ...prev,
+                secretRemediated: !prev.secretRemediated
+              }))
+            }
             onRunCliPrReview={() => openActionInMcp('pr_review')}
+            state={activeRepoViewState.pr}
+            onStateChange={(updater) =>
+              updateActiveRepoViewState((prev) => ({ ...prev, pr: updater(prev.pr) }))
+            }
+            onOpenFileInDiff={(filePath) => handleOpenFileInDiff(filePath, headCommit.sha)}
           />
         ) : view === 'secrets' ? (
           <SecretCheckView
             commit={effectiveSelectedCommit}
             onRunCliSecretCheck={() => openActionInMcp('secret_check')}
+            probeInput={activeRepoViewState.secretProbeInput}
+            onProbeInputChange={(nextProbe) =>
+              updateActiveRepoViewState((prev) => ({ ...prev, secretProbeInput: nextProbe }))
+            }
+            onOpenFileInDiff={(filePath) =>
+              handleOpenFileInDiff(filePath, effectiveSelectedCommit.sha)
+            }
           />
         ) : (
           <McpConsoleView
@@ -829,6 +967,14 @@ export function App() {
             selectedAction={mcpAction}
             onSelectAction={setMcpAction}
             selectedSha={effectiveSelectedCommit.sha}
+            outputTab={activeRepoViewState.mcpOutputTab}
+            onOutputTabChange={(nextTab) =>
+              updateActiveRepoViewState((prev) => ({ ...prev, mcpOutputTab: nextTab }))
+            }
+            agentTarget={activeRepoViewState.mcpAgentTarget}
+            onAgentTargetChange={(nextTarget) =>
+              updateActiveRepoViewState((prev) => ({ ...prev, mcpAgentTarget: nextTarget }))
+            }
           />
         )}
       </main>

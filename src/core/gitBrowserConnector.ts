@@ -747,13 +747,37 @@ function computeLineDiff(oldText: string, newText: string): {
   return { additions, deletions, hunks: [hunk] };
 }
 
+export const DEFAULT_MAX_TREE_DEPTH = 32;
+export const DEFAULT_MAX_GIT_DIR_DEPTH = 16;
+export const DEFAULT_MAX_GIT_DIR_ENTRIES = 10_000;
+
+export interface LocalGitWalkOptions {
+  maxTreeDepth?: number;
+}
+
+export interface ReadDirectoryPickerOptions {
+  maxDepth?: number;
+  maxEntries?: number;
+}
+
+export interface ConnectLocalBridgeOptions {
+  timeoutMs?: number;
+}
+
 /**
  * Connects directly to a local `.git` repository folder selected in the browser.
  */
 export async function connectLocalGitFiles(
   entries: LocalFileEntry[],
-  folderName: string
+  folderName: string,
+  options: LocalGitWalkOptions = {}
 ): Promise<RepoSnapshot> {
+  const maxTreeDepth =
+    options.maxTreeDepth !== undefined &&
+    Number.isFinite(options.maxTreeDepth) &&
+    options.maxTreeDepth >= 0
+      ? Math.floor(options.maxTreeDepth)
+      : DEFAULT_MAX_TREE_DEPTH;
   const byPath = new Map<string, LocalFileEntry>();
   for (const entry of entries) {
     const norm = entry.path.replace(/\\/g, '/');
@@ -885,55 +909,100 @@ export async function connectLocalGitFiles(
     oldTreeSha: string | undefined,
     prefix: string,
     out: ChangedTreeFile[],
-    limit = 8
+    limit = 8,
+    depth = 0,
+    activeNewShas: Set<string> = new Set(),
+    activeOldShas: Set<string> = new Set()
   ): Promise<void> => {
     if (out.length >= limit || newTreeSha === oldTreeSha) return;
+    if (depth >= maxTreeDepth) return;
+    if (
+      (newTreeSha && activeNewShas.has(newTreeSha)) ||
+      (oldTreeSha && activeOldShas.has(oldTreeSha))
+    ) {
+      return;
+    }
 
-    const [newItems, oldItems] = await Promise.all([
-      loadTreeEntries(newTreeSha),
-      loadTreeEntries(oldTreeSha)
-    ]);
+    if (newTreeSha) activeNewShas.add(newTreeSha);
+    if (oldTreeSha) activeOldShas.add(oldTreeSha);
 
-    const newByName = new Map<string, GitTreeItem>();
-    for (const item of newItems) newByName.set(item.name, item);
+    try {
+      const [newItems, oldItems] = await Promise.all([
+        loadTreeEntries(newTreeSha),
+        loadTreeEntries(oldTreeSha)
+      ]);
 
-    const oldByName = new Map<string, GitTreeItem>();
-    for (const item of oldItems) oldByName.set(item.name, item);
+      const newByName = new Map<string, GitTreeItem>();
+      for (const item of newItems) newByName.set(item.name, item);
 
-    const names = new Set<string>([...newByName.keys(), ...oldByName.keys()]);
-    for (const name of names) {
-      if (out.length >= limit) return;
-      const newItem = newByName.get(name);
-      const oldItem = oldByName.get(name);
-      const newIsTree = newItem ? isTreeMode(newItem.mode) : false;
-      const oldIsTree = oldItem ? isTreeMode(oldItem.mode) : false;
+      const oldByName = new Map<string, GitTreeItem>();
+      for (const item of oldItems) oldByName.set(item.name, item);
 
-      if (newItem && oldItem && newItem.sha === oldItem.sha && newIsTree === oldIsTree) {
-        continue;
-      }
+      const names = new Set<string>([...newByName.keys(), ...oldByName.keys()]);
+      for (const name of names) {
+        if (out.length >= limit) return;
+        const newItem = newByName.get(name);
+        const oldItem = oldByName.get(name);
+        const newIsTree = newItem ? isTreeMode(newItem.mode) : false;
+        const oldIsTree = oldItem ? isTreeMode(oldItem.mode) : false;
 
-      const fullPath = prefix ? `${prefix}/${name}` : name;
-      if (newIsTree && oldIsTree) {
-        await diffTrees(newItem!.sha, oldItem!.sha, fullPath, out, limit);
-      } else if (newIsTree && !oldIsTree) {
-        if (oldItem) {
-          out.push({ path: fullPath, oldBlob: oldItem.sha });
-          if (out.length >= limit) return;
+        if (newItem && oldItem && newItem.sha === oldItem.sha && newIsTree === oldIsTree) {
+          continue;
         }
-        await diffTrees(newItem!.sha, undefined, fullPath, out, limit);
-      } else if (!newIsTree && oldIsTree) {
-        if (newItem) {
-          out.push({ path: fullPath, newBlob: newItem.sha });
-          if (out.length >= limit) return;
+
+        const fullPath = prefix ? `${prefix}/${name}` : name;
+        if (newIsTree && oldIsTree) {
+          await diffTrees(
+            newItem!.sha,
+            oldItem!.sha,
+            fullPath,
+            out,
+            limit,
+            depth + 1,
+            activeNewShas,
+            activeOldShas
+          );
+        } else if (newIsTree && !oldIsTree) {
+          if (oldItem) {
+            out.push({ path: fullPath, oldBlob: oldItem.sha });
+            if (out.length >= limit) return;
+          }
+          await diffTrees(
+            newItem!.sha,
+            undefined,
+            fullPath,
+            out,
+            limit,
+            depth + 1,
+            activeNewShas,
+            activeOldShas
+          );
+        } else if (!newIsTree && oldIsTree) {
+          if (newItem) {
+            out.push({ path: fullPath, newBlob: newItem.sha });
+            if (out.length >= limit) return;
+          }
+          await diffTrees(
+            undefined,
+            oldItem!.sha,
+            fullPath,
+            out,
+            limit,
+            depth + 1,
+            activeNewShas,
+            activeOldShas
+          );
+        } else {
+          out.push({
+            path: fullPath,
+            newBlob: newItem?.sha,
+            oldBlob: oldItem?.sha
+          });
         }
-        await diffTrees(undefined, oldItem!.sha, fullPath, out, limit);
-      } else {
-        out.push({
-          path: fullPath,
-          newBlob: newItem?.sha,
-          oldBlob: oldItem?.sha
-        });
       }
+    } finally {
+      if (newTreeSha) activeNewShas.delete(newTreeSha);
+      if (oldTreeSha) activeOldShas.delete(oldTreeSha);
     }
   };
 
@@ -1074,19 +1143,37 @@ export async function connectLocalGitFiles(
 }
 
 export async function readDirectoryPickerGitEntries(
-  dirHandle: FileSystemDirectoryHandle
+  dirHandle: FileSystemDirectoryHandle,
+  options: ReadDirectoryPickerOptions = {}
 ): Promise<LocalFileEntry[]> {
+  const maxDepth =
+    options.maxDepth !== undefined && Number.isFinite(options.maxDepth) && options.maxDepth >= 0
+      ? Math.floor(options.maxDepth)
+      : DEFAULT_MAX_GIT_DIR_DEPTH;
+  const maxEntries =
+    options.maxEntries !== undefined &&
+    Number.isFinite(options.maxEntries) &&
+    options.maxEntries >= 0
+      ? Math.floor(options.maxEntries)
+      : DEFAULT_MAX_GIT_DIR_ENTRIES;
+
   const out: LocalFileEntry[] = [];
   const gitHandle = await dirHandle.getDirectoryHandle('.git').catch(() => null);
   if (!gitHandle) {
     throw new Error('Selected folder does not contain a .git directory.');
   }
 
-  async function walk(handle: FileSystemDirectoryHandle, prefix: string): Promise<void> {
+  async function walk(
+    handle: FileSystemDirectoryHandle,
+    prefix: string,
+    depth: number
+  ): Promise<void> {
+    if (out.length >= maxEntries) return;
     const iter = (handle as unknown as {
       entries(): AsyncIterableIterator<[string, FileSystemHandle]>;
     }).entries();
     for await (const [name, child] of iter) {
+      if (out.length >= maxEntries) return;
       const nextPath = `${prefix}/${name}`;
       if (child.kind === 'file') {
         const fileHandle = child as FileSystemFileHandle;
@@ -1099,18 +1186,20 @@ export async function readDirectoryPickerGitEntries(
         });
       } else if (child.kind === 'directory') {
         if (name === 'pack' && prefix.endsWith('objects')) continue;
-        await walk(child as FileSystemDirectoryHandle, nextPath);
+        if (depth >= maxDepth) continue;
+        await walk(child as FileSystemDirectoryHandle, nextPath, depth + 1);
       }
     }
   }
 
-  await walk(gitHandle, '.git');
+  await walk(gitHandle, '.git', 0);
   return out;
 }
 
 export async function connectLocalBridge(
   bridgeUrl: string,
-  token?: string
+  token?: string,
+  options: ConnectLocalBridgeOptions = {}
 ): Promise<RepoSnapshot> {
   const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
   const trimmedToken = token?.trim();
@@ -1118,7 +1207,11 @@ export async function connectLocalBridge(
   if (trimmedToken) {
     headers.Authorization = `Bearer ${trimmedToken}`;
   }
-  const res = await fetchWithResilience(`${cleanUrl}/api/snapshot`, { headers });
+  const res = await fetchWithResilience(
+    `${cleanUrl}/api/snapshot`,
+    { headers },
+    options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}
+  );
   if (!res.ok) {
     if (res.status === 401) {
       throw new Error('Unauthorized (HTTP 401): paste the bridge bearer token printed by hypergit bridge.');

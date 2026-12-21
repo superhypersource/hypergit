@@ -1,6 +1,11 @@
 import { useMemo, useState } from 'react';
 import { executeHyperAction } from '../core/engine';
 import type { HyperActionName, RepoSnapshot } from '../core/types';
+import {
+  buildMcpToolCallPayload,
+  type AgentTarget,
+  type McpOutputTab
+} from '../core/workbenchState';
 import { CopyCodeBlock, formatCliCommand } from './CopyCodeBlock';
 import { McpIcon } from './Icons';
 
@@ -9,6 +14,10 @@ interface McpConsoleViewProps {
   selectedAction: HyperActionName;
   onSelectAction: (action: HyperActionName) => void;
   selectedSha: string;
+  outputTab?: McpOutputTab;
+  onOutputTabChange?: (tab: McpOutputTab) => void;
+  agentTarget?: AgentTarget;
+  onAgentTargetChange?: (target: AgentTarget) => void;
 }
 
 const ACTION_CATALOG: { id: HyperActionName; cli: string; mcp: string; desc: string }[] = [
@@ -48,10 +57,18 @@ export function McpConsoleView({
   repo,
   selectedAction,
   onSelectAction,
-  selectedSha
+  selectedSha,
+  outputTab: controlledOutputTab,
+  onOutputTabChange,
+  agentTarget: controlledAgentTarget,
+  onAgentTargetChange
 }: McpConsoleViewProps) {
-  const [outputTab, setOutputTab] = useState<'tui' | 'mcp' | 'agents'>('mcp');
-  const [agentTarget, setAgentTarget] = useState<'opencode' | 'REA' | 'Gemini CLI'>('opencode');
+  const [localOutputTab, setLocalOutputTab] = useState<McpOutputTab>('mcp');
+  const [localAgentTarget, setLocalAgentTarget] = useState<AgentTarget>('opencode');
+  const outputTab = controlledOutputTab ?? localOutputTab;
+  const setOutputTab = onOutputTabChange ?? setLocalOutputTab;
+  const agentTarget = controlledAgentTarget ?? localAgentTarget;
+  const setAgentTarget = onAgentTargetChange ?? setLocalAgentTarget;
 
   const result = useMemo(
     () => executeHyperAction(repo, selectedAction, { rev: selectedSha.slice(0, 7) }),
@@ -61,22 +78,11 @@ export function McpConsoleView({
   const mcpRequestJson = useMemo(
     () =>
       JSON.stringify(
-        {
-          jsonrpc: '2.0',
-          id: 42,
-          method: 'tools/call',
-          params: {
-            name: result.mcpTool,
-            arguments:
-              selectedAction === 'visual_diff' || selectedAction === 'secret_check'
-                ? { rev: selectedSha.slice(0, 7), demo: true }
-                : { demo: true }
-          }
-        },
+        buildMcpToolCallPayload(repo, selectedAction, selectedSha, result.mcpTool),
         null,
         2
       ),
-    [result.mcpTool, selectedAction, selectedSha]
+    [repo, result.mcpTool, selectedAction, selectedSha]
   );
 
   const mcpResponseJson = useMemo(

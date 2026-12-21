@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import type {
   CommitNode,
   PrReviewComment,
@@ -6,6 +5,7 @@ import type {
   RepoSnapshot,
   SecretScanReport
 } from '../core/types';
+import type { PrReviewRepoState } from '../core/workbenchState';
 import { PrIcon, ShieldIcon } from './Icons';
 
 interface PrReviewViewProps {
@@ -16,6 +16,9 @@ interface PrReviewViewProps {
   secretRemediated: boolean;
   onToggleSecretRemediation: () => void;
   onRunCliPrReview: () => void;
+  state: PrReviewRepoState;
+  onStateChange: (updater: (prev: PrReviewRepoState) => PrReviewRepoState) => void;
+  onOpenFileInDiff?: (filePath: string) => void;
 }
 
 export function PrReviewView({
@@ -25,30 +28,35 @@ export function PrReviewView({
   report,
   secretRemediated,
   onToggleSecretRemediation,
-  onRunCliPrReview
+  onRunCliPrReview,
+  state,
+  onStateChange,
+  onOpenFileInDiff
 }: PrReviewViewProps) {
-  const [comments, setComments] = useState<PrReviewComment[]>(repo.pr.comments);
-  const [draftBody, setDraftBody] = useState('');
-  const [draftFile, setDraftFile] = useState(headCommit.files[0]?.path ?? 'src/core/engine.ts');
-  const [decision, setDecision] = useState<'pending' | 'approved'>('pending');
+  const { comments, draftBody, draftFile, decision } = state;
+  const effectiveDraftFile =
+    headCommit.files.some((f) => f.path === draftFile)
+      ? draftFile
+      : (headCommit.files[0]?.path ?? draftFile);
 
   const submitComment = () => {
     const body = draftBody.trim();
     if (!body) return;
-    setComments((prev) => [
-      {
-        id: `c-user-${Date.now()}`,
-        author: 'reviewer',
-        role: 'human',
-        file: draftFile,
-        line: 1,
-        severity: 'note',
-        body,
-        timestamp: 'just now'
-      },
-      ...prev
-    ]);
-    setDraftBody('');
+    const nextComment: PrReviewComment = {
+      id: `c-user-${Date.now()}`,
+      author: 'reviewer',
+      role: 'human',
+      file: effectiveDraftFile,
+      line: 1,
+      severity: 'note',
+      body,
+      timestamp: 'just now'
+    };
+    onStateChange((prev) => ({
+      ...prev,
+      comments: [nextComment, ...prev.comments],
+      draftBody: ''
+    }));
   };
 
   const riskColor =
@@ -105,7 +113,7 @@ export function PrReviewView({
               className={`hg-pill-btn ${decision === 'approved' ? 'success' : ''}`}
               disabled={!report.mergeable}
               style={{ opacity: report.mergeable ? 1 : 0.45 }}
-              onClick={() => setDecision('approved')}
+              onClick={() => onStateChange((prev) => ({ ...prev, decision: 'approved' }))}
             >
               {decision === 'approved' ? 'Approved' : 'Approve Merge'}
             </button>
@@ -201,8 +209,11 @@ export function PrReviewView({
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
               <select
-                value={draftFile}
-                onChange={(e) => setDraftFile(e.target.value)}
+                value={effectiveDraftFile}
+                onChange={(e) => {
+                  const nextFile = e.target.value;
+                  onStateChange((prev) => ({ ...prev, draftFile: nextFile }));
+                }}
                 className="hg-repo-select"
                 style={{ maxWidth: '100%' }}
               >
@@ -216,7 +227,10 @@ export function PrReviewView({
                 rows={2}
                 placeholder="Add inline PR review note or agent directive…"
                 value={draftBody}
-                onChange={(e) => setDraftBody(e.target.value)}
+                onChange={(e) => {
+                  const nextBody = e.target.value;
+                  onStateChange((prev) => ({ ...prev, draftBody: nextBody }));
+                }}
                 style={{
                   width: '100%',
                   padding: 8,
@@ -262,8 +276,22 @@ export function PrReviewView({
                     </span>
                     <span>{c.timestamp}</span>
                   </div>
-                  <div className="mono" style={{ fontSize: 10.5, color: 'var(--hg-text-dim)', marginTop: 2 }}>
-                    {c.file}:{c.line}
+                  <div style={{ marginTop: 2 }}>
+                    {onOpenFileInDiff ? (
+                      <button
+                        type="button"
+                        className="mono hg-file-link"
+                        style={{ fontSize: 10.5 }}
+                        onClick={() => onOpenFileInDiff(c.file)}
+                        title={`Open ${c.file} in Diff Viewer`}
+                      >
+                        {c.file}:{c.line}
+                      </button>
+                    ) : (
+                      <span className="mono" style={{ fontSize: 10.5, color: 'var(--hg-text-dim)' }}>
+                        {c.file}:{c.line}
+                      </span>
+                    )}
                   </div>
                   <div style={{ marginTop: 4, fontSize: 12, color: 'var(--hg-text-primary)' }}>
                     {c.body}
