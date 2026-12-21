@@ -70,8 +70,17 @@ interface SnapshotCacheKey {
 
 interface CacheEntry {
   repoRoot: string;
+  statePrefix: string;
   snapshot: RepoSnapshot;
   expiresAt: number;
+}
+
+interface InFlightEntry {
+  repoRoot: string;
+  promise: Promise<RepoSnapshot>;
+  controller: AbortController;
+  waiters: number;
+  stale: boolean;
 }
 
 export function resolveMaxDiffBytes(explicit?: number): number {
@@ -1307,7 +1316,74 @@ export function createSnapshotLoader(config: SnapshotLoaderOptions = {}): Snapsh
   const loader = config.loader ?? loadRepoSnapshot;
 
   const cache = new Map<string, CacheEntry>();
-  const inFlight = new Map<string, Promise<RepoSnapshot>>();
+  const inFlight = new Map<string, InFlightEntry>();
+  let globalGeneration = 0;
+  const repoGenerations = new Map<string, number>();
+
+  const attachWaiter = (
+    entry: InFlightEntry,
+    key: string,
+    signal?: AbortSignal
+  ): Promise<RepoSnapshot> => {
+    entry.waiters += 1;
+    if (!signal) {
+      return entry.promise.finally(() => {
+        entry.waiters = Math.max(0, entry.waiters - 1);
+      });
+    }
+
+    return new Promise<RepoSnapshot>((resolvePromise, rejectPromise) => {
+      let settled = false;
+
+      const releaseWaiter = (abortIfEmpty: boolean) => {
+        entry.waiters = Math.max(0, entry.waiters - 1);
+        if (abortIfEmpty && entry.waiters === 0) {
+          if (inFlight.get(key) === entry) {
+            inFlight.delete(key);
+          }
+          if (!entry.controller.signal.aborted) {
+            entry.controller.abort(signal.reason);
+          }
+        }
+      };
+
+      const cleanup = () => {
+        signal.removeEventListener('abort', onAbort);
+      };
+
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        releaseWaiter(true);
+        rejectPromise(createAbortError(signal));
+      };
+
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+
+      signal.addEventListener('abort', onAbort, { once: true });
+
+      entry.promise.then(
+        (snapshot) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          releaseWaiter(false);
+          resolvePromise(snapshot);
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          releaseWaiter(false);
+          rejectPromise(err);
+        }
+      );
+    });
+  };
 
   return {
     async load(options: LoadRepoSnapshotOptions): Promise<RepoSnapshot> {
@@ -1316,17 +1392,16 @@ export function createSnapshotLoader(config: SnapshotLoaderOptions = {}): Snapsh
         return DEMO_REPOS[0];
       }
 
-      if (options.signal) {
-        return loader(options);
-      }
-
+      const startGlobalGen = globalGeneration;
       const keyInfo = await computeSnapshotCacheKey(options.repoPath);
+      throwIfAborted(options.signal);
       if (!keyInfo) {
         return loader(options);
       }
 
       const scopeSuffix = `\0${options.stagedOnly ? 'staged' : ''}\0${options.base ?? ''}\0${options.head ?? ''}\0${options.rev ?? ''}\0${options.limit ?? ''}\0${options.runChecks ? 'checks' : ''}`;
-      const key = `${keyInfo.key}${scopeSuffix}`;
+      const statePrefix = keyInfo.key;
+      const key = `${statePrefix}${scopeSuffix}`;
       const { repoRoot } = keyInfo;
       const now = Date.now();
       const cached = cache.get(key);
@@ -1342,63 +1417,111 @@ export function createSnapshotLoader(config: SnapshotLoaderOptions = {}): Snapsh
 
       const existingInFlight = inFlight.get(key);
       if (existingInFlight) {
-        return existingInFlight;
+        return attachWaiter(existingInFlight, key, options.signal);
       }
 
-      const requestPromise = loader(options).then(
+      const startRepoGen = repoGenerations.get(repoRoot) ?? 0;
+      const controller = new AbortController();
+      const entry: InFlightEntry = {
+        repoRoot,
+        controller,
+        waiters: 0,
+        stale: false,
+        promise: undefined as unknown as Promise<RepoSnapshot>
+      };
+
+      let rawPromise: Promise<RepoSnapshot>;
+      try {
+        rawPromise = loader({
+          ...options,
+          signal: controller.signal
+        });
+      } catch (err) {
+        rawPromise = Promise.reject(err);
+      }
+
+      entry.promise = rawPromise.then(
         (snapshot) => {
-          inFlight.delete(key);
-          const completedAt = Date.now();
-          for (const [entryKey, entry] of cache) {
-            if (entry.expiresAt <= completedAt || entry.repoRoot === repoRoot) {
-              cache.delete(entryKey);
+          if (inFlight.get(key) === entry) {
+            inFlight.delete(key);
+          }
+          const isFresh =
+            !entry.stale &&
+            !controller.signal.aborted &&
+            globalGeneration === startGlobalGen &&
+            (repoGenerations.get(repoRoot) ?? 0) === startRepoGen;
+          if (isFresh) {
+            const completedAt = Date.now();
+            for (const [entryKey, cachedEntry] of cache) {
+              if (
+                cachedEntry.expiresAt <= completedAt ||
+                (cachedEntry.repoRoot === repoRoot && cachedEntry.statePrefix !== statePrefix)
+              ) {
+                cache.delete(entryKey);
+              }
             }
-          }
-          while (cache.size >= maxEntries) {
-            const oldestKey = cache.keys().next().value;
-            if (oldestKey === undefined) break;
-            cache.delete(oldestKey);
-          }
-          if (ttlMs > 0) {
-            cache.set(key, {
-              repoRoot,
-              snapshot,
-              expiresAt: completedAt + ttlMs
-            });
+            while (cache.size >= maxEntries) {
+              const oldestKey = cache.keys().next().value;
+              if (oldestKey === undefined) break;
+              cache.delete(oldestKey);
+            }
+            if (ttlMs > 0) {
+              cache.set(key, {
+                repoRoot,
+                statePrefix,
+                snapshot,
+                expiresAt: completedAt + ttlMs
+              });
+            }
           }
           return snapshot;
         },
         (err) => {
-          inFlight.delete(key);
+          if (inFlight.get(key) === entry) {
+            inFlight.delete(key);
+          }
           throw err;
         }
       );
 
-      inFlight.set(key, requestPromise);
-      return requestPromise;
+      // Prevent unhandledRejection when all signaled waiters abort before loader settles.
+      entry.promise.catch(() => {});
+
+      inFlight.set(key, entry);
+      return attachWaiter(entry, key, options.signal);
     },
 
     async invalidate(repoPath?: string): Promise<void> {
       const locations = await findGitLocations(repoPath ?? process.cwd());
       if (!locations) {
+        globalGeneration += 1;
+        for (const entry of inFlight.values()) {
+          entry.stale = true;
+        }
         cache.clear();
         inFlight.clear();
         return;
       }
       const { repoRoot } = locations;
+      repoGenerations.set(repoRoot, (repoGenerations.get(repoRoot) ?? 0) + 1);
       for (const [entryKey, entry] of cache) {
         if (entry.repoRoot === repoRoot) {
           cache.delete(entryKey);
         }
       }
-      for (const key of inFlight.keys()) {
-        if (key.startsWith(`${repoRoot}\0`)) {
+      for (const [key, entry] of inFlight) {
+        if (entry.repoRoot === repoRoot) {
+          entry.stale = true;
           inFlight.delete(key);
         }
       }
     },
 
     clear(): void {
+      globalGeneration += 1;
+      for (const entry of inFlight.values()) {
+        entry.stale = true;
+      }
       cache.clear();
       inFlight.clear();
     }
