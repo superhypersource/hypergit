@@ -125,7 +125,7 @@ export function McpConsoleView({
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <McpIcon size={16} />
-              <span style={{ fontSize: 15, fontWeight: 600 }}>
+              <span style={{ fontSize: 15, fontWeight: 480, color: 'var(--hg-text-strong)' }}>
                 Agent &amp; MCP Native Parity Console
               </span>
             </div>
@@ -161,9 +161,9 @@ export function McpConsoleView({
                     style={{
                       textAlign: 'left',
                       padding: '10px 12px',
-                      borderRadius: 6,
-                      background: active ? 'var(--hg-cyan-soft)' : 'var(--hg-bg-void)',
-                      border: `1px solid ${active ? 'var(--hg-cyan)' : 'var(--hg-border-subtle)'}`
+                      borderRadius: 8,
+                      background: active ? 'var(--hg-green-wash)' : 'var(--hg-bg-void)',
+                      border: `1px solid ${active ? 'var(--hg-accent-bright)' : 'var(--hg-border-subtle)'}`
                     }}
                   >
                     <div
@@ -175,7 +175,7 @@ export function McpConsoleView({
                         flexWrap: 'wrap'
                       }}
                     >
-                      <span className="mono" style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}>
+                      <span className="mono" style={{ fontWeight: 500, color: 'var(--hg-accent-bright)' }}>
                         {item.mcp}
                       </span>
                       <span className="mono" style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>

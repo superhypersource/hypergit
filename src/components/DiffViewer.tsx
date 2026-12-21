@@ -113,7 +113,7 @@ export function DiffViewer({
               height: 24,
               width: 118,
               padding: '0 8px',
-              borderRadius: 4,
+              borderRadius: 6,
               background: 'var(--hg-bg-void)',
               border: '1px solid var(--hg-border-default)',
               fontSize: 11.5,
@@ -152,7 +152,7 @@ export function DiffViewer({
 
       <div className="hg-diff-header-card">
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontWeight: 600, fontSize: 13.5, color: 'var(--hg-text-primary)' }}>
+          <div style={{ fontWeight: 500, fontSize: 13.5, color: 'var(--hg-text-strong)' }}>
             {commit.subject}
           </div>
           {commit.body && (
@@ -249,10 +249,10 @@ export function DiffViewer({
             style={{
               margin: 16,
               padding: '12px 14px',
-              borderRadius: 6,
+              borderRadius: 8,
               background: 'var(--hg-rose-soft)',
-              border: '1px solid rgba(251, 113, 133, 0.35)',
-              color: '#fecdd3',
+              border: '1px solid rgba(255, 123, 114, 0.4)',
+              color: 'var(--hg-rose-text)',
               fontSize: 12.5,
               display: 'flex',
               alignItems: 'center',
@@ -286,7 +286,7 @@ export function DiffViewer({
                     <span
                       style={{
                         padding: '1px 5px',
-                        borderRadius: 3,
+                        borderRadius: 4,
                         fontSize: 10,
                         textTransform: 'uppercase',
                         background:

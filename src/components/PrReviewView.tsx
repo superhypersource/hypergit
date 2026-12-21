@@ -68,10 +68,10 @@ export function PrReviewView({
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <PrIcon size={16} />
-              <span className="mono" style={{ color: 'var(--hg-cyan)', fontWeight: 700 }}>
+              <span className="mono" style={{ color: 'var(--hg-accent-bright)', fontWeight: 500 }}>
                 PR #{report.number}
               </span>
-              <span style={{ fontSize: 15, fontWeight: 600 }}>{report.title}</span>
+              <span style={{ fontSize: 15, fontWeight: 480, color: 'var(--hg-text-strong)' }}>{report.title}</span>
             </div>
             <div
               className="mono"
@@ -102,7 +102,7 @@ export function PrReviewView({
             </button>
             <button
               type="button"
-              className={`hg-pill-btn ${decision === 'approved' ? 'success' : ''}`}
+              className={`hg-pill-btn ${decision === 'approved' ? 'success' : report.mergeable ? 'hg-btn-primary' : ''}`}
               disabled={!report.mergeable}
               style={{ opacity: report.mergeable ? 1 : 0.45 }}
               onClick={() => setDecision('approved')}
@@ -167,7 +167,7 @@ export function PrReviewView({
                     key={gate.id}
                     style={{
                       padding: '9px 11px',
-                      borderRadius: 6,
+                      borderRadius: 8,
                       background: 'var(--hg-bg-void)',
                       border: '1px solid var(--hg-border-subtle)',
                       display: 'flex',
@@ -176,13 +176,13 @@ export function PrReviewView({
                     }}
                   >
                     <div>
-                      <div style={{ fontWeight: 600, fontSize: 12.5 }}>{gate.label}</div>
+                      <div style={{ fontWeight: 500, fontSize: 12.5, color: 'var(--hg-text-strong)' }}>{gate.label}</div>
                       <div style={{ fontSize: 11.5, color: 'var(--hg-text-secondary)', marginTop: 2 }}>
                         {gate.detail}
                       </div>
                     </div>
                     <div className="mono" style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <div style={{ color: badgeColor, fontWeight: 700, fontSize: 11 }}>
+                      <div style={{ color: badgeColor, fontWeight: 500, fontSize: 11 }}>
                         {gate.status.toUpperCase()}
                       </div>
                       <div style={{ color: 'var(--hg-text-dim)', fontSize: 10.5 }}>
@@ -220,7 +220,7 @@ export function PrReviewView({
                 style={{
                   width: '100%',
                   padding: 8,
-                  borderRadius: 5,
+                  borderRadius: 6,
                   background: 'var(--hg-bg-void)',
                   border: '1px solid var(--hg-border-default)',
                   fontSize: 12,
@@ -229,7 +229,7 @@ export function PrReviewView({
               />
               <button
                 type="button"
-                className="hg-pill-btn active"
+                className="hg-pill-btn hg-btn-primary"
                 style={{ alignSelf: 'flex-end' }}
                 onClick={submitComment}
               >
@@ -243,7 +243,7 @@ export function PrReviewView({
                   key={c.id}
                   style={{
                     padding: '9px 10px',
-                    borderRadius: 6,
+                    borderRadius: 8,
                     background: 'var(--hg-bg-void)',
                     border: '1px solid var(--hg-border-subtle)'
                   }}

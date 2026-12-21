@@ -143,7 +143,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <BranchIcon size={15} />
-            <span className="mono" style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}>
+            <span className="mono" style={{ fontWeight: 500, color: 'var(--hg-accent-bright)' }}>
               Connect Live Git Repository
             </span>
           </div>
@@ -212,7 +212,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
               />
               <button
                 type="button"
-                className="hg-pill-btn active"
+                className="hg-pill-btn hg-btn-primary"
                 style={{ height: 34, padding: '0 14px' }}
                 disabled={loading}
                 onClick={() => void handleGitHubConnect()}
@@ -337,7 +337,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button
                 type="button"
-                className="hg-pill-btn active"
+                className="hg-pill-btn hg-btn-primary"
                 style={{ height: 34, padding: '0 14px' }}
                 disabled={loading}
                 onClick={() => void handleDirectoryPicker()}
@@ -389,7 +389,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
               />
               <button
                 type="button"
-                className="hg-pill-btn active"
+                className="hg-pill-btn hg-btn-primary"
                 style={{ height: 34, padding: '0 14px' }}
                 disabled={loading}
                 onClick={() => void handleBridgeConnect()}
@@ -444,10 +444,10 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
           <div
             style={{
               padding: '8px 10px',
-              borderRadius: 6,
+              borderRadius: 8,
               background: 'var(--hg-rose-soft)',
-              border: '1px solid rgba(251, 113, 133, 0.35)',
-              color: '#fecdd3',
+              border: '1px solid rgba(255, 123, 114, 0.4)',
+              color: 'var(--hg-rose-text)',
               fontSize: 12
             }}
           >

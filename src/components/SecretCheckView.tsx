@@ -38,7 +38,7 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <ShieldIcon size={16} />
-              <span style={{ fontSize: 15, fontWeight: 600 }}>
+              <span style={{ fontSize: 15, fontWeight: 480, color: 'var(--hg-text-strong)' }}>
                 Secret &amp; Shannon Entropy Gate ({commit.shortSha})
               </span>
             </div>
@@ -86,9 +86,9 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
               <div
                 style={{
                   padding: 16,
-                  borderRadius: 6,
+                  borderRadius: 8,
                   background: 'var(--hg-emerald-soft)',
-                  border: '1px solid rgba(52, 211, 153, 0.3)',
+                  border: '1px solid var(--hg-accent-deep)',
                   color: 'var(--hg-emerald)'
                 }}
               >
@@ -101,9 +101,9 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
                     key={f.id}
                     style={{
                       padding: 12,
-                      borderRadius: 6,
+                      borderRadius: 8,
                       background: 'var(--hg-bg-void)',
-                      border: '1px solid rgba(251, 113, 133, 0.35)'
+                      border: '1px solid rgba(255, 123, 114, 0.4)'
                     }}
                   >
                     <div
@@ -114,7 +114,7 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
                         gap: 8
                       }}
                     >
-                      <span className="mono" style={{ color: 'var(--hg-rose)', fontWeight: 700 }}>
+                      <span className="mono" style={{ color: 'var(--hg-rose)', fontWeight: 500 }}>
                         [{f.severity}] {f.ruleId} · {f.title}
                       </span>
                       <span className="mono" style={{ fontSize: 11, color: 'var(--hg-amber)' }}>
