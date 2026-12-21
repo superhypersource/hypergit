@@ -6,10 +6,13 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
+  schedule:
+    - cron: '29 */6 * * *'
+  workflow_dispatch:
 
 concurrency:
-  group: conflict-triage-${{ github.repository }}
-  cancel-in-progress: false
+  group: conflict-triage-${{ github.repository }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'base' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
