@@ -805,14 +805,28 @@ export function executeHyperAction(
   params: ActionParams = {}
 ): HyperActionResult {
   const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const requestedSha =
-    params.rev && repo.requestedRev && repo.requestedRev.rev === params.rev
-      ? repo.requestedRev.sha
-      : undefined;
-  const targetCommit =
-    (requestedSha ? repo.commits.find((c) => c.sha === requestedSha) : undefined) ??
-    repo.commits.find((c) => params.rev && (c.sha.startsWith(params.rev) || c.refs.includes(params.rev))) ??
-    repo.commits[0];
+  let targetCommit = repo.commits[0];
+  if (params.rev) {
+    const requestedSha =
+      repo.requestedRev && repo.requestedRev.rev === params.rev
+        ? repo.requestedRev.sha
+        : undefined;
+    const matched =
+      (requestedSha ? repo.commits.find((c) => c.sha === requestedSha) : undefined) ??
+      repo.commits.find((c) => c.sha.startsWith(params.rev!) || c.refs.includes(params.rev!));
+    if (!matched) {
+      throw new Error(`Revision not found: ${params.rev}`);
+    }
+    targetCommit = matched;
+  }
+
+  const needsCommit =
+    action === 'visual_diff' ||
+    action === 'pr_review' ||
+    (action === 'secret_check' && !(params.stagedOnly && repo.stagedFiles !== undefined));
+  if (!targetCommit && needsCommit) {
+    throw new Error(`Repository "${repo.fullName}" has no commits.`);
+  }
 
   let data: unknown;
   let cliCommand = '';

@@ -1,14 +1,23 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createMcpRequestHandler, type JsonRpcResponse } from './server.js';
+import { loadRepoSnapshot } from '../cli/gitLoader.js';
+import { DEMO_REPOS } from '../src/core/demoRepo.js';
+import { executeHyperAction } from '../src/core/engine.js';
+import {
+  createMcpRequestHandler,
+  MCP_TOOL_DEFINITIONS,
+  type JsonRpcResponse
+} from './server.js';
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(currentDir, '..', '..');
 const serverEntry = resolve(currentDir, 'server.js');
 
 const GIT_ENV = {
@@ -36,14 +45,28 @@ function createTempRepo(): string {
   return dir;
 }
 
-async function runStdioSession(requests: Array<string | Record<string, unknown>>): Promise<JsonRpcResponse[]> {
+async function runStdioSession(
+  requests: Array<string | Record<string, unknown>>,
+  args: string[] = []
+): Promise<{
+  exitCode: number | null;
+  responses: JsonRpcResponse[];
+  stderr: string;
+}> {
   return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(process.execPath, [serverEntry], {
+    const child = spawn(process.execPath, [serverEntry, ...args], {
+      cwd: REPO_ROOT,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: GIT_ENV
     });
 
     const responses: JsonRpcResponse[] = [];
+    let stderr = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+
     const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
     rl.on('line', (line) => {
       const trimmed = line.trim();
@@ -53,8 +76,8 @@ async function runStdioSession(requests: Array<string | Record<string, unknown>>
     });
 
     child.on('error', rejectPromise);
-    child.on('close', () => {
-      resolvePromise(responses);
+    child.on('close', (code) => {
+      resolvePromise({ exitCode: code, responses, stderr });
     });
 
     for (const req of requests) {
@@ -65,37 +88,111 @@ async function runStdioSession(requests: Array<string | Record<string, unknown>>
   });
 }
 
-describe('hypergit MCP server protocol, schemas, and write tools', () => {
-  it('handles stdio JSON-RPC initialize, tools/list (all 9 tools with repoPath & demo), and errors', async () => {
-    const responses = await runStdioSession([
-      'not-valid-json',
-      { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
-      { jsonrpc: '2.0', method: 'notifications/initialized' },
-      { jsonrpc: '2.0', id: 2, method: 'tools/list' },
-      { jsonrpc: '2.0', id: 3, method: 'unknown/method' },
-      {
-        jsonrpc: '2.0',
-        id: 4,
-        method: 'tools/call',
-        params: { name: 'hypergit_nonexistent', arguments: {} }
-      }
-    ]);
+describe('hypergit MCP server protocol, strict schemas, pinning, and write tools', () => {
+  it('declares repoPath, demo, and additionalProperties: false on all 9 tools', () => {
+    assert.equal(MCP_TOOL_DEFINITIONS.length, 9);
+    for (const tool of MCP_TOOL_DEFINITIONS) {
+      assert.equal(
+        tool.inputSchema.additionalProperties,
+        false,
+        `${tool.name} must set additionalProperties: false`
+      );
+      assert.ok('repoPath' in tool.inputSchema.properties, `${tool.name} must declare repoPath`);
+      assert.ok('demo' in tool.inputSchema.properties, `${tool.name} must declare demo`);
+    }
+  });
 
-    assert.equal(responses.length, 5);
+  it('loadRepoSnapshot throws explicit error on invalid Git path instead of returning DEMO_REPOS[0]', async () => {
+    const nonGitDir = await mkdtemp(join(tmpdir(), 'hypergit-nongit-'));
+    try {
+      await assert.rejects(
+        () => loadRepoSnapshot({ repoPath: nonGitDir }),
+        /Failed to load Git repository/
+      );
+    } finally {
+      await rm(nonGitDir, { recursive: true, force: true });
+    }
+
+    // Explicit demo: true still returns DEMO_REPOS[0]
+    const demo = await loadRepoSnapshot({ demo: true });
+    assert.equal(demo.fullName, DEMO_REPOS[0].fullName);
+  });
+
+  it('executeHyperAction throws explicit error when rev is not found instead of falling back to commits[0]', () => {
+    assert.throws(
+      () => executeHyperAction(DEMO_REPOS[0], 'visual_diff', { rev: 'deadbeef0000' }),
+      /Revision not found: deadbeef0000/
+    );
+  });
+
+  it('handles stdio JSON-RPC initialize, ping, null/malformed JSON, tools/list, strict validation, and ordering', async () => {
+    const { exitCode, responses, stderr } = await runStdioSession(
+      [
+        'not-valid-json',
+        'null',
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        { jsonrpc: '2.0', id: 2, method: 'ping' },
+        { jsonrpc: '2.0', id: 3, method: 'tools/list' },
+        { jsonrpc: '2.0', id: 4, method: 'unknown/method' },
+        {
+          jsonrpc: '2.0',
+          id: 'unknown-tool',
+          method: 'tools/call',
+          params: { name: 'hypergit_nonexistent', arguments: {} }
+        },
+        {
+          jsonrpc: '2.0',
+          id: 'bad-args',
+          method: 'tools/call',
+          params: { name: 'hypergit_branch_graph', arguments: { limit: 'not-a-number' } }
+        },
+        {
+          jsonrpc: '2.0',
+          id: 'missing-rev',
+          method: 'tools/call',
+          params: { name: 'hypergit_visual_diff', arguments: { rev: 'no-such-rev-xyz' } }
+        },
+        {
+          jsonrpc: '2.0',
+          id: 10,
+          method: 'tools/call',
+          params: { name: 'hypergit_inspect_repo', arguments: {} }
+        },
+        {
+          jsonrpc: '2.0',
+          id: 11,
+          method: 'tools/call',
+          params: { name: 'hypergit_branch_graph', arguments: { limit: 2 } }
+        }
+      ],
+      ['--demo']
+    );
+
+    assert.equal(exitCode, 0, `stderr: ${stderr}`);
+    assert.equal(responses.length, 11);
 
     // Parse error
     assert.equal(responses[0].error?.code, -32700);
 
+    // Null JSON -> -32600 without crashing
+    assert.equal(responses[1].id, null);
+    assert.equal(responses[1].error?.code, -32600);
+
     // Initialize
-    const initResult = responses[1].result as { protocolVersion: string; serverInfo: { name: string } };
-    assert.equal(responses[1].id, 1);
+    const initResult = responses[2].result as { protocolVersion: string; serverInfo: { name: string } };
+    assert.equal(responses[2].id, 1);
     assert.equal(initResult.serverInfo.name, 'hypergit-mcp');
 
+    // Ping
+    assert.equal(responses[3].id, 2);
+    assert.deepEqual(responses[3].result, {});
+
     // tools/list
-    const listResult = responses[2].result as {
+    const listResult = responses[4].result as {
       tools: Array<{
         name: string;
-        inputSchema: { properties: Record<string, unknown> };
+        inputSchema: { properties: Record<string, unknown>; additionalProperties?: boolean };
       }>;
     };
     assert.equal(listResult.tools.length, 9);
@@ -115,16 +212,88 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
       assert.ok(tool, `expected tool ${name} in tools/list`);
       assert.ok('repoPath' in tool.inputSchema.properties, `${name} must declare repoPath`);
       assert.ok('demo' in tool.inputSchema.properties, `${name} must declare demo`);
+      assert.equal(tool.inputSchema.additionalProperties, false, `${name} must reject unknown properties`);
     }
 
     // Method not found
-    assert.equal(responses[3].id, 3);
-    assert.equal(responses[3].error?.code, -32601);
+    assert.equal(responses[5].id, 4);
+    assert.equal(responses[5].error?.code, -32601);
 
     // Unknown tool (MCP 2025-03-26 invalid params error -32602)
-    assert.equal(responses[4].id, 4);
-    assert.equal(responses[4].error?.code, -32602);
-    assert.equal(responses[4].result, undefined);
+    assert.equal(responses[6].id, 'unknown-tool');
+    assert.equal(responses[6].error?.code, -32602);
+    assert.equal(responses[6].result, undefined);
+
+    // Invalid args -> preserves id, -32602
+    assert.equal(responses[7].id, 'bad-args');
+    assert.equal(responses[7].error?.code, -32602);
+
+    // Missing rev -> preserves id, explicit error
+    assert.equal(responses[8].id, 'missing-rev');
+    assert.ok(responses[8].error);
+    assert.match(responses[8].error?.message ?? '', /Revision not found/);
+
+    // Ordered execution
+    assert.equal(responses[9].id, 10);
+    assert.ok(responses[9].result);
+    assert.equal(responses[10].id, 11);
+    assert.ok(responses[10].result);
+  });
+
+  it('enforces --repo pinning and surfaces Git errors without falling back to demo data', async () => {
+    const nonGitDir = await mkdtemp(join(tmpdir(), 'hypergit-pinned-nongit-'));
+    try {
+      const pinnedReal = await runStdioSession(
+        [
+          {
+            jsonrpc: '2.0',
+            id: 'override-path',
+            method: 'tools/call',
+            params: { name: 'hypergit_inspect_repo', arguments: { repoPath: nonGitDir } }
+          },
+          {
+            jsonrpc: '2.0',
+            id: 'override-demo',
+            method: 'tools/call',
+            params: { name: 'hypergit_inspect_repo', arguments: { demo: true } }
+          },
+          {
+            jsonrpc: '2.0',
+            id: 'valid-pinned',
+            method: 'tools/call',
+            params: { name: 'hypergit_inspect_repo', arguments: {} }
+          }
+        ],
+        ['--repo', REPO_ROOT]
+      );
+
+      assert.equal(pinnedReal.exitCode, 0, `stderr: ${pinnedReal.stderr}`);
+      assert.equal(pinnedReal.responses[0].id, 'override-path');
+      assert.equal(pinnedReal.responses[0].error?.code, -32602);
+      assert.equal(pinnedReal.responses[1].id, 'override-demo');
+      assert.equal(pinnedReal.responses[1].error?.code, -32602);
+      assert.equal(pinnedReal.responses[2].id, 'valid-pinned');
+      assert.ok(pinnedReal.responses[2].result);
+
+      const pinnedBroken = await runStdioSession(
+        [
+          {
+            jsonrpc: '2.0',
+            id: 'git-fail',
+            method: 'tools/call',
+            params: { name: 'hypergit_inspect_repo', arguments: {} }
+          }
+        ],
+        ['--repo', nonGitDir]
+      );
+
+      assert.equal(pinnedBroken.exitCode, 0, `stderr: ${pinnedBroken.stderr}`);
+      assert.equal(pinnedBroken.responses[0].id, 'git-fail');
+      assert.ok(pinnedBroken.responses[0].error);
+      assert.match(pinnedBroken.responses[0].error?.message ?? '', /Failed to load Git repository/);
+    } finally {
+      await rm(nonGitDir, { recursive: true, force: true });
+    }
   });
 
   it('sets isError: true on failing secret_check and blocked pr_review while preserving structuredContent', async () => {
@@ -347,7 +516,7 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
     }
   });
 
-  it('rejects write tools in demo mode and enforces path and branch guardrails', async () => {
+  it('rejects write tools in demo mode and enforces schema, path, and branch guardrails', async () => {
     const repoDir = createTempRepo();
     try {
       writeFileSync(join(repoDir, 'seed.txt'), 'seed\n');
@@ -365,14 +534,14 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
       });
       assert.equal((demoStage?.result as { isError?: boolean }).isError, true);
 
-      // Reject missing required message on commit
+      // Reject missing required message on commit with strict JSON Schema validation (-32602)
       const missingMsg = await handleRequest({
         jsonrpc: '2.0',
         id: 21,
         method: 'tools/call',
         params: { name: 'hypergit_commit', arguments: { repoPath: repoDir } }
       });
-      assert.equal((missingMsg?.result as { isError?: boolean }).isError, true);
+      assert.equal(missingMsg?.error?.code, -32602);
 
       // Reject leading dash in path
       const dashPath = await handleRequest({
