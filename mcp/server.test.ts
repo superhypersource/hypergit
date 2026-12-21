@@ -343,7 +343,7 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
       assert.notEqual((deleteBranch?.result as { isError?: boolean }).isError, true);
       assert.equal(git(repoDir, ['branch', '--list', 'feat/mcp-write']), '');
     } finally {
-      rmSync(repoDir, { recursive: true, force: true });
+      rmSync(repoDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 
@@ -404,7 +404,7 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
       });
       assert.equal((dashBranch?.result as { isError?: boolean }).isError, true);
     } finally {
-      rmSync(repoDir, { recursive: true, force: true });
+      rmSync(repoDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 
@@ -565,7 +565,7 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
         }
       }
     } finally {
-      rmSync(repoDir, { recursive: true, force: true });
+      rmSync(repoDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 
@@ -613,7 +613,7 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
       assert.notEqual(prRes.isError, true);
       assert.equal(prRes.structuredContent.data.mergeable, true);
     } finally {
-      rmSync(repoDir, { recursive: true, force: true });
+      rmSync(repoDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 });

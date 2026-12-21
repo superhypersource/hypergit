@@ -95,7 +95,7 @@ describe('hypergit CLI safety gates and diff loading', () => {
       assert.ok(blockedParsed.data.findings[0].redactedPreview.includes('****'));
       assert.ok(!blockedStaged.stdout.includes(fakeToken), 'raw token must never appear in stdout');
     } finally {
-      rmSync(repoDir, { recursive: true, force: true });
+      rmSync(repoDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 
@@ -159,7 +159,7 @@ describe('hypergit CLI safety gates and diff loading', () => {
       const inspectParsed = JSON.parse(inspectRes.stdout) as { data: { license: string } };
       assert.equal(inspectParsed.data.license, 'MIT');
     } finally {
-      rmSync(repoDir, { recursive: true, force: true });
+      rmSync(repoDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 
@@ -196,7 +196,7 @@ describe('hypergit CLI safety gates and diff loading', () => {
       assert.equal(failClosed.status, 1);
       assert.match(failClosed.stderr, /exceeded limit/i);
     } finally {
-      rmSync(repoDir, { recursive: true, force: true });
+      rmSync(repoDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 
@@ -284,7 +284,7 @@ describe('hypergit CLI safety gates and diff loading', () => {
       assert.equal(tsGate?.status, 'pass');
       assert.ok((tsGate?.durationMs ?? 0) > 0);
     } finally {
-      rmSync(repoDir, { recursive: true, force: true });
+      rmSync(repoDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 });
@@ -469,7 +469,7 @@ describe('hypergit bridge CORS allowlist and bearer token authentication', () =>
       assert.equal(validPost.headers.get('access-control-allow-origin'), 'http://localhost:5173');
     } finally {
       await bridge?.stop();
-      rmSync(repoDir, { recursive: true, force: true });
+      rmSync(repoDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 
@@ -514,7 +514,7 @@ describe('hypergit bridge CORS allowlist and bearer token authentication', () =>
       assert.equal(stillBlocked.headers.get('access-control-allow-origin'), null);
     } finally {
       await bridge?.stop();
-      rmSync(repoDir, { recursive: true, force: true });
+      rmSync(repoDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 });
