@@ -200,6 +200,21 @@ describe('hypergit CLI safety gates and diff loading', () => {
     }
   });
 
+  it('prints package.json version and exits 0 on --version and -v', () => {
+    const pkgPath = resolve(currentDir, '..', '..', 'package.json');
+    const pkg = JSON.parse(
+      execFileSync(process.execPath, ['-e', `console.log(require('fs').readFileSync(${JSON.stringify(pkgPath)}, 'utf8'))`], {
+        encoding: 'utf8',
+      })
+    ) as { version: string };
+
+    for (const flag of ['--version', '-v']) {
+      const res = runCli([flag]);
+      assert.equal(res.status, 0, `expected exit 0 for ${flag}, stderr=${res.stderr}`);
+      assert.equal(res.stdout.trim(), `hypergit v${pkg.version}`);
+    }
+  });
+
   it('supports stage, unstage, secret-gated commit, branch, dirty line stats, and real gate-ts/gate-rust in CLI', () => {
     const repoDir = createTempRepo();
     try {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { executeHyperAction } from '../src/core/engine.js';
@@ -30,6 +30,17 @@ const DEFAULT_ALLOWED_BRIDGE_ORIGINS = [
   'http://localhost:4173',
   'http://127.0.0.1:4173'
 ];
+
+function getCliVersion(): string {
+  for (const rel of ['../../package.json', '../package.json']) {
+    const pkgUrl = new URL(rel, import.meta.url);
+    if (existsSync(pkgUrl)) {
+      const parsed = JSON.parse(readFileSync(pkgUrl, 'utf8')) as { version?: string };
+      if (parsed.version) return parsed.version;
+    }
+  }
+  return '0.0.0';
+}
 
 function printHelp(): void {
   process.stdout.write(`hypergit — superhypersource Hyper Open-Source Git CLI & MCP Server (AGPLv3)
@@ -67,6 +78,7 @@ Options:
   --from <ref>           Start point ref when creating a branch
   --json                 Emit structured JSON output
   --tui                  Emit TUI terminal view (default)
+  --version, -v          Print version
   --help, -h             Show help
 `);
 }
@@ -439,6 +451,11 @@ function parseBranchCliParams(restArgs: string[]): ActionParams {
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const subcommand = argv[0];
+
+  if (subcommand === '--version' || subcommand === '-v') {
+    process.stdout.write(`hypergit v${getCliVersion()}\n`);
+    return;
+  }
 
   if (!subcommand || subcommand === '--help' || subcommand === '-h') {
     printHelp();
