@@ -4,33 +4,89 @@
   --hg-bg-base: #090b0f;
   --hg-bg-elevated: #0e1218;
   --hg-bg-interactive: #131922;
+  --hg-bg-terminal: #040507;
+  --hg-bg-tui-shell: #030406;
   --hg-bg-overlay: rgba(5, 6, 8, 0.86);
   --hg-bg-glass: rgba(14, 18, 24, 0.82);
+  --hg-bg-topbar: rgba(9, 11, 15, 0.92);
+  --hg-bg-kpi-ribbon: rgba(9, 11, 15, 0.75);
+  --hg-bg-shell-glow: rgba(34, 211, 238, 0.06);
+  --hg-bg-kbd-dim: rgba(14, 18, 24, 0.5);
+  --hg-bg-row-selected-start: rgba(34, 211, 238, 0.1);
+  --hg-bg-row-selected-end: rgba(14, 18, 24, 0.95);
+  --hg-bg-hunk-bar: rgba(34, 211, 238, 0.05);
+  --hg-bg-palette-hover: rgba(34, 211, 238, 0.11);
+  --hg-bg-tui-error: rgba(136, 19, 55, 0.2);
+
+  --hg-scrollbar-thumb: #1e2736;
+  --hg-scrollbar-thumb-hover: #2c3a50;
 
   --hg-border-subtle: #5c6a80;
   --hg-border-default: #6c7c94;
   --hg-border-hover: #8896ab;
   --hg-border-focus: #22d3ee;
+  --hg-border-logo: #1e293b;
+  --hg-border-ring-track: #1a212d;
+  --hg-border-row: rgba(26, 33, 45, 0.55);
+  --hg-border-kbd-dim: rgba(35, 44, 59, 0.45);
+  --hg-border-copy-hover: #36455e;
 
   --hg-glow-cyan: 0 0 14px rgba(34, 211, 238, 0.25);
   --hg-glow-violet: 0 0 12px rgba(167, 139, 250, 0.22);
   --hg-glow-emerald: 0 0 10px rgba(52, 211, 153, 0.22);
+  --hg-shadow-kbd: inset 0 -1px 0 #050608;
+  --hg-shadow-brand-mark: 0 0 10px rgba(34, 211, 238, 0.25);
+  --hg-shadow-branch-dot: 0 0 8px rgba(34, 211, 238, 0.75);
+  --hg-shadow-mcp-dot: 0 0 8px rgba(52, 211, 153, 0.75);
+  --hg-shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(34, 211, 238, 0.12);
 
   --hg-text-primary: #e6edf3;
   --hg-text-secondary: #b4c0d2;
   --hg-text-muted: #8896ab;
   --hg-text-dim: #7c8aa0;
+  --hg-text-terminal: #cbd5e1;
+  --hg-text-tui: #dbeafe;
+  --hg-text-on-accent: #050608;
 
   --hg-cyan: #22d3ee;
+  --hg-cyan-subtle: rgba(34, 211, 238, 0.08);
+  --hg-cyan-muted: rgba(34, 211, 238, 0.12);
   --hg-cyan-soft: rgba(34, 211, 238, 0.13);
+  --hg-cyan-border-soft: rgba(34, 211, 238, 0.28);
+  --hg-cyan-border: rgba(34, 211, 238, 0.3);
+  --hg-cyan-border-mid: rgba(34, 211, 238, 0.35);
+  --hg-cyan-border-accent: rgba(34, 211, 238, 0.42);
+  --hg-cyan-border-strong: rgba(34, 211, 238, 0.45);
+  --hg-cyan-border-hover: rgba(34, 211, 238, 0.5);
+  --hg-cyan-border-bright: rgba(34, 211, 238, 0.8);
+
   --hg-emerald: #34d399;
+  --hg-emerald-subtle: rgba(52, 211, 153, 0.08);
   --hg-emerald-soft: rgba(52, 211, 153, 0.11);
+  --hg-emerald-border: rgba(52, 211, 153, 0.3);
+  --hg-emerald-border-mid: rgba(52, 211, 153, 0.35);
+  --hg-emerald-border-strong: rgba(52, 211, 153, 0.4);
+
   --hg-rose: #fb7185;
+  --hg-rose-subtle: rgba(251, 113, 133, 0.1);
   --hg-rose-soft: rgba(251, 113, 133, 0.11);
+  --hg-rose-border: rgba(251, 113, 133, 0.35);
+  --hg-rose-border-strong: rgba(251, 113, 133, 0.4);
+  --hg-rose-text: #fecdd3;
+  --hg-rose-text-soft: #fda4af;
+
   --hg-amber: #fbbf24;
   --hg-amber-soft: rgba(251, 191, 36, 0.12);
+  --hg-amber-border: rgba(251, 191, 36, 0.35);
+
   --hg-violet: #a78bfa;
   --hg-violet-soft: rgba(167, 139, 250, 0.13);
+  --hg-violet-mid: rgba(167, 139, 250, 0.18);
+  --hg-violet-hover: rgba(167, 139, 250, 0.2);
+  --hg-violet-border: rgba(167, 139, 250, 0.3);
+  --hg-violet-border-mid: rgba(167, 139, 250, 0.35);
+  --hg-violet-border-strong: rgba(167, 139, 250, 0.4);
+  --hg-violet-text-bright: #ede9fe;
 
   --hg-font-sans: 'Inter', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --hg-font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;

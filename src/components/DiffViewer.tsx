@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { analyzeSecretRisk } from '../core/engine';
 import type { CommitNode, DiffFile, DiffHunk, DiffLine } from '../core/types';
 import { DiffIcon, ShieldIcon } from './Icons';
+import { AlertBanner, Badge, Button, Input } from './ui';
 
 interface DiffViewerProps {
   commit: CommitNode;
@@ -101,96 +102,59 @@ export function DiffViewer({
           <DiffIcon size={13} />
           <span>Diff · {commit.shortSha}</span>
         </span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <input
+        <div className="hg-row-sm">
+          <Input
             type="search"
+            size="xs"
             className="hg-diff-filter-input"
             aria-label="Filter changed files"
             placeholder="Filter…"
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
-            style={{
-              height: 24,
-              width: 118,
-              padding: '0 8px',
-              borderRadius: 4,
-              background: 'var(--hg-bg-void)',
-              border: '1px solid var(--hg-border-default)',
-              fontSize: 11.5,
-              outline: 'none'
-            }}
           />
-          <button
-            type="button"
-            className={`hg-pill-btn ${diffMode === 'split' ? 'active' : ''}`}
-            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+          <Button
+            size="sm"
+            active={diffMode === 'split'}
             onClick={onToggleDiffMode}
             title="Toggle Split / Unified diff (d)"
           >
             {diffMode === 'split' ? 'Split' : 'Unified'}
-          </button>
-          <button
-            type="button"
-            className="hg-pill-btn hg-btn-violet"
-            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-            onClick={onRunCliDiff}
-          >
+          </Button>
+          <Button variant="violet" size="sm" onClick={onRunCliDiff}>
             Open in MCP
-          </button>
+          </Button>
           {onOpenPrGate && (
-            <button
-              type="button"
-              className="hg-pill-btn active"
-              style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-              onClick={onOpenPrGate}
-            >
+            <Button variant="primary" size="sm" onClick={onOpenPrGate}>
               PR Gate
-            </button>
+            </Button>
           )}
         </div>
       </div>
 
       <div className="hg-diff-header-card">
-        <div style={{ minWidth: 0 }}>
-          <div style={{ fontWeight: 600, fontSize: 13.5, color: 'var(--hg-text-primary)' }}>
-            {commit.subject}
-          </div>
-          {commit.body && (
-            <div style={{ fontSize: 12, color: 'var(--hg-text-secondary)', marginTop: 2 }}>
-              {commit.body}
-            </div>
-          )}
-          <div
-            className="mono"
-            style={{
-              fontSize: 11,
-              color: 'var(--hg-text-muted)',
-              marginTop: 4,
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: 10
-            }}
-          >
+        <div className="hg-min-w-0">
+          <div className="hg-title-md">{commit.subject}</div>
+          {commit.body && <div className="hg-copy-sm hg-mt-2">{commit.body}</div>}
+          <div className="mono hg-diff-meta-row">
             <span>sha:{commit.sha.slice(0, 12)}</span>
             <span>author:{commit.author}</span>
             <span>{commit.signed ? 'gpg:verified' : 'gpg:unsigned'}</span>
-            <span style={{ whiteSpace: 'nowrap' }}>
-              <span style={{ color: 'var(--hg-emerald)' }}>+{commit.totalAdditions}</span>{' '}
-              <span style={{ color: 'var(--hg-rose)' }}>-{commit.totalDeletions}</span>
+            <span className="hg-nowrap">
+              <span className="hg-tone-emerald">+{commit.totalAdditions}</span>{' '}
+              <span className="hg-tone-rose">-{commit.totalDeletions}</span>
             </span>
           </div>
         </div>
 
         {secretReport.findings.length > 0 && (
-          <button
-            type="button"
-            className="hg-pill-btn danger"
+          <Button
+            variant="danger"
             onClick={onInspectSecrets}
             title="Inspect secret findings in this commit"
           >
             <ShieldIcon size={13} />
             {secretReport.findings.length} Secret Alert(s)
-          </button>
+          </Button>
         )}
       </div>
 
@@ -202,124 +166,74 @@ export function DiffViewer({
         >
           All files ({commit.files.length})
         </button>
-        {commit.files.map((f) => (
-          <button
-            key={f.path}
-            type="button"
-            className={`hg-file-tab ${selectedFile === f.path ? 'active' : ''}`}
-            onClick={() => onSelectFile(selectedFile === f.path ? null : f.path)}
-          >
-            <span
-              style={{
-                color:
-                  f.status === 'added'
-                    ? 'var(--hg-emerald)'
-                    : f.status === 'deleted'
-                      ? 'var(--hg-rose)'
-                      : 'var(--hg-cyan)'
-              }}
+        {commit.files.map((f) => {
+          const statusTone =
+            f.status === 'added'
+              ? 'hg-tone-emerald'
+              : f.status === 'deleted'
+                ? 'hg-tone-rose'
+                : 'hg-tone-cyan';
+          return (
+            <button
+              key={f.path}
+              type="button"
+              className={`hg-file-tab ${selectedFile === f.path ? 'active' : ''}`}
+              onClick={() => onSelectFile(selectedFile === f.path ? null : f.path)}
             >
-              {f.status[0].toUpperCase()}
-            </span>
-            <span>{f.path}</span>
-            <span style={{ color: 'var(--hg-emerald)' }}>+{f.additions}</span>
-            <span style={{ color: 'var(--hg-rose)' }}>-{f.deletions}</span>
-          </button>
-        ))}
+              <span className={statusTone}>{f.status[0].toUpperCase()}</span>
+              <span>{f.path}</span>
+              <span className="hg-tone-emerald">+{f.additions}</span>
+              <span className="hg-tone-rose">-{f.deletions}</span>
+            </button>
+          );
+        })}
       </div>
 
       <div className="hg-pane-body">
         {loading ? (
-          <div
-            role="status"
-            aria-live="polite"
-            className="mono"
-            style={{
-              padding: 28,
-              color: 'var(--hg-cyan)',
-              textAlign: 'center',
-              fontSize: 12.5
-            }}
-          >
+          <div role="status" aria-live="polite" className="mono hg-loading-state">
             {loadingMessage ?? `Loading diff for ${commit.shortSha} from GitHub…`}
           </div>
         ) : error ? (
-          <div
-            role="alert"
-            style={{
-              margin: 16,
-              padding: '12px 14px',
-              borderRadius: 6,
-              background: 'var(--hg-rose-soft)',
-              border: '1px solid rgba(251, 113, 133, 0.35)',
-              color: '#fecdd3',
-              fontSize: 12.5,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12
-            }}
+          <AlertBanner
+            variant="error"
+            className="hg-m-16"
+            action={
+              onRetry ? (
+                <Button variant="danger" size="sm" onClick={onRetry}>
+                  Retry
+                </Button>
+              ) : undefined
+            }
           >
-            <span>{error}</span>
-            {onRetry && (
-              <button
-                type="button"
-                className="hg-pill-btn danger"
-                style={{ height: 26, fontSize: 11.5, flexShrink: 0 }}
-                onClick={onRetry}
-              >
-                Retry
-              </button>
-            )}
-          </div>
+            {error}
+          </AlertBanner>
         ) : visibleFiles.length === 0 ? (
-          <div style={{ padding: 24, color: 'var(--hg-text-muted)', textAlign: 'center' }}>
-            No changed files match the active filter.
-          </div>
+          <div className="hg-empty-state">No changed files match the active filter.</div>
         ) : (
           visibleFiles.map((file) => {
             const fileSecrets = secretReport.findings.filter((s) => s.file === file.path);
+            const fileStatusVariant =
+              file.status === 'added'
+                ? 'emerald'
+                : file.status === 'deleted'
+                  ? 'rose'
+                  : 'cyan';
             return (
               <div key={file.path} className="hg-diff-file-card">
                 <div className="hg-diff-file-head">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    <span
-                      style={{
-                        padding: '1px 5px',
-                        borderRadius: 3,
-                        fontSize: 10,
-                        textTransform: 'uppercase',
-                        background:
-                          file.status === 'added'
-                            ? 'var(--hg-emerald-soft)'
-                            : file.status === 'deleted'
-                              ? 'var(--hg-rose-soft)'
-                              : 'var(--hg-cyan-soft)',
-                        color:
-                          file.status === 'added'
-                            ? 'var(--hg-emerald)'
-                            : file.status === 'deleted'
-                              ? 'var(--hg-rose)'
-                              : 'var(--hg-cyan)'
-                      }}
-                    >
+                  <div className="hg-row hg-min-w-0">
+                    <Badge variant={fileStatusVariant} size="xs" uppercase>
                       {file.status}
-                    </span>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {file.path}
-                    </span>
+                    </Badge>
+                    <span className="hg-truncate">{file.path}</span>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                    <span style={{ color: 'var(--hg-emerald)' }}>+{file.additions}</span>
-                    <span style={{ color: 'var(--hg-rose)' }}>-{file.deletions}</span>
-                    <button
-                      type="button"
-                      className="hg-pill-btn"
-                      style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
-                      onClick={() => copyCliDiff(file)}
-                    >
+                  <div className="hg-row hg-shrink-0">
+                    <span className="hg-tone-emerald">+{file.additions}</span>
+                    <span className="hg-tone-rose">-{file.deletions}</span>
+                    <Button size="xs" onClick={() => copyCliDiff(file)}>
                       {copiedPath === file.path ? 'Copied' : 'Copy CLI'}
-                    </button>
+                    </Button>
                   </div>
                 </div>
 
@@ -331,14 +245,9 @@ export function DiffViewer({
                       </strong>{' '}
                       Line {finding.line}: {finding.title} ({finding.redactedPreview}, H={finding.entropy})
                     </div>
-                    <button
-                      type="button"
-                      className="hg-pill-btn danger"
-                      style={{ height: 22, fontSize: 11 }}
-                      onClick={onInspectSecrets}
-                    >
+                    <Button variant="danger" size="xs" onClick={onInspectSecrets}>
                       Open Secret Gate
-                    </button>
+                    </Button>
                   </div>
                 ))}
 
@@ -346,66 +255,66 @@ export function DiffViewer({
                   const useSplit =
                     diffMode === 'split' && file.status !== 'added' && file.status !== 'deleted';
                   return (
-                  <div key={`${file.path}-hunk-${hIdx}`}>
-                    <div className="hg-hunk-bar">{hunk.header}</div>
-                    {!useSplit ? (
-                      <div className="hg-diff-scroll">
-                        <table className="hg-diff-table">
-                          <tbody>
-                            {hunk.lines.map((line, lIdx) => (
-                              <tr key={lIdx} className={`hg-diff-row ${line.type}`}>
-                                <td className="hg-diff-ln">{line.oldLine ?? ''}</td>
-                                <td className="hg-diff-ln">{line.newLine ?? ''}</td>
-                                <td className="hg-diff-sign">
-                                  {line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' '}
-                                </td>
-                                <td className="hg-diff-code">{line.content || ' '}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    ) : (
-                      <div className="hg-split-grid">
-                        <div className="hg-split-col">
+                    <div key={`${file.path}-hunk-${hIdx}`}>
+                      <div className="hg-hunk-bar">{hunk.header}</div>
+                      {!useSplit ? (
+                        <div className="hg-diff-scroll">
                           <table className="hg-diff-table">
                             <tbody>
-                              {pairHunkLines(hunk).map((pair, pIdx) => (
-                                <tr
-                                  key={`L-${pIdx}`}
-                                  className={`hg-diff-row ${pair.left?.type ?? 'empty'}`}
-                                >
-                                  <td className="hg-diff-ln">{pair.left?.oldLine ?? ''}</td>
+                              {hunk.lines.map((line, lIdx) => (
+                                <tr key={lIdx} className={`hg-diff-row ${line.type}`}>
+                                  <td className="hg-diff-ln">{line.oldLine ?? ''}</td>
+                                  <td className="hg-diff-ln">{line.newLine ?? ''}</td>
                                   <td className="hg-diff-sign">
-                                    {pair.left?.type === 'del' ? '-' : ' '}
+                                    {line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' '}
                                   </td>
-                                  <td className="hg-diff-code">{pair.left?.content ?? ' '}</td>
+                                  <td className="hg-diff-code">{line.content || ' '}</td>
                                 </tr>
                               ))}
                             </tbody>
                           </table>
                         </div>
-                        <div className="hg-split-col">
-                          <table className="hg-diff-table">
-                            <tbody>
-                              {pairHunkLines(hunk).map((pair, pIdx) => (
-                                <tr
-                                  key={`R-${pIdx}`}
-                                  className={`hg-diff-row ${pair.right?.type ?? 'empty'}`}
-                                >
-                                  <td className="hg-diff-ln">{pair.right?.newLine ?? ''}</td>
-                                  <td className="hg-diff-sign">
-                                    {pair.right?.type === 'add' ? '+' : ' '}
-                                  </td>
-                                  <td className="hg-diff-code">{pair.right?.content ?? ' '}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                      ) : (
+                        <div className="hg-split-grid">
+                          <div className="hg-split-col">
+                            <table className="hg-diff-table">
+                              <tbody>
+                                {pairHunkLines(hunk).map((pair, pIdx) => (
+                                  <tr
+                                    key={`L-${pIdx}`}
+                                    className={`hg-diff-row ${pair.left?.type ?? 'empty'}`}
+                                  >
+                                    <td className="hg-diff-ln">{pair.left?.oldLine ?? ''}</td>
+                                    <td className="hg-diff-sign">
+                                      {pair.left?.type === 'del' ? '-' : ' '}
+                                    </td>
+                                    <td className="hg-diff-code">{pair.left?.content ?? ' '}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                          <div className="hg-split-col">
+                            <table className="hg-diff-table">
+                              <tbody>
+                                {pairHunkLines(hunk).map((pair, pIdx) => (
+                                  <tr
+                                    key={`R-${pIdx}`}
+                                    className={`hg-diff-row ${pair.right?.type ?? 'empty'}`}
+                                  >
+                                    <td className="hg-diff-ln">{pair.right?.newLine ?? ''}</td>
+                                    <td className="hg-diff-sign">
+                                      {pair.right?.type === 'add' ? '+' : ' '}
+                                    </td>
+                                    <td className="hg-diff-code">{pair.right?.content ?? ' '}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
                         </div>
-                      </div>
-                    )}
-                  </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>

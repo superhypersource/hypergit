@@ -7,6 +7,7 @@ import type {
   SecretScanReport
 } from '../core/types';
 import { PrIcon, ShieldIcon } from './Icons';
+import { Badge, Button, Panel, Select, Textarea } from './ui';
 
 interface PrReviewViewProps {
   repo: RepoSnapshot;
@@ -51,227 +52,162 @@ export function PrReviewView({
     setDraftBody('');
   };
 
-  const riskColor =
+  const riskToneClass =
     report.riskLevel === 'BLOCKED'
-      ? 'var(--hg-rose)'
+      ? 'hg-tone-rose'
       : report.riskLevel === 'ELEVATED'
-        ? 'var(--hg-amber)'
-        : 'var(--hg-emerald)';
+        ? 'hg-tone-amber'
+        : 'hg-tone-emerald';
 
   return (
     <div className="hg-panel-scroll">
       <div className="hg-container">
-        <div
-          className="hg-card"
-          style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 }}
-        >
+        <Panel layout="row">
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div className="hg-row hg-row-wrap">
               <PrIcon size={16} />
-              <span className="mono" style={{ color: 'var(--hg-cyan)', fontWeight: 700 }}>
-                PR #{report.number}
-              </span>
-              <span style={{ fontSize: 15, fontWeight: 600 }}>{report.title}</span>
+              <span className="mono hg-tone-cyan hg-fw-bold">PR #{report.number}</span>
+              <span className="hg-title-lg">{report.title}</span>
             </div>
-            <div
-              className="mono"
-              style={{ fontSize: 11.5, color: 'var(--hg-text-muted)', marginTop: 6 }}
-            >
+            <div className="mono hg-meta-line hg-mt-6">
               {report.headRef} → {report.baseRef} · {report.filesChanged} files ·{' '}
-              <span style={{ color: 'var(--hg-emerald)' }}>+{report.additions}</span>{' '}
-              <span style={{ color: 'var(--hg-rose)' }}>-{report.deletions}</span>
+              <span className="hg-tone-emerald">+{report.additions}</span>{' '}
+              <span className="hg-tone-rose">-{report.deletions}</span>
             </div>
-            <p style={{ margin: '8px 0 0', color: 'var(--hg-text-secondary)', fontSize: 12.5 }}>
-              {repo.pr.summary}
-            </p>
+            <p className="hg-pr-summary">{repo.pr.summary}</p>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div className="hg-row hg-row-wrap">
             {!secretReport.passed || secretRemediated ? (
-              <button
-                type="button"
-                className={`hg-pill-btn ${secretRemediated ? 'success' : 'danger'}`}
+              <Button
+                variant={secretRemediated ? 'success' : 'danger'}
                 onClick={onToggleSecretRemediation}
               >
                 <ShieldIcon size={13} />
                 {secretRemediated ? 'Secret Remediated (Undo)' : 'Simulate Env Secret Fix'}
-              </button>
+              </Button>
             ) : null}
-            <button type="button" className="hg-pill-btn" onClick={onRunCliPrReview}>
-              Run CLI / MCP
-            </button>
-            <button
-              type="button"
-              className={`hg-pill-btn ${decision === 'approved' ? 'success' : ''}`}
+            <Button onClick={onRunCliPrReview}>Run CLI / MCP</Button>
+            <Button
+              variant={decision === 'approved' ? 'success' : 'default'}
               disabled={!report.mergeable}
-              style={{ opacity: report.mergeable ? 1 : 0.45 }}
               onClick={() => setDecision('approved')}
             >
               {decision === 'approved' ? 'Approved' : 'Approve Merge'}
-            </button>
+            </Button>
           </div>
-        </div>
+        </Panel>
 
         <div className="hg-card-grid">
-          <div className="hg-card">
+          <Panel>
             <div className="hg-metric-label">Merge Readiness</div>
-            <div className="hg-metric-value" style={{ color: riskColor }}>
+            <div className={`hg-metric-value ${riskToneClass}`}>
               {report.mergeable ? 'READY' : 'BLOCKED'}
             </div>
-            <div style={{ fontSize: 11.5, color: 'var(--hg-text-muted)', marginTop: 4 }}>
+            <div className="hg-meta-line hg-mt-4">
               Risk level: {report.riskLevel} ({report.riskScore}/100)
             </div>
-          </div>
+          </Panel>
 
-          <div className="hg-card">
+          <Panel>
             <div className="hg-metric-label">Secret Gate</div>
             <div
-              className="hg-metric-value"
-              style={{ color: secretReport.passed ? 'var(--hg-emerald)' : 'var(--hg-rose)' }}
+              className={`hg-metric-value ${secretReport.passed ? 'hg-tone-emerald' : 'hg-tone-rose'}`}
             >
               {secretReport.passed ? '0 LEAKS' : `${secretReport.findings.length} ALERT`}
             </div>
-            <div style={{ fontSize: 11.5, color: 'var(--hg-text-muted)', marginTop: 4 }}>
+            <div className="hg-meta-line hg-mt-4">
               Scanned {secretReport.scannedLines} diff line(s)
             </div>
-          </div>
+          </Panel>
 
-          <div className="hg-card">
+          <Panel>
             <div className="hg-metric-label">Blast Radius</div>
-            <div className="hg-metric-value" style={{ color: 'var(--hg-cyan)' }}>
+            <div className="hg-metric-value hg-tone-cyan">
               {report.blastRadius.length} MODULE(S)
             </div>
-            <div style={{ fontSize: 11.5, color: 'var(--hg-text-muted)', marginTop: 4 }}>
+            <div className="hg-meta-line hg-mt-4">
               {report.blastRadius.map((b) => `${b.scope} (${b.files})`).join(' · ')}
             </div>
-          </div>
+          </Panel>
         </div>
 
         <div className="hg-two-col">
-          <div className="hg-card">
-            <div className="hg-pane-title" style={{ marginBottom: 10 }}>
-              Automated PR Gates
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <Panel>
+            <div className="hg-pane-title hg-section-heading">Automated PR Gates</div>
+            <div className="hg-stack-md">
               {report.gates.map((gate) => {
-                const badgeColor =
+                const badgeVariant =
                   gate.status === 'pass'
-                    ? 'var(--hg-emerald)'
+                    ? 'emerald'
                     : gate.status === 'fail'
-                      ? 'var(--hg-rose)'
+                      ? 'rose'
                       : gate.status === 'skip'
-                        ? 'var(--hg-text-muted)'
-                        : 'var(--hg-amber)';
+                        ? 'neutral'
+                        : 'amber';
                 return (
-                  <div
-                    key={gate.id}
-                    style={{
-                      padding: '9px 11px',
-                      borderRadius: 6,
-                      background: 'var(--hg-bg-void)',
-                      border: '1px solid var(--hg-border-subtle)',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      gap: 10
-                    }}
-                  >
+                  <Panel key={gate.id} variant="subcard" className="hg-gate-row">
                     <div>
-                      <div style={{ fontWeight: 600, fontSize: 12.5 }}>{gate.label}</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--hg-text-secondary)', marginTop: 2 }}>
-                        {gate.detail}
-                      </div>
+                      <div className="hg-title-sm">{gate.label}</div>
+                      <div className="hg-meta-line hg-tone-secondary hg-mt-2">{gate.detail}</div>
                     </div>
-                    <div className="mono" style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <div style={{ color: badgeColor, fontWeight: 700, fontSize: 11 }}>
-                        {gate.status.toUpperCase()}
-                      </div>
-                      <div style={{ color: 'var(--hg-text-dim)', fontSize: 10.5 }}>
-                        {gate.durationMs}ms
-                      </div>
+                    <div className="mono hg-text-right hg-shrink-0">
+                      <Badge variant={badgeVariant} size="xs" uppercase>
+                        {gate.status}
+                      </Badge>
+                      <div className="hg-meta-xs hg-mt-2">{gate.durationMs}ms</div>
                     </div>
-                  </div>
+                  </Panel>
                 );
               })}
             </div>
-          </div>
+          </Panel>
 
-          <div className="hg-card">
-            <div className="hg-pane-title" style={{ marginBottom: 10 }}>
+          <Panel>
+            <div className="hg-pane-title hg-section-heading">
               Agent &amp; Reviewer Thread ({comments.length})
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
-              <select
+            <div className="hg-stack-md hg-mb-12">
+              <Select
+                fullWidth
+                aria-label="Target file for review note"
                 value={draftFile}
                 onChange={(e) => setDraftFile(e.target.value)}
-                className="hg-repo-select"
-                style={{ maxWidth: '100%' }}
               >
                 {headCommit.files.map((f) => (
                   <option key={f.path} value={f.path}>
                     {f.path}
                   </option>
                 ))}
-              </select>
-              <textarea
+              </Select>
+              <Textarea
                 rows={2}
                 placeholder="Add inline PR review note or agent directive…"
                 value={draftBody}
                 onChange={(e) => setDraftBody(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: 8,
-                  borderRadius: 5,
-                  background: 'var(--hg-bg-void)',
-                  border: '1px solid var(--hg-border-default)',
-                  fontSize: 12,
-                  resize: 'vertical'
-                }}
               />
-              <button
-                type="button"
-                className="hg-pill-btn active"
-                style={{ alignSelf: 'flex-end' }}
-                onClick={submitComment}
-              >
+              <Button variant="primary" className="hg-align-end" onClick={submitComment}>
                 Post Review Note
-              </button>
+              </Button>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="hg-stack-md">
               {comments.map((c) => (
-                <div
-                  key={c.id}
-                  style={{
-                    padding: '9px 10px',
-                    borderRadius: 6,
-                    background: 'var(--hg-bg-void)',
-                    border: '1px solid var(--hg-border-subtle)'
-                  }}
-                >
-                  <div
-                    className="mono"
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      fontSize: 11,
-                      color: 'var(--hg-text-muted)'
-                    }}
-                  >
-                    <span style={{ color: c.role === 'agent' ? 'var(--hg-cyan)' : 'var(--hg-violet)' }}>
+                <Panel key={c.id} variant="subcard">
+                  <div className="mono hg-comment-meta">
+                    <span className={c.role === 'agent' ? 'hg-tone-cyan' : 'hg-tone-violet'}>
                       {c.author} ({c.role})
                     </span>
                     <span>{c.timestamp}</span>
                   </div>
-                  <div className="mono" style={{ fontSize: 10.5, color: 'var(--hg-text-dim)', marginTop: 2 }}>
+                  <div className="mono hg-meta-xs hg-mt-2">
                     {c.file}:{c.line}
                   </div>
-                  <div style={{ marginTop: 4, fontSize: 12, color: 'var(--hg-text-primary)' }}>
-                    {c.body}
-                  </div>
-                </div>
+                  <div className="hg-comment-body">{c.body}</div>
+                </Panel>
               ))}
             </div>
-          </div>
+          </Panel>
         </div>
       </div>
     </div>

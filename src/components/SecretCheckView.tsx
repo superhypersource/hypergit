@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { analyzeSecretRisk } from '../core/engine';
 import type { CommitNode } from '../core/types';
 import { ShieldIcon } from './Icons';
+import { AlertBanner, Button, Panel, Textarea } from './ui';
 
 interface SecretCheckViewProps {
   commit: CommitNode;
@@ -31,167 +32,107 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
   return (
     <div className="hg-panel-scroll">
       <div className="hg-container">
-        <div
-          className="hg-card"
-          style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 }}
-        >
+        <Panel layout="row">
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div className="hg-row">
               <ShieldIcon size={16} />
-              <span style={{ fontSize: 15, fontWeight: 600 }}>
+              <span className="hg-title-lg">
                 Secret &amp; Shannon Entropy Gate ({commit.shortSha})
               </span>
             </div>
-            <div style={{ fontSize: 12, color: 'var(--hg-text-secondary)', marginTop: 4 }}>
+            <div className="hg-copy-sm hg-mt-4">
               Runs deterministic rule + Shannon entropy scanning locally with zero network egress.
               Shared with <span className="mono">hypergit secret-check</span> and MCP{' '}
               <span className="mono">hypergit_secret_check</span>.
             </div>
           </div>
-          <button type="button" className="hg-pill-btn" onClick={onRunCliSecretCheck}>
-            Run CLI / MCP
-          </button>
-        </div>
+          <Button onClick={onRunCliSecretCheck}>Run CLI / MCP</Button>
+        </Panel>
 
         <div className="hg-card-grid">
-          <div className="hg-card">
+          <Panel>
             <div className="hg-metric-label">Gate Status</div>
             <div
-              className="hg-metric-value"
-              style={{ color: commitReport.passed ? 'var(--hg-emerald)' : 'var(--hg-rose)' }}
+              className={`hg-metric-value ${commitReport.passed ? 'hg-tone-emerald' : 'hg-tone-rose'}`}
             >
               {commitReport.passed ? 'PASS' : 'BLOCKED'}
             </div>
-          </div>
-          <div className="hg-card">
+          </Panel>
+          <Panel>
             <div className="hg-metric-label">Critical / High</div>
-            <div className="hg-metric-value" style={{ color: 'var(--hg-rose)' }}>
+            <div className="hg-metric-value hg-tone-rose">
               {commitReport.criticalCount} / {commitReport.highCount}
             </div>
-          </div>
-          <div className="hg-card">
+          </Panel>
+          <Panel>
             <div className="hg-metric-label">Lines Inspected</div>
-            <div className="hg-metric-value" style={{ color: 'var(--hg-cyan)' }}>
-              {commitReport.scannedLines}
-            </div>
-          </div>
+            <div className="hg-metric-value hg-tone-cyan">{commitReport.scannedLines}</div>
+          </Panel>
         </div>
 
         <div className="hg-two-col">
-          <div className="hg-card">
-            <div className="hg-pane-title" style={{ marginBottom: 10 }}>
+          <Panel>
+            <div className="hg-pane-title hg-section-heading">
               Revision Findings ({commitReport.findings.length})
             </div>
             {commitReport.findings.length === 0 ? (
-              <div
-                style={{
-                  padding: 16,
-                  borderRadius: 6,
-                  background: 'var(--hg-emerald-soft)',
-                  border: '1px solid rgba(52, 211, 153, 0.3)',
-                  color: 'var(--hg-emerald)'
-                }}
-              >
+              <AlertBanner variant="success">
                 Zero leaked credentials or high-entropy secrets detected in {commit.shortSha}.
-              </div>
+              </AlertBanner>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="hg-stack">
                 {commitReport.findings.map((f) => (
-                  <div
-                    key={f.id}
-                    style={{
-                      padding: 12,
-                      borderRadius: 6,
-                      background: 'var(--hg-bg-void)',
-                      border: '1px solid rgba(251, 113, 133, 0.35)'
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: 8
-                      }}
-                    >
-                      <span className="mono" style={{ color: 'var(--hg-rose)', fontWeight: 700 }}>
+                  <Panel key={f.id} variant="danger">
+                    <div className="hg-row-between">
+                      <span className="mono hg-tone-rose hg-fw-bold">
                         [{f.severity}] {f.ruleId} · {f.title}
                       </span>
-                      <span className="mono" style={{ fontSize: 11, color: 'var(--hg-amber)' }}>
-                        H = {f.entropy} bits
-                      </span>
+                      <span className="mono hg-copy-xs hg-tone-amber">H = {f.entropy} bits</span>
                     </div>
-                    <div className="mono" style={{ fontSize: 11.5, marginTop: 6 }}>
-                      {f.file}:{f.line} → <span style={{ color: 'var(--hg-cyan)' }}>{f.redactedPreview}</span>
+                    <div className="mono hg-meta-line hg-tone-primary hg-mt-6">
+                      {f.file}:{f.line} → <span className="hg-tone-cyan">{f.redactedPreview}</span>
                     </div>
-                    <div style={{ fontSize: 12, color: 'var(--hg-text-secondary)', marginTop: 6 }}>
-                      Remediation: {f.remediation}
-                    </div>
-                  </div>
+                    <div className="hg-copy-sm hg-mt-6">Remediation: {f.remediation}</div>
+                  </Panel>
                 ))}
               </div>
             )}
-          </div>
+          </Panel>
 
-          <div className="hg-card">
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: 10
-              }}
-            >
+          <Panel>
+            <div className="hg-row-between hg-section-heading">
               <span className="hg-pane-title">Interactive Secret Probe</span>
-              <button
-                type="button"
-                className="hg-pill-btn"
-                style={{ height: 24, fontSize: 11 }}
-                onClick={injectSampleLeak}
-              >
+              <Button size="sm" onClick={injectSampleLeak}>
                 Test Sample Key
-              </button>
+              </Button>
             </div>
-            <textarea
+            <Textarea
               rows={5}
+              mono
+              aria-label="Interactive secret probe input"
               value={probeInput}
               onChange={(e) => setProbeInput(e.target.value)}
-              className="mono"
-              style={{
-                width: '100%',
-                padding: 10,
-                borderRadius: 6,
-                background: 'var(--hg-bg-void)',
-                border: '1px solid var(--hg-border-default)',
-                fontSize: 12,
-                outline: 'none'
-              }}
             />
-            <div style={{ marginTop: 10 }}>
+            <div className="hg-mt-10">
               {probeReport.findings.length === 0 ? (
-                <div className="mono" style={{ fontSize: 11.5, color: 'var(--hg-emerald)' }}>
+                <div className="mono hg-meta-line hg-tone-emerald">
                   ✓ Probe clean ({probeReport.scannedLines} lines checked)
                 </div>
               ) : (
                 probeReport.findings.map((hit) => (
-                  <div
+                  <AlertBanner
                     key={hit.id}
-                    className="mono"
-                    style={{
-                      fontSize: 11.5,
-                      color: 'var(--hg-rose)',
-                      padding: '6px 8px',
-                      background: 'var(--hg-rose-soft)',
-                      borderRadius: 4,
-                      marginTop: 6
-                    }}
+                    variant="error"
+                    compact
+                    className="mono hg-probe-hit"
                   >
-                    [{hit.severity}] {hit.ruleId} line {hit.line}: {hit.redactedPreview} (H={hit.entropy})
-                  </div>
+                    [{hit.severity}] {hit.ruleId} line {hit.line}: {hit.redactedPreview} (H=
+                    {hit.entropy})
+                  </AlertBanner>
                 ))
               )}
             </div>
-          </div>
+          </Panel>
         </div>
       </div>
     </div>

@@ -2,6 +2,7 @@ import { memo, useMemo } from 'react';
 import { GRAPH_COLORS, analyzeSecretRisk, computeGraphLanes } from '../core/engine';
 import type { BranchRef, CommitNode, SecretScanReport } from '../core/types';
 import { BranchIcon } from './Icons';
+import { AlertBanner, Button } from './ui';
 
 interface BranchGraphProps {
   commits: CommitNode[];
@@ -117,34 +118,19 @@ export const BranchGraph = memo(function BranchGraph({
             Loading repository commits from GitHub…
           </div>
         ) : rows.length === 0 && error ? (
-          <div
-            role="alert"
-            style={{
-              margin: 12,
-              padding: '10px 12px',
-              borderRadius: 6,
-              background: 'var(--hg-rose-soft)',
-              border: '1px solid rgba(251, 113, 133, 0.35)',
-              color: '#fecdd3',
-              fontSize: 12,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10
-            }}
+          <AlertBanner
+            variant="error"
+            className="hg-m-12"
+            action={
+              onRetry ? (
+                <Button variant="danger" size="sm" onClick={onRetry}>
+                  Retry
+                </Button>
+              ) : undefined
+            }
           >
-            <span>{error}</span>
-            {onRetry && (
-              <button
-                type="button"
-                className="hg-pill-btn danger"
-                style={{ height: 24, fontSize: 11, flexShrink: 0 }}
-                onClick={onRetry}
-              >
-                Retry
-              </button>
-            )}
-          </div>
+            {error}
+          </AlertBanner>
         ) : null}
         {rows.map((row) => {
           const isSelected = row.commit.sha === selectedSha;
@@ -236,7 +222,7 @@ export const BranchGraph = memo(function BranchGraph({
                     cx={cx}
                     cy={cy}
                     r={isHead ? 4.5 : 3.8}
-                    fill={isSelected || isHead ? nodeColor : '#090b0f'}
+                    fill={isSelected || isHead ? nodeColor : 'var(--hg-bg-base)'}
                     stroke={nodeColor}
                     strokeWidth={2}
                   />
