@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { analyzeSecretRisk } from '../core/engine';
 import type { CommitNode, DiffFile, DiffHunk, DiffLine } from '../core/types';
 import { DiffIcon, ShieldIcon } from './Icons';
+import { ToggleButton } from './AriaPrimitives';
 
 interface DiffViewerProps {
   commit: CommitNode;
@@ -120,15 +121,15 @@ export function DiffViewer({
               outline: 'none'
             }}
           />
-          <button
-            type="button"
+          <ToggleButton
+            pressed={diffMode === 'split'}
             className={`hg-pill-btn ${diffMode === 'split' ? 'active' : ''}`}
             style={{ height: 24, padding: '0 8px', fontSize: 11 }}
             onClick={onToggleDiffMode}
             title="Toggle Split / Unified diff (d)"
           >
             {diffMode === 'split' ? 'Split' : 'Unified'}
-          </button>
+          </ToggleButton>
           <button
             type="button"
             className="hg-pill-btn hg-btn-violet"

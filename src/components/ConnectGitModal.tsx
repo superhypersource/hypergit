@@ -11,6 +11,7 @@ import {
 } from '../core/gitBrowserConnector';
 import type { RepoSnapshot } from '../core/types';
 import { CopyCodeBlock } from './CopyCodeBlock';
+import { Tab, TabList, TabPanel, Tabs } from './AriaPrimitives';
 import { BranchIcon } from './Icons';
 
 interface ConnectGitModalProps {
@@ -152,41 +153,39 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
           </button>
         </div>
 
-        <div className="hg-nav-tabs" style={{ borderBottom: '1px solid var(--hg-border-subtle)', paddingBottom: 8 }}>
-          <button
-            type="button"
+        <Tabs
+          value={tab}
+          onValueChange={(next) => {
+            setTab(next as 'github' | 'local' | 'bridge');
+            setError(null);
+          }}
+        >
+        <TabList
+          aria-label="Git connection source"
+          className="hg-nav-tabs"
+          style={{ borderBottom: '1px solid var(--hg-border-subtle)', paddingBottom: 8 }}
+        >
+          <Tab
+            value="github"
             className={`hg-nav-tab ${tab === 'github' ? 'active' : ''}`}
-            onClick={() => {
-              setTab('github');
-              setError(null);
-            }}
           >
             GitHub Live
-          </button>
-          <button
-            type="button"
+          </Tab>
+          <Tab
+            value="local"
             className={`hg-nav-tab ${tab === 'local' ? 'active' : ''}`}
-            onClick={() => {
-              setTab('local');
-              setError(null);
-            }}
           >
             Local .git Folder
-          </button>
-          <button
-            type="button"
+          </Tab>
+          <Tab
+            value="bridge"
             className={`hg-nav-tab ${tab === 'bridge' ? 'active' : ''}`}
-            onClick={() => {
-              setTab('bridge');
-              setError(null);
-            }}
           >
             Local CLI Bridge
-          </button>
-        </div>
+          </Tab>
+        </TabList>
 
-        {tab === 'github' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <TabPanel value="github" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
               Connect to any GitHub organization (<span className="mono">https://github.com/superhypersource</span>) or repository (<span className="mono">owner/repo</span>) to inspect live branches, commit graph, diffs, PRs, and secrets.
             </div>
@@ -319,11 +318,9 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                 </div>
               )}
             </div>
-          </div>
-        )}
+          </TabPanel>
 
-        {tab === 'local' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <TabPanel value="local" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
               Pick any local Git folder from your computer. <span className="mono">hypergit</span> reads <span className="mono">.git/HEAD</span>, branches, and Git objects directly in your browser—zero files leave your device.
             </div>
@@ -354,11 +351,9 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                 Fallback Folder Picker
               </button>
             </div>
-          </div>
-        )}
+          </TabPanel>
 
-        {tab === 'bridge' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <TabPanel value="bridge" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 12.5, color: 'var(--hg-text-secondary)' }}>
               Run the local <span className="mono">hypergit</span> CLI bridge inside any repository for full native <span className="mono">git</span> binary speed (packed objects, working tree status, and staged diffs):
             </div>
@@ -437,8 +432,8 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
               If serving this workbench from a custom origin, pass{' '}
               <span className="mono">--allow-origin &lt;origin&gt;</span>.
             </div>
-          </div>
-        )}
+          </TabPanel>
+        </Tabs>
 
         {error && (
           <div
