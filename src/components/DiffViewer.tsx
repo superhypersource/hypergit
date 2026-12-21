@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { analyzeSecretRisk } from '../core/engine';
 import type { CommitNode, DiffFile, DiffHunk, DiffLine } from '../core/types';
 import { DiffIcon, ShieldIcon } from './Icons';
+import { Badge, Button, Input, Panel } from './ui';
 
 interface DiffViewerProps {
   commit: CommitNode;
@@ -95,57 +96,38 @@ export function DiffViewer({
   };
 
   return (
-    <div className="hg-pane">
+    <Panel variant="pane">
       <div className="hg-pane-header">
         <span className="hg-pane-title">
           <DiffIcon size={13} />
           <span>Diff · {commit.shortSha}</span>
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <input
+          <Input
             type="search"
+            size="sm"
             className="hg-diff-filter-input"
             aria-label="Filter changed files"
             placeholder="Filter…"
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
-            style={{
-              height: 24,
-              width: 118,
-              padding: '0 8px',
-              borderRadius: 4,
-              background: 'var(--hg-bg-void)',
-              border: '1px solid var(--hg-border-default)',
-              fontSize: 11.5,
-              outline: 'none'
-            }}
+            style={{ width: 118 }}
           />
-          <button
-            type="button"
-            className={`hg-pill-btn ${diffMode === 'split' ? 'active' : ''}`}
-            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+          <Button
+            size="sm"
+            variant={diffMode === 'split' ? 'active' : 'default'}
             onClick={onToggleDiffMode}
             title="Toggle Split / Unified diff (d)"
           >
             {diffMode === 'split' ? 'Split' : 'Unified'}
-          </button>
-          <button
-            type="button"
-            className="hg-pill-btn hg-btn-violet"
-            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-            onClick={onRunCliDiff}
-          >
+          </Button>
+          <Button size="sm" variant="violet" onClick={onRunCliDiff}>
             Open in MCP
-          </button>
+          </Button>
           {onOpenPrGate && (
-            <button
-              type="button"
-              className="hg-pill-btn active"
-              style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-              onClick={onOpenPrGate}
-            >
+            <Button size="sm" variant="active" onClick={onOpenPrGate}>
               PR Gate
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -182,15 +164,14 @@ export function DiffViewer({
         </div>
 
         {secretReport.findings.length > 0 && (
-          <button
-            type="button"
-            className="hg-pill-btn danger"
+          <Button
+            variant="danger"
             onClick={onInspectSecrets}
             title="Inspect secret findings in this commit"
           >
             <ShieldIcon size={13} />
             {secretReport.findings.length} Secret Alert(s)
-          </button>
+          </Button>
         )}
       </div>
 
@@ -244,15 +225,12 @@ export function DiffViewer({
             {loadingMessage ?? `Loading diff for ${commit.shortSha} from GitHub…`}
           </div>
         ) : error ? (
-          <div
+          <Panel
+            variant="alert"
             role="alert"
             style={{
               margin: 16,
               padding: '12px 14px',
-              borderRadius: 6,
-              background: 'var(--hg-rose-soft)',
-              border: '1px solid rgba(251, 113, 133, 0.35)',
-              color: '#fecdd3',
               fontSize: 12.5,
               display: 'flex',
               alignItems: 'center',
@@ -262,16 +240,16 @@ export function DiffViewer({
           >
             <span>{error}</span>
             {onRetry && (
-              <button
-                type="button"
-                className="hg-pill-btn danger"
-                style={{ height: 26, fontSize: 11.5, flexShrink: 0 }}
+              <Button
+                size="sm"
+                variant="danger"
+                style={{ fontSize: 11.5, flexShrink: 0 }}
                 onClick={onRetry}
               >
                 Retry
-              </button>
+              </Button>
             )}
-          </div>
+          </Panel>
         ) : visibleFiles.length === 0 ? (
           <div style={{ padding: 24, color: 'var(--hg-text-muted)', textAlign: 'center' }}>
             No changed files match the active filter.
@@ -283,28 +261,18 @@ export function DiffViewer({
               <div key={file.path} className="hg-diff-file-card">
                 <div className="hg-diff-file-head">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    <span
-                      style={{
-                        padding: '1px 5px',
-                        borderRadius: 3,
-                        fontSize: 10,
-                        textTransform: 'uppercase',
-                        background:
-                          file.status === 'added'
-                            ? 'var(--hg-emerald-soft)'
-                            : file.status === 'deleted'
-                              ? 'var(--hg-rose-soft)'
-                              : 'var(--hg-cyan-soft)',
-                        color:
-                          file.status === 'added'
-                            ? 'var(--hg-emerald)'
-                            : file.status === 'deleted'
-                              ? 'var(--hg-rose)'
-                              : 'var(--hg-cyan)'
-                      }}
+                    <Badge
+                      variant={
+                        file.status === 'added'
+                          ? 'emerald'
+                          : file.status === 'deleted'
+                            ? 'rose'
+                            : 'cyan'
+                      }
+                      style={{ textTransform: 'uppercase' }}
                     >
                       {file.status}
-                    </span>
+                    </Badge>
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {file.path}
                     </span>
@@ -312,14 +280,9 @@ export function DiffViewer({
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                     <span style={{ color: 'var(--hg-emerald)' }}>+{file.additions}</span>
                     <span style={{ color: 'var(--hg-rose)' }}>-{file.deletions}</span>
-                    <button
-                      type="button"
-                      className="hg-pill-btn"
-                      style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
-                      onClick={() => copyCliDiff(file)}
-                    >
+                    <Button size="xs" onClick={() => copyCliDiff(file)}>
                       {copiedPath === file.path ? 'Copied' : 'Copy CLI'}
-                    </button>
+                    </Button>
                   </div>
                 </div>
 
@@ -331,14 +294,9 @@ export function DiffViewer({
                       </strong>{' '}
                       Line {finding.line}: {finding.title} ({finding.redactedPreview}, H={finding.entropy})
                     </div>
-                    <button
-                      type="button"
-                      className="hg-pill-btn danger"
-                      style={{ height: 22, fontSize: 11 }}
-                      onClick={onInspectSecrets}
-                    >
+                    <Button size="xs" variant="danger" onClick={onInspectSecrets}>
                       Open Secret Gate
-                    </button>
+                    </Button>
                   </div>
                 ))}
 
@@ -413,6 +371,6 @@ export function DiffViewer({
           })
         )}
       </div>
-    </div>
+    </Panel>
   );
 }

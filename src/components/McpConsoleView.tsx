@@ -3,6 +3,7 @@ import { executeHyperAction } from '../core/engine';
 import type { HyperActionName, RepoSnapshot } from '../core/types';
 import { CopyCodeBlock, formatCliCommand } from './CopyCodeBlock';
 import { McpIcon } from './Icons';
+import { Badge, Button, Panel } from './ui';
 
 interface McpConsoleViewProps {
   repo: RepoSnapshot;
@@ -118,8 +119,8 @@ export function McpConsoleView({
   return (
     <div className="hg-panel-scroll">
       <div className="hg-container">
-        <div
-          className="hg-card"
+        <Panel
+          variant="card"
           style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 }}
         >
           <div>
@@ -138,15 +139,17 @@ export function McpConsoleView({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span className="hg-badge-count ok">stdio JSON-RPC 2.0</span>
+            <Badge variant="emerald" pill>
+              stdio JSON-RPC 2.0
+            </Badge>
             <span className="mono" style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>
               {result.executionMs}ms
             </span>
           </div>
-        </div>
+        </Panel>
 
         <div className="hg-two-col">
-          <div className="hg-card">
+          <Panel variant="card">
             <div className="hg-pane-title" style={{ marginBottom: 10 }}>
               5 Native Git Actions
             </div>
@@ -161,7 +164,7 @@ export function McpConsoleView({
                     style={{
                       textAlign: 'left',
                       padding: '10px 12px',
-                      borderRadius: 6,
+                      borderRadius: 'var(--hg-radius-sm)',
                       background: active ? 'var(--hg-cyan-soft)' : 'var(--hg-bg-void)',
                       border: `1px solid ${active ? 'var(--hg-cyan)' : 'var(--hg-border-subtle)'}`
                     }}
@@ -189,9 +192,9 @@ export function McpConsoleView({
                 );
               })}
             </div>
-          </div>
+          </Panel>
 
-          <div className="hg-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <Panel variant="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div
               style={{
                 display: 'flex',
@@ -253,14 +256,13 @@ export function McpConsoleView({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   {(['opencode', 'REA', 'Gemini CLI'] as const).map((agent) => (
-                    <button
+                    <Button
                       key={agent}
-                      type="button"
-                      className={`hg-pill-btn ${agentTarget === agent ? 'active' : ''}`}
+                      variant={agentTarget === agent ? 'active' : 'default'}
                       onClick={() => setAgentTarget(agent)}
                     >
                       {agent}
-                    </button>
+                    </Button>
                   ))}
                 </div>
                 <CopyCodeBlock
@@ -269,7 +271,7 @@ export function McpConsoleView({
                 />
               </div>
             )}
-          </div>
+          </Panel>
         </div>
       </div>
     </div>

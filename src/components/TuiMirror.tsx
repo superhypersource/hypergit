@@ -3,6 +3,7 @@ import { executeHyperAction } from '../core/engine';
 import type { HyperActionName, RepoSnapshot } from '../core/types';
 import { CopyCodeBlock, formatCliCommand } from './CopyCodeBlock';
 import { TerminalIcon } from './Icons';
+import { Button, Input, Panel } from './ui';
 
 interface TuiMirrorProps {
   repo: RepoSnapshot;
@@ -95,12 +96,13 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
         minHeight: 0,
         display: 'flex',
         flexDirection: 'column',
-        background: '#030406',
+        background: 'var(--hg-bg-void)',
         padding: 12,
         gap: 10
       }}
     >
-      <div
+      <Panel
+        variant="inset"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -108,8 +110,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           flexWrap: 'wrap',
           gap: 8,
           padding: '8px 10px',
-          border: '1px solid var(--hg-border-default)',
-          borderRadius: 6,
+          borderColor: 'var(--hg-border-default)',
           background: 'var(--hg-bg-base)'
         }}
       >
@@ -119,25 +120,22 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
             TUI MIRROR
           </span>
           {TUI_TABS.map((tab) => (
-            <button
+            <Button
               key={tab.action}
-              type="button"
-              className={`hg-pill-btn ${action === tab.action ? 'active' : ''}`}
-              style={{ height: 24, fontSize: 11 }}
+              size="sm"
+              variant={action === tab.action ? 'active' : 'default'}
               onClick={() => {
                 setAction(tab.action);
                 setPromptError(null);
               }}
             >
               [{tab.key}] {tab.cmd}
-            </button>
+            </Button>
           ))}
         </div>
 
-        <button type="button" className="hg-pill-btn" onClick={onExitTui}>
-          Return to Workbench (t)
-        </button>
-      </div>
+        <Button onClick={onExitTui}>Return to Workbench (t)</Button>
+      </Panel>
 
       <pre
         className="hg-pre-terminal"
@@ -147,7 +145,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           overflow: 'auto',
           fontSize: 12.5,
           lineHeight: 1.55,
-          color: '#dbeafe'
+          color: 'var(--hg-text-primary)'
         }}
       >
         {result.tuiText}
@@ -167,7 +165,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           flexWrap: 'wrap',
           gap: 8,
           padding: '6px 10px',
-          borderRadius: 6,
+          borderRadius: 'var(--hg-radius-sm)',
           border: '1px solid var(--hg-border-default)',
           background: 'var(--hg-bg-base)'
         }}
@@ -185,22 +183,16 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           <span className="mono" style={{ color: 'var(--hg-cyan)', fontWeight: 700 }}>
             hypergit&gt;
           </span>
-          <input
-            className="mono"
+          <Input
+            variant="ghost"
+            mono
             value={promptInput}
             onChange={(e) => {
               setPromptInput(e.target.value);
               if (promptError) setPromptError(null);
             }}
             placeholder="Type :graph, :diff, :inspect, :pr, :secret, or :gui"
-            style={{
-              flex: 1,
-              minWidth: 0,
-              background: 'transparent',
-              border: 'none',
-              outline: 'none',
-              fontSize: 12
-            }}
+            style={{ flex: 1, minWidth: 0, fontSize: 12 }}
           />
         </form>
         <CopyCodeBlock
