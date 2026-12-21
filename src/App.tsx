@@ -696,7 +696,7 @@ export function App() {
               </div>
             </div>
             <div className="hg-ring-wrap" aria-hidden="true">
-              <svg className="hg-ring-svg" viewBox="0 0 36 36">
+              <svg className="hg-ring-svg" viewBox="0 0 36 36" aria-hidden="true">
                 <circle cx="18" cy="18" r="14" className="hg-ring-track" />
                 <circle
                   cx="18"
