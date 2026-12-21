@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   triage:
-    uses: superhypersource/.github/.github/workflows/reusable-conflict-triage.yml@main
+    uses: superhypersource/.github/.github/workflows/reusable-conflict-triage.yml@c5e7e2ff1748a0e24d6a0954640c892d8ef1eda0 # v1
     with:
       base-branch: 'main'
       test-command: 'npm test'
