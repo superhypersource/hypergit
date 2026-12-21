@@ -224,8 +224,12 @@ describe('hypergit bridge and MCP lifecycle, probes, and body limits', () => {
       const { code, signal } = await exitPromise;
       const elapsed = Date.now() - started;
 
-      assert.equal(signal, null);
-      assert.equal(code, 0);
+      if (process.platform !== 'win32') {
+        // Windows has no POSIX SIGTERM delivery: child.kill('SIGTERM') terminates
+        // the process forcefully, so graceful drain is asserted on POSIX only.
+        assert.equal(signal, null);
+        assert.equal(code, 0);
+      }
       assert.ok(elapsed < 2000, `Expected bounded exit, took ${elapsed}ms`);
     } finally {
       keepAliveAgent.destroy();
@@ -281,10 +285,12 @@ describe('hypergit bridge and MCP lifecycle, probes, and body limits', () => {
       const { code, signal } = await exitPromise;
       const elapsed = Date.now() - started;
 
-      assert.equal(signal, null);
-      assert.equal(code, 0);
+      if (process.platform !== 'win32') {
+        assert.equal(signal, null);
+        assert.equal(code, 0);
+        assert.match(stderr, /Received SIGTERM/);
+      }
       assert.ok(elapsed < 2000, `Expected bounded MCP shutdown, took ${elapsed}ms`);
-      assert.match(stderr, /Received SIGTERM/);
 
       for (const line of stdout.split(/\r?\n/).filter((l) => l.trim().length > 0)) {
         const parsed = JSON.parse(line) as { jsonrpc: string };
