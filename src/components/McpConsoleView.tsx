@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { buildMcpToolCallRequest } from '../core/demoRepo';
 import { executeHyperAction } from '../core/engine';
 import type { HyperActionName, RepoSnapshot } from '../core/types';
 import { CopyCodeBlock, formatCliCommand } from './CopyCodeBlock';
@@ -61,22 +62,11 @@ export function McpConsoleView({
   const mcpRequestJson = useMemo(
     () =>
       JSON.stringify(
-        {
-          jsonrpc: '2.0',
-          id: 42,
-          method: 'tools/call',
-          params: {
-            name: result.mcpTool,
-            arguments:
-              selectedAction === 'visual_diff' || selectedAction === 'secret_check'
-                ? { rev: selectedSha.slice(0, 7), demo: true }
-                : { demo: true }
-          }
-        },
+        buildMcpToolCallRequest(repo, selectedAction, result.mcpTool, selectedSha),
         null,
         2
       ),
-    [result.mcpTool, selectedAction, selectedSha]
+    [repo, result.mcpTool, selectedAction, selectedSha]
   );
 
   const mcpResponseJson = useMemo(

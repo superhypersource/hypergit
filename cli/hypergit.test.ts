@@ -146,9 +146,8 @@ describe('hypergit CLI safety gates and diff loading', () => {
       const ossGate = parsed.data.gates.find((g) => g.id === 'gate-oss');
 
       assert.equal(secretGate?.status, 'fail');
-      assert.equal(tsGate?.status, 'skip');
-      assert.equal(tsGate?.durationMs, 0);
-      assert.equal(rustGate?.status, 'skip');
+      assert.equal(tsGate, undefined);
+      assert.equal(rustGate, undefined);
       assert.equal(ossGate?.status, 'pass');
       assert.ok(ossGate?.detail.includes('MIT'), `expected MIT in detail, got: ${ossGate?.detail}`);
       assert.ok(ossGate?.detail.includes('LICENSE'));

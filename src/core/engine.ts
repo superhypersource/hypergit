@@ -575,37 +575,40 @@ export function evaluatePrReview(
         ? `0 high/critical secrets across ${secretReport.scannedLines} lines`
         : `${secretReport.criticalCount} critical, ${secretReport.highCount} high-severity secret leak(s) detected`,
       durationMs: options?.secretDurationMs ?? 0
-    },
-    {
-      id: 'gate-ts',
-      label: 'TypeScript Strict & CLI Parity',
-      status: tsCheck ? tsCheck.status : 'skip',
-      detail: tsCheck
-        ? tsCheck.detail
-        : 'Unverified — TypeScript typecheck was not executed in this run',
-      durationMs: tsCheck ? tsCheck.durationMs : 0
-    },
-    {
-      id: 'gate-rust',
-      label: 'Rust Phase 2 Core Ready Check',
-      status: rustCheck ? rustCheck.status : 'skip',
-      detail: rustCheck
-        ? rustCheck.detail
-        : 'Unverified — cargo test was not executed in this run',
-      durationMs: rustCheck ? rustCheck.durationMs : 0
-    },
-    {
-      id: 'gate-oss',
-      label: 'Repository License Check',
-      status: hasDetectedLicense ? 'pass' : 'warn',
-      detail: hasDetectedLicense
-        ? repo.licenseFile
-          ? `Detected ${normalizedLicense} from ${repo.licenseFile}`
-          : `Detected ${normalizedLicense} from repository metadata`
-        : 'No LICENSE file or SPDX license metadata detected in repository',
-      durationMs: 0
     }
   ];
+
+  if (tsCheck) {
+    gates.push({
+      id: 'gate-ts',
+      label: 'TypeScript Strict & CLI Parity',
+      status: tsCheck.status,
+      detail: tsCheck.detail,
+      durationMs: tsCheck.durationMs
+    });
+  }
+
+  if (rustCheck) {
+    gates.push({
+      id: 'gate-rust',
+      label: 'Rust Phase 2 Core Ready Check',
+      status: rustCheck.status,
+      detail: rustCheck.detail,
+      durationMs: rustCheck.durationMs
+    });
+  }
+
+  gates.push({
+    id: 'gate-oss',
+    label: 'Repository License Check',
+    status: hasDetectedLicense ? 'pass' : 'warn',
+    detail: hasDetectedLicense
+      ? repo.licenseFile
+        ? `Detected ${normalizedLicense} from ${repo.licenseFile}`
+        : `Detected ${normalizedLicense} from repository metadata`
+      : 'No LICENSE file or SPDX license metadata detected in repository',
+    durationMs: 0
+  });
 
   const hasFailedGate = gates.some((g) => g.status === 'fail');
   const mergeable = secretReport.passed && !hasFailedGate;

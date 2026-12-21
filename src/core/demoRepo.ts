@@ -1,4 +1,4 @@
-import type { CommitNode, RepoSnapshot } from './types.js';
+import type { CommitNode, HyperActionName, RepoSnapshot } from './types.js';
 import { parseUnifiedDiff } from './engine.js';
 
 const DEMO_GH_TOKEN = ['ghp_', '9xHyperOpenSourceDemoToken2026AbCd'].join('');
@@ -315,6 +315,7 @@ new file mode 100644
 export const DEMO_REPOS: RepoSnapshot[] = [
   {
     id: 'hypergit',
+    source: 'demo',
     org: 'superhypersource',
     name: 'hypergit',
     fullName: 'superhypersource/hypergit',
@@ -369,6 +370,7 @@ export const DEMO_REPOS: RepoSnapshot[] = [
   },
   {
     id: 'rea-agent-bus',
+    source: 'demo',
     org: 'superhypersource',
     name: 'rea-agent-bus',
     fullName: 'superhypersource/rea-agent-bus',
@@ -405,3 +407,77 @@ export const DEMO_REPOS: RepoSnapshot[] = [
     }
   }
 ];
+
+const DEMO_REPO_IDS = new Set(DEMO_REPOS.map((repo) => repo.id));
+
+/**
+ * Returns true only for built-in demo fixtures. Snapshots without an explicit
+ * `source` field default to live behavior unless their ID matches a built-in
+ * demo fixture, preserving backward compatibility with older bridge payloads.
+ */
+export function isDemoRepo(repo: Pick<RepoSnapshot, 'id' | 'source'>): boolean {
+  if (repo.source !== undefined) {
+    return repo.source === 'demo';
+  }
+  return DEMO_REPO_IDS.has(repo.id);
+}
+
+/**
+ * Builds the JSON-RPC 2.0 `tools/call` payload displayed in the MCP console.
+ * Includes `demo: true` only for demo repositories and omits `demo` for live repositories.
+ */
+export function buildMcpToolCallRequest(
+  repo: Pick<RepoSnapshot, 'id' | 'source'>,
+  action: HyperActionName,
+  mcpTool: string,
+  selectedSha: string
+): {
+  jsonrpc: '2.0';
+  id: number;
+  method: 'tools/call';
+  params: {
+    name: string;
+    arguments: Record<string, unknown>;
+  };
+} {
+  const args: Record<string, unknown> = {};
+  if ((action === 'visual_diff' || action === 'secret_check') && selectedSha) {
+    args.rev = selectedSha.slice(0, 7);
+  }
+  if (isDemoRepo(repo)) {
+    args.demo = true;
+  }
+  return {
+    jsonrpc: '2.0',
+    id: 42,
+    method: 'tools/call',
+    params: {
+      name: mcpTool,
+      arguments: args
+    }
+  };
+}
+
+/**
+ * Applies the demo-only `DEV_RELAY_TOKEN` diff remediation filter.
+ * Always returns `commit` unchanged for live repositories.
+ */
+export function applyDemoSecretRemediation(
+  repo: Pick<RepoSnapshot, 'id' | 'source'>,
+  commit: CommitNode,
+  secretRemediated: boolean
+): CommitNode {
+  if (!secretRemediated || !isDemoRepo(repo)) {
+    return commit;
+  }
+  return {
+    ...commit,
+    files: commit.files.map((f) => ({
+      ...f,
+      hunks: f.hunks.map((h) => ({
+        ...h,
+        lines: h.lines.filter((l) => !l.content.includes('DEV_RELAY_TOKEN'))
+      }))
+    }))
+  };
+}

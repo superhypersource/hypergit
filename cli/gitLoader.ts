@@ -1273,6 +1273,7 @@ export async function loadRepoSnapshot(options: LoadRepoSnapshotOptions): Promis
 
   return {
     id: repoName,
+    source: 'cli',
     org: 'local',
     name: repoName,
     fullName: `local/${repoName}`,
