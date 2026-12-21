@@ -1,4 +1,7 @@
+@import '../design/tokens/tokens.css';
+@import '../design/tokens/hypergit.css';
 @import '../design/tokens.css';
+@import '../design/tokens/a11y.css';
 
 *,
 *::before,
@@ -159,11 +162,16 @@ button {
   font-family: var(--hg-font-mono);
   color: var(--hg-text-primary);
   max-width: 220px;
-  outline: none;
 }
 
 .hg-repo-select:focus {
   border-color: var(--hg-border-focus);
+}
+
+.hg-repo-select:focus-visible {
+  border-color: var(--hg-border-focus);
+  outline: var(--shs-focus-ring-width, 2px) solid var(--shs-color-accent-focus, var(--hg-border-focus));
+  outline-offset: var(--shs-focus-ring-offset, 2px);
 }
 
 .hg-branch-pill {
@@ -1130,10 +1138,15 @@ button {
 .hg-palette-input {
   flex: 1;
   border: none;
-  outline: none;
+  border-radius: var(--hg-radius-xs);
   background: transparent;
   font-size: 14px;
   color: var(--hg-text-primary);
+}
+
+.hg-palette-input:focus-visible {
+  outline: var(--shs-focus-ring-width, 2px) solid var(--shs-color-accent-focus, var(--hg-border-focus));
+  outline-offset: var(--shs-focus-ring-offset, 2px);
 }
 
 .hg-palette-list {
