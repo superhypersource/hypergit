@@ -2,8 +2,10 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
+import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { executeHyperAction } from '../src/core/engine.js';
+import { DEMO_REPOS } from '../src/core/demoRepo.js';
+import { executeHyperAction, executeSnippetSecretCheck } from '../src/core/engine.js';
 import type {
   ActionParams,
   BranchOperation,
@@ -12,7 +14,7 @@ import type {
   RepoSnapshot
 } from '../src/core/types.js';
 import { startMcpServer } from '../mcp/server.js';
-import { createSnapshotLoader, loadRepoSnapshot } from './gitLoader.js';
+import { createSnapshotLoader, loadRepoSnapshot, type SnapshotLoader } from './gitLoader.js';
 import { executeGitWriteAction } from './gitWriter.js';
 import {
   DEFAULT_MAX_BODY_BYTES,
@@ -192,12 +194,13 @@ export interface BridgeServerOptions {
   maxBodyBytes?: number;
   shutdownTimeoutMs?: number | string;
   isDraining?: () => boolean;
+  snapshotLoader?: SnapshotLoader;
 }
 
 export function createBridgeServer(options: BridgeServerOptions = {}): Server {
   const allowedOrigins = buildAllowedOrigins(options.allowOrigins);
   const bridgeToken = options.bridgeToken ?? randomBytes(32).toString('hex');
-  const snapshotLoader = createSnapshotLoader();
+  const snapshotLoader = options.snapshotLoader ?? createSnapshotLoader();
   const serializedSnapshots = new WeakMap<RepoSnapshot, string>();
   const maxBodyBytes = resolvePositiveInt(
     options.maxBodyBytes ?? process.env.HYPERGIT_MAX_BODY_BYTES,
@@ -304,6 +307,19 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
             return;
           }
 
+          if (action === 'secret_check' && typeof params.snippet === 'string' && params.snippet.length > 0) {
+            const repoFullName = options.demo
+              ? DEMO_REPOS[0].fullName
+              : `local/${basename(resolve(options.repoPath ?? process.cwd()))}`;
+            const result = executeSnippetSecretCheck(params.snippet, {
+              repoFullName,
+              stagedOnly: params.stagedOnly
+            });
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify(result));
+            return;
+          }
+
           const snapshot = await snapshotLoader.load({
             repoPath: options.repoPath,
             demo: options.demo,
@@ -312,7 +328,9 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
             head: params.head,
             rev: params.rev,
             limit: params.limit,
-            runChecks: action === 'pr_review'
+            runChecks: action === 'pr_review',
+            includeCommitPatches: action !== 'inspect_repo' && action !== 'branch_graph',
+            includeCommits: action !== 'inspect_repo'
           });
           const result = executeHyperAction(snapshot, action, params);
           res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -533,7 +551,9 @@ async function main(): Promise<void> {
     head: params.head,
     rev: params.rev,
     limit: params.limit,
-    runChecks: action === 'pr_review'
+    runChecks: action === 'pr_review',
+    includeCommitPatches: action !== 'inspect_repo' && action !== 'branch_graph',
+    includeCommits: action !== 'inspect_repo'
   });
   const result = executeHyperAction(snapshot, action, params);
 

@@ -616,4 +616,137 @@ describe('hypergit MCP server protocol, schemas, and write tools', () => {
       rmSync(repoDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
+
+  it('short-circuits hypergit_secret_check with non-empty snippet without invoking snapshotLoader.load', async () => {
+    let loadCalls = 0;
+    const { handleRequest } = createMcpRequestHandler({
+      snapshotLoader: {
+        async load() {
+          loadCalls++;
+          throw new Error('snapshotLoader.load must not be called for inline snippet secret checks');
+        }
+      }
+    });
+
+    const cleanResp = await handleRequest({
+      jsonrpc: '2.0',
+      id: 50,
+      method: 'tools/call',
+      params: {
+        name: 'hypergit_secret_check',
+        arguments: { snippet: 'export const ok = true;\n' }
+      }
+    });
+    const cleanRes = cleanResp?.result as {
+      isError?: boolean;
+      content: Array<{ text: string }>;
+      structuredContent: {
+        action: string;
+        mcpTool: string;
+        data: { passed: boolean; scannedFiles: number; scannedLines: number };
+      };
+    };
+    assert.notEqual(cleanRes.isError, true);
+    assert.equal(cleanRes.structuredContent.action, 'secret_check');
+    assert.equal(cleanRes.structuredContent.mcpTool, 'hypergit_secret_check');
+    assert.equal(cleanRes.structuredContent.data.passed, true);
+    assert.equal(cleanRes.structuredContent.data.scannedFiles, 1);
+    assert.ok(cleanRes.content[0].text.includes('HYPERGIT SECRET GATE :: PASS'));
+
+    const fakeToken = ['gho_', '9912AbCdEfGhIjKlMnOpQrSt'].join('');
+    const blockedResp = await handleRequest({
+      jsonrpc: '2.0',
+      id: 51,
+      method: 'tools/call',
+      params: {
+        name: 'hypergit_secret_check',
+        arguments: { snippet: `const secret = "${fakeToken}";` }
+      }
+    });
+    const blockedRes = blockedResp?.result as {
+      isError?: boolean;
+      content: Array<{ text: string }>;
+      structuredContent: {
+        data: { passed: boolean; criticalCount: number };
+      };
+    };
+    assert.equal(blockedRes.isError, true);
+    assert.equal(blockedRes.structuredContent.data.passed, false);
+    assert.equal(blockedRes.structuredContent.data.criticalCount, 1);
+    assert.ok(blockedRes.content[0].text.includes('HYPERGIT SECRET GATE :: BLOCKED'));
+    assert.equal(loadCalls, 0);
+  });
+
+  it('passes patch-scope flags per tool and isolates cached patchless snapshots from visual_diff', async () => {
+    const repoDir = createTempRepo();
+    try {
+      writeFileSync(join(repoDir, 'module.ts'), 'export const value = 123;\n');
+      git(repoDir, ['add', 'module.ts']);
+      git(repoDir, ['commit', '-m', 'add module.ts']);
+
+      const observedOptions: Array<{
+        includeCommitPatches?: boolean;
+        includeCommits?: boolean;
+      }> = [];
+      const { createSnapshotLoader } = await import('../cli/gitLoader.js');
+      const innerLoader = createSnapshotLoader({ ttlMs: 10_000 });
+      const spyLoader = {
+        async load(opts: Parameters<typeof innerLoader.load>[0]) {
+          observedOptions.push({
+            includeCommitPatches: opts.includeCommitPatches,
+            includeCommits: opts.includeCommits
+          });
+          // Strip signal so createSnapshotLoader exercises the cache
+          const { signal: _signal, ...cacheableOpts } = opts;
+          return innerLoader.load(cacheableOpts);
+        },
+        invalidate: innerLoader.invalidate,
+        clear: innerLoader.clear
+      };
+
+      const { handleRequest } = createMcpRequestHandler({
+        repoPath: repoDir,
+        snapshotLoader: spyLoader
+      });
+
+      const inspectResp = await handleRequest({
+        jsonrpc: '2.0',
+        id: 60,
+        method: 'tools/call',
+        params: { name: 'hypergit_inspect_repo', arguments: { repoPath: repoDir } }
+      });
+      assert.ok(inspectResp?.result);
+
+      const graphResp = await handleRequest({
+        jsonrpc: '2.0',
+        id: 61,
+        method: 'tools/call',
+        params: { name: 'hypergit_branch_graph', arguments: { repoPath: repoDir } }
+      });
+      const graphData = (graphResp?.result as {
+        structuredContent: { data: { nodes: Array<{ subject: string }> } };
+      }).structuredContent.data;
+      assert.equal(graphData.nodes[0].subject, 'add module.ts');
+
+      const diffResp = await handleRequest({
+        jsonrpc: '2.0',
+        id: 62,
+        method: 'tools/call',
+        params: { name: 'hypergit_visual_diff', arguments: { repoPath: repoDir } }
+      });
+      const diffData = (diffResp?.result as {
+        structuredContent: { data: { files: Array<{ path: string }> } };
+      }).structuredContent.data;
+      assert.equal(diffData.files.length, 1);
+      assert.equal(diffData.files[0].path, 'module.ts');
+
+      assert.deepEqual(observedOptions, [
+        { includeCommitPatches: false, includeCommits: false },
+        { includeCommitPatches: false, includeCommits: true },
+        { includeCommitPatches: true, includeCommits: true }
+      ]);
+    } finally {
+      rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
 });
