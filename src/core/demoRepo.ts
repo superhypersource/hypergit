@@ -25,7 +25,8 @@ function buildCommit(
     signed: input.signed,
     files,
     totalAdditions,
-    totalDeletions
+    totalDeletions,
+    diffStatus: 'loaded'
   };
 }
 
