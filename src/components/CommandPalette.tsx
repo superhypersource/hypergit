@@ -68,6 +68,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
           <input
             ref={inputRef}
             className="hg-palette-input"
+            aria-label="Search hypergit commands"
             placeholder="Run hypergit command, jump to commit, or invoke MCP tool…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}

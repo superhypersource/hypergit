@@ -142,7 +142,9 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
                 marginBottom: 10
               }}
             >
-              <span className="hg-pane-title">Interactive Secret Probe</span>
+              <label htmlFor="hg-secret-probe-input" className="hg-pane-title">
+                Interactive Secret Probe
+              </label>
               <button
                 type="button"
                 className="hg-pill-btn"
@@ -153,21 +155,16 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
               </button>
             </div>
             <textarea
+              id="hg-secret-probe-input"
               rows={5}
               value={probeInput}
               onChange={(e) => setProbeInput(e.target.value)}
-              className="mono"
-              style={{
-                width: '100%',
-                padding: 10,
-                borderRadius: 6,
-                background: 'var(--hg-bg-void)',
-                border: '1px solid var(--hg-border-default)',
-                fontSize: 12,
-                outline: 'none'
-              }}
+              aria-invalid={probeReport.findings.length > 0 ? true : undefined}
+              aria-describedby="hg-secret-probe-status"
+              placeholder="Paste snippet, env lines, or token string to run local entropy scan…"
+              className="mono hg-form-control hg-form-textarea"
             />
-            <div style={{ marginTop: 10 }}>
+            <div id="hg-secret-probe-status" role={probeReport.findings.length > 0 ? 'alert' : 'status'} style={{ marginTop: 10 }}>
               {probeReport.findings.length === 0 ? (
                 <div className="mono" style={{ fontSize: 11.5, color: 'var(--hg-emerald)' }}>
                   ✓ Probe clean ({probeReport.scannedLines} lines checked)
