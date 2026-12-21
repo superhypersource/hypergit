@@ -12,7 +12,12 @@ import type {
   RepoSnapshot
 } from '../src/core/types.js';
 import { startMcpServer } from '../mcp/server.js';
-import { createSnapshotLoader, loadRepoSnapshot } from './gitLoader.js';
+import {
+  DiffLoadError,
+  createSnapshotLoader,
+  loadCommitDiff,
+  loadRepoSnapshot
+} from './gitLoader.js';
 import { executeGitWriteAction } from './gitWriter.js';
 import {
   DEFAULT_MAX_BODY_BYTES,
@@ -275,6 +280,39 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
       return;
     }
 
+    if (req.method === 'GET' && urlPath.startsWith('/api/commit/')) {
+      let sha = '';
+      try {
+        sha = decodeURIComponent(urlPath.slice('/api/commit/'.length)).trim();
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Malformed commit SHA in URL' }));
+        return;
+      }
+
+      if (!sha || sha.includes('/') || !/^[0-9a-f]{4,40}$/i.test(sha)) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: `Invalid commit SHA: "${sha}"` }));
+        return;
+      }
+
+      void loadCommitDiff({ repoPath: options.repoPath, demo: options.demo, sha })
+        .then((files) => {
+          const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
+          const totalDeletions = files.reduce((s, f) => s + f.deletions, 0);
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ sha, files, totalAdditions, totalDeletions }));
+        })
+        .catch((err: unknown) => {
+          const statusCode =
+            err instanceof DiffLoadError ? (err.statusCode ?? 400) : 500;
+          const message = err instanceof Error ? err.message : String(err);
+          res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: message }));
+        });
+      return;
+    }
+
     if (req.method === 'POST' && urlPath === '/api/action') {
       void (async () => {
         try {
@@ -339,7 +377,6 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
     res.end(JSON.stringify({ error: 'Not found' }));
   });
 }
-
 export function startBridgeServer(options: {
   repoPath?: string;
   demo?: boolean;

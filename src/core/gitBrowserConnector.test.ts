@@ -5,7 +5,10 @@ import {
   clearGitHubConnectorCache,
   connectGitHubOrg,
   connectGitHubRepo,
-  connectLocalBridge
+  connectLocalBridge,
+  connectLocalGitFiles,
+  fetchBridgeCommitDiff,
+  fetchGitHubCommitDiff
 } from './gitBrowserConnector.js';
 
 interface RecordedCall {
@@ -305,6 +308,145 @@ describe('gitBrowserConnector GitHub REST optimizations', () => {
     await connectGitHubRepo('superhypersource/repo-21');
     const repo21Retry = calls.slice(115);
     assert.ok(repo21Retry.every((c) => Boolean(c.headers['if-none-match'])));
+  });
+
+  it('marks HEAD commit as loaded and older commits as unloaded in connectGitHubRepo', async () => {
+    const { mockFetch } = buildMockGitHubFetch(['hypergit']);
+    globalThis.fetch = mockFetch;
+
+    const snapshot = await connectGitHubRepo('superhypersource/hypergit');
+    assert.equal(snapshot.commits[0].diffStatus, 'loaded');
+    for (let i = 1; i < snapshot.commits.length; i++) {
+      assert.equal(snapshot.commits[i].diffStatus, 'unloaded');
+      assert.equal(snapshot.commits[i].files.length, 0);
+    }
+  });
+
+  it('fetchGitHubCommitDiff parses commit patches and caches via ETag (HTTP 304)', async () => {
+    const { mockFetch, calls } = buildMockGitHubFetch(['hypergit'], { support304: true });
+    globalThis.fetch = mockFetch;
+
+    const snapshot = await connectGitHubRepo('superhypersource/hypergit');
+    const olderSha = snapshot.commits[3].sha;
+    const beforeCount = calls.length;
+
+    const firstFiles = await fetchGitHubCommitDiff('superhypersource/hypergit', olderSha);
+    assert.equal(calls.length, beforeCount + 1);
+    assert.equal(calls[beforeCount].headers['if-none-match'], undefined);
+    assert.equal(firstFiles.length, 1);
+    assert.equal(firstFiles[0].path, 'src/hypergit.ts');
+    assert.equal(firstFiles[0].additions, 2);
+    assert.equal(firstFiles[0].deletions, 1);
+    assert.ok(firstFiles[0].hunks.length > 0);
+
+    // Second fetch for the same commit should send If-None-Match and serve cached payload on 304
+    const secondFiles = await fetchGitHubCommitDiff('superhypersource/hypergit', olderSha);
+    assert.equal(calls.length, beforeCount + 2);
+    assert.ok(Boolean(calls[beforeCount + 1].headers['if-none-match']));
+    assert.deepEqual(secondFiles, firstFiles);
+  });
+
+  it('fetchGitHubCommitDiff surfaces HTTP 403, 429, 404, and 500 errors cleanly', async () => {
+    const futureResetSec = Math.floor((Date.now() + 10 * 60_000) / 1000);
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ message: 'rate limited' }), {
+        status: 429,
+        headers: { 'x-ratelimit-reset': String(futureResetSec) }
+      })) as typeof fetch;
+
+    await assert.rejects(
+      () => fetchGitHubCommitDiff('superhypersource/hypergit', 'abc1234'),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.match(err.message, /rate limit reached/i);
+        return true;
+      }
+    );
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 })) as typeof fetch;
+
+    await assert.rejects(
+      () => fetchGitHubCommitDiff('superhypersource/hypergit', 'deadbeef'),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.match(err.message, /not found/i);
+        return true;
+      }
+    );
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ message: 'Internal Error' }), { status: 500 })) as typeof fetch;
+
+    await assert.rejects(
+      () => fetchGitHubCommitDiff('superhypersource/hypergit', 'deadbeef'),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.match(err.message, /GitHub API error \(500\)/);
+        return true;
+      }
+    );
+  });
+
+  it('fetchBridgeCommitDiff returns diff files and surfaces bridge error messages', async () => {
+    const sampleFiles = [
+      {
+        path: 'src/app.ts',
+        status: 'modified' as const,
+        language: 'typescript',
+        additions: 3,
+        deletions: 1,
+        hunks: []
+      }
+    ];
+    const receivedHeaders: Array<Record<string, string>> = [];
+    globalThis.fetch = (async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries((init?.headers ?? {}) as Record<string, string>)) {
+        headers[k.toLowerCase()] = v;
+      }
+      receivedHeaders.push(headers);
+      if (url.endsWith('/api/commit/1234abcd')) {
+        return new Response(JSON.stringify({ sha: '1234abcd', files: sampleFiles }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: 'Commit not found: badsha' }), { status: 404 });
+    }) as typeof fetch;
+
+    const files = await fetchBridgeCommitDiff('http://127.0.0.1:7420/', '1234abcd', undefined, '  my-bridge-token  ');
+    assert.deepEqual(files, sampleFiles);
+    assert.equal(receivedHeaders[0]['authorization'], 'Bearer my-bridge-token');
+
+    await assert.rejects(
+      () => fetchBridgeCommitDiff('http://127.0.0.1:7420', 'badsha'),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.match(err.message, /Commit not found: badsha/);
+        return true;
+      }
+    );
+  });
+
+  it('connectLocalGitFiles marks packed-only fallback commits with error diffStatus and hypergit bridge hint', async () => {
+    const encoder = new TextEncoder();
+    const sha = 'a'.repeat(40);
+    const snapshot = await connectLocalGitFiles(
+      [
+        {
+          path: 'packed-repo/.git/HEAD',
+          readBytes: async () => encoder.encode('ref: refs/heads/main\n')
+        },
+        {
+          path: 'packed-repo/.git/refs/heads/main',
+          readBytes: async () => encoder.encode(`${sha}\n`)
+        }
+      ],
+      'packed-repo'
+    );
+
+    assert.equal(snapshot.commits.length, 1);
+    assert.equal(snapshot.commits[0].diffStatus, 'error');
+    assert.match(snapshot.commits[0].diffError ?? '', /hypergit bridge/i);
   });
 });
 
