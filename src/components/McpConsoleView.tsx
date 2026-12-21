@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { executeHyperAction } from '../core/engine';
-import type { HyperActionName, RepoSnapshot } from '../core/types';
+import type { ActionParams, HyperActionName, HyperActionResult, RepoSnapshot } from '../core/types';
 import { CopyCodeBlock, formatCliCommand } from './CopyCodeBlock';
 import { McpIcon } from './Icons';
 
@@ -9,6 +9,9 @@ interface McpConsoleViewProps {
   selectedAction: HyperActionName;
   onSelectAction: (action: HyperActionName) => void;
   selectedSha: string;
+  bridgeUrl?: string | null;
+  bridgeToken?: string;
+  onBridgeStatusChange?: (status: 'live' | 'error') => void;
 }
 
 const ACTION_CATALOG: { id: HyperActionName; cli: string; mcp: string; desc: string }[] = [
@@ -48,52 +51,123 @@ export function McpConsoleView({
   repo,
   selectedAction,
   onSelectAction,
-  selectedSha
+  selectedSha,
+  bridgeUrl,
+  bridgeToken,
+  onBridgeStatusChange
 }: McpConsoleViewProps) {
   const [outputTab, setOutputTab] = useState<'tui' | 'mcp' | 'agents'>('mcp');
   const [agentTarget, setAgentTarget] = useState<'opencode' | 'REA' | 'Gemini CLI'>('opencode');
+  const requestSeqRef = useRef(0);
+  const [requestId, setRequestId] = useState(1);
+  const [runNonce, setRunNonce] = useState(0);
+  const [liveResult, setLiveResult] = useState<HyperActionResult | null>(null);
+  const [liveLoading, setLiveLoading] = useState(false);
+  const [bridgeError, setBridgeError] = useState<string | null>(null);
 
-  const result = useMemo(
-    () => executeHyperAction(repo, selectedAction, { rev: selectedSha.slice(0, 7) }),
-    [repo, selectedAction, selectedSha]
+  const actionParams = useMemo<ActionParams>(() => {
+    const rev = selectedSha.slice(0, 7);
+    if (selectedAction === 'visual_diff' || selectedAction === 'secret_check') {
+      return rev ? { rev } : {};
+    }
+    return {};
+  }, [selectedAction, selectedSha]);
+
+  const localResult = useMemo(
+    () => executeHyperAction(repo, selectedAction, actionParams),
+    [repo, selectedAction, actionParams]
   );
 
-  const mcpRequestJson = useMemo(
-    () =>
-      JSON.stringify(
-        {
-          jsonrpc: '2.0',
-          id: 42,
-          method: 'tools/call',
-          params: {
-            name: result.mcpTool,
-            arguments:
-              selectedAction === 'visual_diff' || selectedAction === 'secret_check'
-                ? { rev: selectedSha.slice(0, 7), demo: true }
-                : { demo: true }
-          }
-        },
-        null,
-        2
-      ),
-    [result.mcpTool, selectedAction, selectedSha]
-  );
+  useEffect(() => {
+    requestSeqRef.current += 1;
+    setRequestId(requestSeqRef.current);
+
+    if (!bridgeUrl) {
+      setLiveResult(null);
+      setLiveLoading(false);
+      setBridgeError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    setLiveLoading(true);
+    setBridgeError(null);
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (bridgeToken) {
+      headers.Authorization = `Bearer ${bridgeToken}`;
+    }
+
+    void fetch(`${bridgeUrl}/api/action`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ action: selectedAction, params: actionParams }),
+      signal: controller.signal
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(`Bridge returned HTTP ${res.status}`);
+        }
+        return (await res.json()) as HyperActionResult;
+      })
+      .then((payload) => {
+        if (controller.signal.aborted) return;
+        setLiveResult(payload);
+        setLiveLoading(false);
+        onBridgeStatusChange?.('live');
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        setLiveResult(null);
+        setLiveLoading(false);
+        setBridgeError((err as Error).message || 'Failed to reach local bridge');
+        onBridgeStatusChange?.('error');
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [actionParams, bridgeToken, bridgeUrl, onBridgeStatusChange, repo.id, runNonce, selectedAction]);
+
+  const result = bridgeUrl && liveResult ? liveResult : localResult;
+  const isLiveBridge = Boolean(bridgeUrl && liveResult && !bridgeError);
+
+  const mcpRequestJson = useMemo(() => {
+    const args: Record<string, unknown> = { ...actionParams };
+    if (!isLiveBridge) {
+      args.demo = true;
+    }
+    return JSON.stringify(
+      {
+        jsonrpc: '2.0',
+        id: requestId,
+        method: 'tools/call',
+        params: {
+          name: result.mcpTool,
+          arguments: args
+        }
+      },
+      null,
+      2
+    );
+  }, [actionParams, isLiveBridge, requestId, result.mcpTool]);
 
   const mcpResponseJson = useMemo(
     () =>
       JSON.stringify(
         {
           jsonrpc: '2.0',
-          id: 42,
+          id: requestId,
           result: {
             content: [{ type: 'text', text: result.tuiText }],
-            structuredContent: result.data
+            structuredContent: result.data,
+            trace: result.trace
           }
         },
         null,
         2
       ),
-    [result]
+    [requestId, result]
   );
 
   const agentConfigSnippet = useMemo(() => {
@@ -137,13 +211,43 @@ export function McpConsoleView({
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span className="hg-badge-count ok">stdio JSON-RPC 2.0</span>
-            <span className="mono" style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>
-              {result.executionMs}ms
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span className={`hg-badge-count ${isLiveBridge ? 'ok' : ''}`}>
+              {liveLoading
+                ? 'Bridge:running…'
+                : isLiveBridge
+                  ? 'Bridge:live (POST /api/action)'
+                  : 'Local:sim'}
             </span>
+            <span className="mono" style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>
+              req #{requestId} · {result.executionMs}ms
+            </span>
+            {bridgeUrl && (
+              <button
+                type="button"
+                className="hg-pill-btn"
+                disabled={liveLoading}
+                onClick={() => setRunNonce((n) => n + 1)}
+              >
+                {liveLoading ? 'Executing…' : 'Re-run Live'}
+              </button>
+            )}
           </div>
         </div>
+
+        {bridgeError && (
+          <div
+            className="hg-card"
+            style={{
+              background: 'var(--hg-rose-soft)',
+              borderColor: 'rgba(251, 113, 133, 0.35)',
+              color: '#fecdd3',
+              fontSize: 12
+            }}
+          >
+            Bridge call failed ({bridgeError}) — displaying local simulation output.
+          </div>
+        )}
 
         <div className="hg-two-col">
           <div className="hg-card">
@@ -231,6 +335,80 @@ export function McpConsoleView({
               />
             </div>
 
+            {result.trace && (
+              <div
+                style={{
+                  padding: '9px 11px',
+                  borderRadius: 6,
+                  background: 'var(--hg-bg-void)',
+                  border: '1px solid var(--hg-border-subtle)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6
+                }}
+              >
+                <div
+                  className="mono"
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 8,
+                    fontSize: 11,
+                    color: 'var(--hg-text-muted)'
+                  }}
+                >
+                  <span>
+                    ExecutionTrace <strong style={{ color: 'var(--hg-cyan)' }}>{result.trace.traceId}</strong>
+                  </span>
+                  <span>
+                    iter {result.trace.iteration}/{result.trace.maxIterations}
+                    {result.trace.truncated ? ' · TRUNCATED' : ''}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {result.trace.spans.map((span, idx) => {
+                    const statusColor =
+                      span.status === 'ok'
+                        ? 'var(--hg-emerald)'
+                        : span.status === 'error'
+                          ? 'var(--hg-rose)'
+                          : 'var(--hg-amber)';
+                    return (
+                      <div
+                        key={`${span.name}-${idx}`}
+                        className="mono"
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          fontSize: 11,
+                          padding: '4px 6px',
+                          borderRadius: 4,
+                          background: 'rgba(255, 255, 255, 0.02)'
+                        }}
+                      >
+                        <span style={{ color: 'var(--hg-text-primary)' }}>
+                          <span style={{ color: statusColor, marginRight: 6 }}>
+                            [{span.status.toUpperCase()}]
+                          </span>
+                          {span.name}
+                          {span.detail ? (
+                            <span style={{ color: 'var(--hg-text-secondary)', marginLeft: 6 }}>
+                              — {span.detail}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span style={{ color: 'var(--hg-text-dim)', flexShrink: 0 }}>
+                          {span.durationMs}ms
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {outputTab === 'tui' && (
               <CopyCodeBlock label="CLI / TUI Output" text={result.tuiText} />
             )}
@@ -238,11 +416,15 @@ export function McpConsoleView({
             {outputTab === 'mcp' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <CopyCodeBlock
-                  label="Request (stdin → hypergit mcp)"
+                  label={
+                    isLiveBridge
+                      ? `Live Request (POST ${bridgeUrl}/api/action · id=${requestId})`
+                      : `Request (stdin → hypergit mcp · id=${requestId})`
+                  }
                   text={mcpRequestJson}
                 />
                 <CopyCodeBlock
-                  label="Response (stdout structuredContent)"
+                  label="Response (stdout structuredContent + trace)"
                   text={mcpResponseJson}
                   maxHeight={280}
                 />
