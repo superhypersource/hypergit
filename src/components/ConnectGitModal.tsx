@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   connectGitHubOrg,
   connectGitHubRepo,
@@ -7,22 +7,24 @@ import {
   parseGitHubOrg,
   parseGitHubSlug,
   readDirectoryPickerGitEntries,
+  type BridgeConnection,
   type LocalFileEntry
 } from '../core/gitBrowserConnector';
 import type { RepoSnapshot } from '../core/types';
 import { CopyCodeBlock } from './CopyCodeBlock';
 import { BranchIcon } from './Icons';
 
+export type ConnectTab = 'github' | 'local' | 'bridge';
+
 interface ConnectGitModalProps {
   open: boolean;
+  initialTab?: ConnectTab;
   onClose: () => void;
-  onConnected: (repos: RepoSnapshot[], token?: string) => void;
+  onConnected: (repos: RepoSnapshot[], token?: string, bridge?: BridgeConnection) => void;
 }
 
-type ConnectTab = 'github' | 'local' | 'bridge';
-
-export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalProps) {
-  const [tab, setTab] = useState<ConnectTab>('github');
+export function ConnectGitModal({ open, initialTab, onClose, onConnected }: ConnectGitModalProps) {
+  const [tab, setTab] = useState<ConnectTab>(initialTab ?? 'github');
   const [ghInput, setGhInput] = useState('https://github.com/superhypersource');
   const [ghToken, setGhToken] = useState('');
   const [showTokenInput, setShowTokenInput] = useState(false);
@@ -31,6 +33,13 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (open && initialTab) {
+      setTab(initialTab);
+      setError(null);
+    }
+  }, [open, initialTab]);
 
   if (!open) return null;
 
@@ -117,8 +126,10 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
     setError(null);
     setLoading(true);
     try {
-      const snapshot = await connectLocalBridge(bridgeUrl, bridgeToken);
-      onConnected([snapshot]);
+      const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
+      const cleanToken = bridgeToken.trim() || undefined;
+      const snapshot = await connectLocalBridge(cleanUrl, cleanToken);
+      onConnected([snapshot], undefined, { url: cleanUrl, token: cleanToken });
       onClose();
     } catch (err) {
       setError(

@@ -1,11 +1,14 @@
 import { detectLanguage, parseUnifiedDiff } from './engine.js';
 import { fetchWithResilience } from './httpResilience.js';
 import type {
+  ActionParams,
   BranchRef,
   CommitNode,
   DiffFile,
   DiffHunk,
   DiffLine,
+  HyperActionName,
+  HyperActionResult,
   RepoSnapshot
 } from './types.js';
 
@@ -1108,6 +1111,11 @@ export async function readDirectoryPickerGitEntries(
   return out;
 }
 
+export interface BridgeConnection {
+  url: string;
+  token?: string;
+}
+
 export async function connectLocalBridge(
   bridgeUrl: string,
   token?: string
@@ -1135,4 +1143,43 @@ export async function connectLocalBridge(
     ...snapshot,
     id: `bridge:${snapshot.fullName}`
   };
+}
+
+export async function executeBridgeAction(
+  connection: BridgeConnection,
+  action: HyperActionName,
+  params: ActionParams = {}
+): Promise<HyperActionResult> {
+  const cleanUrl = connection.url.trim().replace(/\/+$/, '');
+  const trimmedToken = connection.token?.trim();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json'
+  };
+  if (trimmedToken) {
+    headers.Authorization = `Bearer ${trimmedToken}`;
+  }
+  const res = await fetchWithResilience(`${cleanUrl}/api/action`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ action, params })
+  });
+  if (res.status === 401) {
+    throw new Error('Unauthorized (HTTP 401): reconnect hypergit bridge with a valid bearer token.');
+  }
+  if (res.status === 403) {
+    throw new Error(
+      'Origin rejected (HTTP 403): restart hypergit bridge with --allow-origin for this workbench URL.'
+    );
+  }
+  const payload = (await res.json().catch(() => null)) as
+    | (HyperActionResult & { error?: string })
+    | { error?: string }
+    | null;
+  if (payload && 'action' in payload && 'data' in payload) {
+    return payload as HyperActionResult;
+  }
+  if (!res.ok) {
+    throw new Error(payload?.error ?? `hypergit bridge returned HTTP ${res.status}`);
+  }
+  throw new Error('Unexpected response from hypergit bridge /api/action');
 }

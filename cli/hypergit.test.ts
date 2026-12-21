@@ -517,4 +517,145 @@ describe('hypergit bridge CORS allowlist and bearer token authentication', () =>
       rmSync(repoDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
+
+  it('executes fetch, pull (--ff-only), push (--set-upstream), rejects force-push/demo/invalid names, and syncs via bridge', async () => {
+    const baseDir = mkdtempSync(join(tmpdir(), 'hypergit-remote-sync-'));
+    const bareDir = join(baseDir, 'remote.git');
+    const repoA = join(baseDir, 'repo-a');
+    const repoB = join(baseDir, 'repo-b');
+    let bridge: RunningBridge | undefined;
+
+    try {
+      git(baseDir, ['init', '--bare', bareDir]);
+      git(baseDir, ['clone', bareDir, repoA]);
+      git(repoA, ['checkout', '-b', 'main']);
+      writeFileSync(join(repoA, 'README.md'), '# sync\n');
+      git(repoA, ['add', 'README.md']);
+      git(repoA, ['commit', '-m', 'initial commit']);
+
+      // Demo mode must reject remote sync
+      const demoPush = runCli(['push', '--demo', '--json']);
+      assert.equal(demoPush.status, 1);
+      const demoParsed = JSON.parse(demoPush.stdout) as { data: { ok: boolean; error: string } };
+      assert.equal(demoParsed.data.ok, false);
+      assert.match(demoParsed.data.error, /demo mode/i);
+
+      // Force-push flags must be rejected
+      const forcePush = runCli(['push', '--repo', repoA, '--force', '--json']);
+      assert.equal(forcePush.status, 1);
+      const forceParsed = JSON.parse(forcePush.stdout) as { data: { ok: boolean; error: string } };
+      assert.equal(forceParsed.data.ok, false);
+      assert.match(forceParsed.data.error, /force-push/i);
+
+      const leasePush = runCli(['push', '--repo', repoA, '--force-with-lease', '--json']);
+      assert.equal(leasePush.status, 1);
+
+      // Invalid remote name (leading hyphen) must be rejected
+      const badRemote = runCli(['fetch', '--repo', repoA, '--remote', '--evil', '--json']);
+      assert.equal(badRemote.status, 1);
+      const badRemoteParsed = JSON.parse(badRemote.stdout) as { data: { ok: boolean; error: string } };
+      assert.equal(badRemoteParsed.data.ok, false);
+      assert.match(badRemoteParsed.data.error, /remote name/i);
+
+      // Publish unpublished main branch with --set-upstream
+      const publishRes = runCli(['push', '--repo', repoA, '--set-upstream', '--json']);
+      assert.equal(publishRes.status, 0, `publish failed: ${publishRes.stdout} ${publishRes.stderr}`);
+      const publishParsed = JSON.parse(publishRes.stdout) as {
+        data: { ok: boolean; upstream?: string; ahead?: number; behind?: number };
+      };
+      assert.equal(publishParsed.data.ok, true);
+      assert.equal(publishParsed.data.upstream, 'origin/main');
+      assert.equal(publishParsed.data.ahead, 0);
+      assert.equal(publishParsed.data.behind, 0);
+
+      // Clone repoB, commit and push a new commit to origin/main
+      git(baseDir, ['clone', bareDir, repoB]);
+      git(repoB, ['checkout', 'main']);
+      writeFileSync(join(repoB, 'remote.txt'), 'from remote\n');
+      git(repoB, ['add', 'remote.txt']);
+      git(repoB, ['commit', '-m', 'remote update']);
+      git(repoB, ['push', 'origin', 'main']);
+
+      // Fetch in repoA -> behind becomes 1
+      const fetchRes = runCli(['fetch', '--repo', repoA, '--json']);
+      assert.equal(fetchRes.status, 0, `fetch failed: ${fetchRes.stdout}`);
+      const fetchParsed = JSON.parse(fetchRes.stdout) as {
+        data: { ok: boolean; ahead?: number; behind?: number };
+      };
+      assert.equal(fetchParsed.data.ok, true);
+      assert.equal(fetchParsed.data.ahead, 0);
+      assert.equal(fetchParsed.data.behind, 1);
+
+      // Pull in repoA -> fast-forwards, behind becomes 0
+      const pullRes = runCli(['pull', '--repo', repoA, '--json']);
+      assert.equal(pullRes.status, 0, `pull failed: ${pullRes.stdout}`);
+      const pullParsed = JSON.parse(pullRes.stdout) as {
+        data: { ok: boolean; ahead?: number; behind?: number };
+      };
+      assert.equal(pullParsed.data.ok, true);
+      assert.equal(pullParsed.data.behind, 0);
+
+      // Diverge repoA and repoB -> pull must refuse non-ff by default
+      writeFileSync(join(repoB, 'diverge-b.txt'), 'b\n');
+      git(repoB, ['add', 'diverge-b.txt']);
+      git(repoB, ['commit', '-m', 'diverge B']);
+      git(repoB, ['push', 'origin', 'main']);
+
+      writeFileSync(join(repoA, 'diverge-a.txt'), 'a\n');
+      git(repoA, ['add', 'diverge-a.txt']);
+      git(repoA, ['commit', '-m', 'diverge A']);
+
+      const divergedPull = runCli(['pull', '--repo', repoA, '--json']);
+      assert.equal(divergedPull.status, 1);
+      const divergedParsed = JSON.parse(divergedPull.stdout) as {
+        data: { ok: boolean; error: string };
+      };
+      assert.equal(divergedParsed.data.ok, false);
+      assert.match(divergedParsed.data.error, /fast-forward|--ff-only|diverged/i);
+
+      // Test bridge POST /api/action remote sync + snapshot cache invalidation on a fresh branch
+      git(repoA, ['checkout', '-b', 'feat/bridge-sync']);
+      writeFileSync(join(repoA, 'bridge.txt'), 'bridge sync\n');
+      git(repoA, ['add', 'bridge.txt']);
+      git(repoA, ['commit', '-m', 'bridge branch commit']);
+
+      bridge = await startBridgeProcess(['--repo', repoA]);
+      const baseUrl = `http://127.0.0.1:${bridge.port}`;
+      const headers = {
+        Origin: 'http://localhost:5173',
+        Authorization: `Bearer ${bridge.token}`,
+        'Content-Type': 'application/json'
+      };
+
+      const beforeSnap = (await (await fetch(`${baseUrl}/api/snapshot`, { headers })).json()) as {
+        branches: Array<{ name: string; upstream?: string; ahead?: number }>;
+      };
+      const beforeBranch = beforeSnap.branches.find((b) => b.name === 'feat/bridge-sync');
+      assert.equal(beforeBranch?.upstream, undefined);
+
+      const bridgePushRes = await fetch(`${baseUrl}/api/action`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'push', params: { setUpstream: true } })
+      });
+      assert.equal(bridgePushRes.status, 200);
+      const bridgePushJson = (await bridgePushRes.json()) as {
+        data: { ok: boolean; upstream?: string; ahead?: number };
+      };
+      assert.equal(bridgePushJson.data.ok, true);
+      assert.equal(bridgePushJson.data.upstream, 'origin/feat/bridge-sync');
+      assert.equal(bridgePushJson.data.ahead, 0);
+
+      // Subsequent /api/snapshot must reflect invalidated cache with upstream set
+      const afterSnap = (await (await fetch(`${baseUrl}/api/snapshot`, { headers })).json()) as {
+        branches: Array<{ name: string; upstream?: string; ahead?: number }>;
+      };
+      const afterBranch = afterSnap.branches.find((b) => b.name === 'feat/bridge-sync');
+      assert.equal(afterBranch?.upstream, 'origin/feat/bridge-sync');
+      assert.equal(afterBranch?.ahead, 0);
+    } finally {
+      await bridge?.stop();
+      rmSync(baseDir, { recursive: true, force: true });
+    }
+  });
 });
