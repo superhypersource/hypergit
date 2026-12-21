@@ -21,11 +21,49 @@ jobs:
       install-command: 'npm ci'
       cache-npm: true
       typecheck-command: 'npm run typecheck'
-      test-command: 'npm test'
+      test-command: 'HYPERGIT_BACKEND=phase1-ts npm test'
       build-command: 'npm run build:all'
       extra-verify-command: 'npm pack --dry-run 2>&1 | grep -q "dist-cli/cli/hypergit.js"'
       run-rust-tests: true
       rust-working-directory: 'rust'
+
+  native-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies and build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            rust/target/
+          key: ${{ runner.os }}-cargo-native-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-native-
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build native addon
+        run: npm run build:native
+
+      - name: Run tests with phase2-rust
+        run: HYPERGIT_BACKEND=phase2-rust npm test
 
   security-hygiene:
     uses: superhypersource/.github/.github/workflows/reusable-security-hygiene-v1.yml@main
