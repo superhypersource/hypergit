@@ -60,15 +60,20 @@ export const BranchGraph = memo(function BranchGraph({
           <span className="mono" style={{ fontSize: 11, color: 'var(--hg-text-muted)' }}>
             j/k nav
           </span>
-          <button
-            type="button"
-            className="hg-pill-btn"
-            style={{ height: 22, padding: '0 7px', fontSize: 11 }}
-            onClick={onRunCliGraph}
-            title="Inspect DAG via hypergit graph CLI / MCP"
-          >
-            CLI/MCP
-          </button>
+          <span className="shs-tooltip-trigger">
+            <button
+              type="button"
+              className="hg-pill-btn"
+              style={{ height: 22, padding: '0 7px', fontSize: 11 }}
+              onClick={onRunCliGraph}
+              aria-describedby="hg-cli-graph-tip"
+            >
+              CLI/MCP
+            </button>
+            <span id="hg-cli-graph-tip" role="tooltip" className="shs-tooltip shs-tooltip--bottom">
+              Inspect DAG via hypergit graph CLI / MCP
+            </span>
+          </span>
         </div>
       </div>
 
@@ -111,38 +116,40 @@ export const BranchGraph = memo(function BranchGraph({
               padding: 24,
               color: 'var(--hg-cyan)',
               textAlign: 'center',
-              fontSize: 12
+              fontSize: 12,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8
             }}
           >
-            Loading repository commits from GitHub…
+            <span className="shs-spinner shs-spinner--sm" aria-hidden="true" />
+            <span>Loading repository commits from GitHub…</span>
           </div>
         ) : rows.length === 0 && error ? (
           <div
             role="alert"
+            className="shs-alert shs-alert--error"
             style={{
               margin: 12,
-              padding: '10px 12px',
-              borderRadius: 6,
-              background: 'var(--hg-rose-soft)',
-              border: '1px solid rgba(251, 113, 133, 0.35)',
-              color: '#fecdd3',
-              fontSize: 12,
-              display: 'flex',
+              flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'space-between',
               gap: 10
             }}
           >
-            <span>{error}</span>
+            <span className="shs-alert-body">{error}</span>
             {onRetry && (
-              <button
-                type="button"
-                className="hg-pill-btn danger"
-                style={{ height: 24, fontSize: 11, flexShrink: 0 }}
-                onClick={onRetry}
-              >
-                Retry
-              </button>
+              <div className="shs-alert-actions">
+                <button
+                  type="button"
+                  className="hg-pill-btn danger"
+                  style={{ height: 24, fontSize: 11, flexShrink: 0 }}
+                  onClick={onRetry}
+                >
+                  Retry
+                </button>
+              </div>
             )}
           </div>
         ) : null}

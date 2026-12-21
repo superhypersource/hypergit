@@ -120,15 +120,20 @@ export function DiffViewer({
               outline: 'none'
             }}
           />
-          <button
-            type="button"
-            className={`hg-pill-btn ${diffMode === 'split' ? 'active' : ''}`}
-            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-            onClick={onToggleDiffMode}
-            title="Toggle Split / Unified diff (d)"
-          >
-            {diffMode === 'split' ? 'Split' : 'Unified'}
-          </button>
+          <span className="shs-tooltip-trigger">
+            <button
+              type="button"
+              className={`hg-pill-btn ${diffMode === 'split' ? 'active' : ''}`}
+              style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+              onClick={onToggleDiffMode}
+              aria-describedby="hg-diff-mode-tip"
+            >
+              {diffMode === 'split' ? 'Split' : 'Unified'}
+            </button>
+            <span id="hg-diff-mode-tip" role="tooltip" className="shs-tooltip shs-tooltip--bottom">
+              Toggle Split / Unified diff (d)
+            </span>
+          </span>
           <button
             type="button"
             className="hg-pill-btn hg-btn-violet"
@@ -182,15 +187,20 @@ export function DiffViewer({
         </div>
 
         {secretReport.findings.length > 0 && (
-          <button
-            type="button"
-            className="hg-pill-btn danger"
-            onClick={onInspectSecrets}
-            title="Inspect secret findings in this commit"
-          >
-            <ShieldIcon size={13} />
-            {secretReport.findings.length} Secret Alert(s)
-          </button>
+          <span className="shs-tooltip-trigger">
+            <button
+              type="button"
+              className="hg-pill-btn danger"
+              onClick={onInspectSecrets}
+              aria-describedby="hg-secret-alert-tip"
+            >
+              <ShieldIcon size={13} />
+              {secretReport.findings.length} Secret Alert(s)
+            </button>
+            <span id="hg-secret-alert-tip" role="tooltip" className="shs-tooltip shs-tooltip--bottom">
+              Inspect secret findings in this commit
+            </span>
+          </span>
         )}
       </div>
 
