@@ -335,14 +335,33 @@ export function App() {
         setView('secrets');
       } else if (!tuiMode && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === '4') {
         setView('mcp');
-      } else if (e.key.toLowerCase() === 'd') {
+      } else if (
+        !tuiMode &&
+        view === 'workbench' &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'd'
+      ) {
         setDiffMode((m) => (m === 'split' ? 'unified' : 'split'));
-      } else if (e.key.toLowerCase() === 't') {
+      } else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 't') {
         setTuiMode((v) => !v);
-      } else if (e.key.toLowerCase() === 'j' || e.key === 'ArrowDown') {
+      } else if (
+        !tuiMode &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        (e.key.toLowerCase() === 'j' || e.key === 'ArrowDown')
+      ) {
         e.preventDefault();
         stepCommit(1);
-      } else if (e.key.toLowerCase() === 'k' || e.key === 'ArrowUp') {
+      } else if (
+        !tuiMode &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        (e.key.toLowerCase() === 'k' || e.key === 'ArrowUp')
+      ) {
         e.preventDefault();
         stepCommit(-1);
       }
@@ -350,7 +369,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [stepCommit, tuiMode]);
+  }, [stepCommit, tuiMode, view]);
 
   const paletteCommands: PaletteCommand[] = useMemo(() => {
     const base: PaletteCommand[] = [
@@ -522,23 +541,35 @@ export function App() {
             className={`hg-pill-btn ${tuiMode ? 'active' : ''}`}
             onClick={() => setTuiMode((v) => !v)}
             title="Toggle TUI Terminal Mirror (t)"
+            aria-label={tuiMode ? 'Exit TUI Terminal Mirror' : 'Toggle TUI Terminal Mirror'}
+            aria-pressed={tuiMode}
           >
             <TerminalIcon size={13} />
-            <span className="hg-hide-tablet">TUI</span>
+            <span>TUI</span>
           </button>
           <button
             type="button"
             className="hg-pill-btn hg-hide-mobile"
             onClick={() => setShortcutsOpen(true)}
             title="Keyboard shortcuts (?)"
+            aria-label="Keyboard shortcuts"
           >
-            <span className="mono">?</span>
+            <span className="mono" aria-hidden="true">?</span>
           </button>
           <button
             type="button"
             className={`hg-pill-btn hg-connect-cta ${repo.id.includes(':') ? 'success' : ''}`}
             onClick={() => setConnectOpen(true)}
             title="Connect GitHub repo, local .git folder, or local CLI bridge"
+            aria-label={
+              repo.id.startsWith('gh:')
+                ? 'Connected to GitHub Live'
+                : repo.id.startsWith('local:')
+                  ? 'Connected to Local .git'
+                  : repo.id.startsWith('bridge:')
+                    ? 'Connected to Git Bridge'
+                    : 'Connect Git repository'
+            }
           >
             <BranchIcon size={13} />
             <span className="hg-hide-mobile">
@@ -550,9 +581,55 @@ export function App() {
                     ? 'Git Bridge'
                     : 'Connect Git'}
             </span>
+            <span className="hg-show-mobile-inline" aria-hidden="true">
+              {repo.id.startsWith('gh:')
+                ? 'Live'
+                : repo.id.startsWith('local:')
+                  ? 'Local'
+                  : repo.id.startsWith('bridge:')
+                    ? 'Bridge'
+                    : 'Git'}
+            </span>
           </button>
         </div>
       </header>
+
+      {/* Compact Mobile/Tablet Repository Status Strip */}
+      {!tuiMode && (
+        <section className="hg-mobile-status-strip" aria-label="Repository status">
+          <div className="hg-mobile-status-strip-inner">
+            <span className="hg-mobile-status-branch">
+              <BranchIcon size={11} />
+              <span>{repo.headBranch}</span>
+            </span>
+            <span className="hg-mobile-status-sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="hg-mobile-status-head">HEAD {repo.headSha.slice(0, 7)}</span>
+            <span className="hg-mobile-status-sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="hg-mobile-status-sync">
+              <span className="hg-mobile-status-ahead">↑{aheadCount}</span>
+              <span className="hg-mobile-status-slash" aria-hidden="true">
+                /
+              </span>
+              <span className="hg-mobile-status-behind">↓{behindCount}</span>
+            </span>
+            <span className="hg-mobile-status-sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="hg-mobile-status-dirty">dirty:{repo.dirtyCount}</span>
+            <span className="hg-mobile-status-sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="hg-mcp-ready-pill">
+              <span className="hg-mcp-dot" aria-hidden="true" />
+              MCP:ready
+            </span>
+          </div>
+        </section>
+      )}
 
       {/* Navigation Subbar */}
       <nav className="hg-subbar" aria-label="Workbench views">
