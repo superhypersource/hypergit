@@ -905,11 +905,18 @@ async function runBoundedCommand(
   timeoutMs: number
 ): Promise<BoundedCommandResult> {
   const startedAt = Date.now();
-  const useProcessGroup = process.platform !== 'win32';
+  const isWindows = process.platform === 'win32';
+  const useProcessGroup = !isWindows;
+  // Since Node 20.12+/22+, spawning .cmd/.bat files without a shell is rejected
+  // with EINVAL on Windows (CVE-2024-27980 hardening), so wrap batch shims.
+  const needsShell = isWindows && /\.(?:cmd|bat)$/i.test(command);
+  const spawnCommand = needsShell && /\s/.test(command) ? `"${command}"` : command;
   return new Promise<BoundedCommandResult>((resolvePromise) => {
-    const child = spawn(command, args, {
+    const child = spawn(spawnCommand, args, {
       cwd,
       detached: useProcessGroup,
+      shell: needsShell,
+      windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe']
     });
 
@@ -926,6 +933,19 @@ async function runBoundedCommand(
           return;
         } catch {
           // Process group may already have exited.
+        }
+      }
+      if (isWindows && child.pid) {
+        try {
+          const taskkill = spawn(
+            join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'),
+            ['/pid', String(child.pid), '/T', '/F'],
+            { stdio: 'ignore', windowsHide: true }
+          );
+          taskkill.on('error', () => {});
+          return;
+        } catch {
+          // Fall through to child.kill below.
         }
       }
       try {
