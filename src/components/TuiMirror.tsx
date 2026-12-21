@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { executeHyperAction } from '../core/engine';
 import type { HyperActionName, RepoSnapshot } from '../core/types';
 import { CopyCodeBlock, formatCliCommand } from './CopyCodeBlock';
@@ -8,6 +8,7 @@ interface TuiMirrorProps {
   repo: RepoSnapshot;
   selectedSha: string;
   onExitTui: () => void;
+  shortcutsDisabled?: boolean;
 }
 
 const TUI_TABS: { key: string; action: HyperActionName; cmd: string }[] = [
@@ -18,10 +19,16 @@ const TUI_TABS: { key: string; action: HyperActionName; cmd: string }[] = [
   { key: '5', action: 'secret_check', cmd: ':secret' }
 ];
 
-export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
+export function TuiMirror({
+  repo,
+  selectedSha,
+  onExitTui,
+  shortcutsDisabled = false
+}: TuiMirrorProps) {
   const [action, setAction] = useState<HyperActionName>('branch_graph');
   const [promptInput, setPromptInput] = useState('');
   const [promptError, setPromptError] = useState<string | null>(null);
+  const promptInputId = useId();
 
   const result = useMemo(
     () => executeHyperAction(repo, action, { rev: selectedSha.slice(0, 7) }),
@@ -43,7 +50,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
-      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (shortcutsDisabled || isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
 
       const matched = TUI_TABS.find((t) => t.key === e.key);
       if (matched) {
@@ -55,7 +62,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [shortcutsDisabled]);
 
   const runPrompt = (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,9 +122,12 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <TerminalIcon size={14} />
-          <span className="mono" style={{ fontWeight: 700, color: 'var(--hg-cyan)' }}>
+          <h1
+            className="mono"
+            style={{ margin: 0, fontSize: 13, fontWeight: 700, color: 'var(--hg-cyan)' }}
+          >
             TUI MIRROR
-          </span>
+          </h1>
           {TUI_TABS.map((tab) => (
             <button
               key={tab.action}
@@ -139,6 +149,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
         </button>
       </div>
 
+      <h2 className="hg-sr-only">Terminal Output</h2>
       <pre
         className="hg-pre-terminal"
         style={{
@@ -182,10 +193,15 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
             minWidth: 0
           }}
         >
-          <span className="mono" style={{ color: 'var(--hg-cyan)', fontWeight: 700 }}>
-            hypergit&gt;
-          </span>
+          <label
+            htmlFor={promptInputId}
+            className="mono"
+            style={{ color: 'var(--hg-cyan)', fontWeight: 700 }}
+          >
+            hypergit&gt;<span className="hg-sr-only"> TUI command</span>
+          </label>
           <input
+            id={promptInputId}
             className="mono"
             value={promptInput}
             onChange={(e) => {

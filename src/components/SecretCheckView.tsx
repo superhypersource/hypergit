@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { analyzeSecretRisk } from '../core/engine';
 import type { CommitNode } from '../core/types';
 import { ShieldIcon } from './Icons';
@@ -12,6 +12,7 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
   const [probeInput, setProbeInput] = useState(
     'const HYPERGIT_ENV = process.env.HYPERGIT_TOKEN;\n// Paste a config line or key snippet here to test Shannon entropy + rule matching.'
   );
+  const probeTextareaId = useId();
 
   const commitReport = useMemo(
     () => analyzeSecretRisk(commit.files, { commitSha: commit.shortSha }),
@@ -36,12 +37,13 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
           style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 }}
         >
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <h1
+              className="hg-view-title"
+              style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+            >
               <ShieldIcon size={16} />
-              <span style={{ fontSize: 15, fontWeight: 600 }}>
-                Secret &amp; Shannon Entropy Gate ({commit.shortSha})
-              </span>
-            </div>
+              <span>Secret &amp; Shannon Entropy Gate ({commit.shortSha})</span>
+            </h1>
             <div style={{ fontSize: 12, color: 'var(--hg-text-secondary)', marginTop: 4 }}>
               Runs deterministic rule + Shannon entropy scanning locally with zero network egress.
               Shared with <span className="mono">hypergit secret-check</span> and MCP{' '}
@@ -79,9 +81,9 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
 
         <div className="hg-two-col">
           <div className="hg-card">
-            <div className="hg-pane-title" style={{ marginBottom: 10 }}>
+            <h2 className="hg-pane-title" style={{ marginBottom: 10 }}>
               Revision Findings ({commitReport.findings.length})
-            </div>
+            </h2>
             {commitReport.findings.length === 0 ? (
               <div
                 style={{
@@ -142,7 +144,7 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
                 marginBottom: 10
               }}
             >
-              <span className="hg-pane-title">Interactive Secret Probe</span>
+              <h2 className="hg-pane-title">Interactive Secret Probe</h2>
               <button
                 type="button"
                 className="hg-pill-btn"
@@ -152,7 +154,11 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
                 Test Sample Key
               </button>
             </div>
+            <label htmlFor={probeTextareaId} className="hg-sr-only">
+              Code or configuration snippet to scan for secrets
+            </label>
             <textarea
+              id={probeTextareaId}
               rows={5}
               value={probeInput}
               onChange={(e) => setProbeInput(e.target.value)}
@@ -167,7 +173,7 @@ export function SecretCheckView({ commit, onRunCliSecretCheck }: SecretCheckView
                 outline: 'none'
               }}
             />
-            <div style={{ marginTop: 10 }}>
+            <div role="status" aria-live="polite" style={{ marginTop: 10 }}>
               {probeReport.findings.length === 0 ? (
                 <div className="mono" style={{ fontSize: 11.5, color: 'var(--hg-emerald)' }}>
                   ✓ Probe clean ({probeReport.scannedLines} lines checked)

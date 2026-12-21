@@ -123,12 +123,13 @@ export function McpConsoleView({
           style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 }}
         >
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <h1
+              className="hg-view-title"
+              style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+            >
               <McpIcon size={16} />
-              <span style={{ fontSize: 15, fontWeight: 600 }}>
-                Agent &amp; MCP Native Parity Console
-              </span>
-            </div>
+              <span>Agent &amp; MCP Native Parity Console</span>
+            </h1>
             <div style={{ fontSize: 12, color: 'var(--hg-text-secondary)', marginTop: 4 }}>
               Every Git action executes through the shared HyperGit engine—identical across the
               Web UI, Node CLI, and stdio MCP server for{' '}
@@ -147,9 +148,9 @@ export function McpConsoleView({
 
         <div className="hg-two-col">
           <div className="hg-card">
-            <div className="hg-pane-title" style={{ marginBottom: 10 }}>
+            <h2 className="hg-pane-title" style={{ marginBottom: 10 }}>
               5 Native Git Actions
-            </div>
+            </h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {ACTION_CATALOG.map((item) => {
                 const active = item.id === selectedAction;
@@ -192,6 +193,7 @@ export function McpConsoleView({
           </div>
 
           <div className="hg-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <h2 className="hg-sr-only">Tool Output and Agent Configuration</h2>
             <div
               style={{
                 display: 'flex',
