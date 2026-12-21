@@ -75,6 +75,15 @@ Start the native MCP stdio server (for `opencode`, `REA`, or `Gemini CLI`):
 node dist-cli/mcp/server.js --demo
 ```
 
+### MCP Stdio Contract
+
+`hypergit`, `devstack-box`, and `super-cli` share one zero-dependency MCP stdio contract:
+
+- **Protocol version:** `2025-03-26` advertised in `initialize`.
+- **Framing & ordering:** Newline-delimited JSON-RPC 2.0 over `stdin`/`stdout`, processed sequentially with `for await (const line of rl)` so replies never arrive out of order. Diagnostics go strictly to `stderr`.
+- **Validation & standard methods:** Invalid JSON returns `-32700`, non-object or non-`2.0` frames return `-32600`, notifications without `id` return `null` (no stdout frame), `ping` returns `{}`, and unknown methods return `-32601`.
+- **Pure handler:** `mcp/server.ts` exports `handleMcpMessage` for direct `node --test` conformance testing alongside `structuredContent` tool responses.
+
 Or connect the web workbench to a local repository via the `Connect Git` button (GitHub Live, local `.git` folder picker, or local CLI bridge):
 
 ```bash

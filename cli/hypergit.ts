@@ -450,7 +450,7 @@ async function main(): Promise<void> {
   const emitJson = argv.includes('--json');
 
   if (subcommand === 'mcp') {
-    startMcpServer({ repoPath, demo });
+    await startMcpServer({ repoPath, demo });
     return;
   }
 

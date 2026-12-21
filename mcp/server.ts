@@ -17,18 +17,26 @@ import { createMcpLifecycle } from '../cli/lifecycle.js';
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 
+export type JsonRpcId = string | number | null;
+
 export interface JsonRpcRequest {
   jsonrpc: '2.0';
-  id?: string | number | null;
+  id?: JsonRpcId;
   method: string;
   params?: Record<string, unknown>;
 }
 
+export interface JsonRpcError {
+  code: number;
+  message: string;
+  data?: unknown;
+}
+
 export interface JsonRpcResponse {
   jsonrpc: '2.0';
-  id: string | number | null;
+  id: JsonRpcId;
   result?: unknown;
-  error?: { code: number; message: string };
+  error?: JsonRpcError;
 }
 
 export interface StartMcpServerOptions {
@@ -42,10 +50,30 @@ export interface StartMcpServerOptions {
   registerSignals?: boolean;
 }
 
+export interface McpServerDefaults {
+  repoPath?: string;
+  demo?: boolean;
+  snapshotLoader?: SnapshotLoader;
+  sendNotification?: (msg: unknown) => void;
+}
+
+export interface McpHandlerContext {
+  defaults?: Pick<McpServerDefaults, 'repoPath' | 'demo'>;
+  snapshotLoader?: SnapshotLoader;
+  signal?: AbortSignal;
+  onProgress?: (
+    progressToken: string | number,
+    progress: number,
+    total: number,
+    message: string
+  ) => void;
+}
+
 const COMMON_REPO_PROPERTIES = {
   repoPath: { type: 'string', description: 'Optional local path to a Git repository.' },
   demo: { type: 'boolean', description: 'Use built-in superhypersource/hypergit demo dataset.' }
 };
+
 export const MCP_TOOL_DEFINITIONS = [
   {
     name: 'hypergit_inspect_repo',
@@ -201,11 +229,19 @@ function isWriteAction(action: HyperActionName): action is HyperWriteActionName 
   return WRITE_ACTIONS.has(action);
 }
 
-function requestKey(id: string | number | null): string {
+function isValidRequestId(value: unknown): value is JsonRpcId {
+  return (
+    value === null ||
+    typeof value === 'string' ||
+    (typeof value === 'number' && Number.isFinite(value))
+  );
+}
+
+function requestKey(id: JsonRpcId): string {
   return JSON.stringify(id);
 }
 
-function makeToolError(id: string | number | null, message: string, structuredContent?: unknown): JsonRpcResponse {
+function makeToolError(id: JsonRpcId, message: string, structuredContent?: unknown): JsonRpcResponse {
   return {
     jsonrpc: '2.0',
     id,
@@ -281,13 +317,6 @@ function validateWriteToolArgs(
   };
 }
 
-export interface McpServerDefaults {
-  repoPath?: string;
-  demo?: boolean;
-  snapshotLoader?: SnapshotLoader;
-  sendNotification?: (msg: unknown) => void;
-}
-
 export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
   const snapshotLoader = defaults.snapshotLoader ?? createSnapshotLoader();
   const activeRequests = new Map<string, AbortController>();
@@ -299,8 +328,34 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
     activeRequests.clear();
   }
 
-  async function handleRequest(req: JsonRpcRequest): Promise<JsonRpcResponse | null> {
-    if (typeof req !== 'object' || req === null || Array.isArray(req)) {
+  function registerController(id: JsonRpcId): { key: string; controller: AbortController } {
+    const key = requestKey(id);
+    const existing = activeRequests.get(key);
+    if (existing) {
+      return { key, controller: existing };
+    }
+    const controller = new AbortController();
+    activeRequests.set(key, controller);
+    return { key, controller };
+  }
+
+  function cancelRequest(targetId: unknown, reason?: unknown): void {
+    if (targetId !== undefined && isValidRequestId(targetId)) {
+      const key = requestKey(targetId);
+      const controller = activeRequests.get(key);
+      if (controller) {
+        const abortReason = typeof reason === 'string' ? reason : 'Request cancelled';
+        controller.abort(abortReason);
+        activeRequests.delete(key);
+      }
+    }
+  }
+
+  async function handleRequest(
+    raw: unknown,
+    externalSignal?: AbortSignal
+  ): Promise<JsonRpcResponse | null> {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
       return {
         jsonrpc: '2.0',
         id: null,
@@ -308,33 +363,37 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
       };
     }
 
+    const req = raw as Partial<JsonRpcRequest>;
+    const hasId = Object.prototype.hasOwnProperty.call(req, 'id');
+
     if (req.jsonrpc !== '2.0' || typeof req.method !== 'string') {
+      const id: JsonRpcId = hasId && isValidRequestId(req.id) ? req.id : null;
       return {
         jsonrpc: '2.0',
-        id: req.id ?? null,
+        id,
         error: { code: -32600, message: 'Invalid JSON-RPC 2.0 request' }
       };
     }
 
-    if (req.method === 'notifications/initialized') {
-      return null;
+    if (hasId && !isValidRequestId(req.id)) {
+      return {
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32600, message: 'Invalid JSON-RPC 2.0 request id' }
+      };
     }
 
     if (req.method === 'notifications/cancelled') {
-      const targetId = req.params?.requestId;
-      if (targetId !== undefined) {
-        const key = requestKey(targetId as string | number | null);
-        const controller = activeRequests.get(key);
-        if (controller) {
-          const reason = typeof req.params?.reason === 'string' ? req.params.reason : 'Request cancelled';
-          controller.abort(reason);
-          activeRequests.delete(key);
-        }
-      }
+      cancelRequest(req.params?.requestId, req.params?.reason);
       return null;
     }
 
-    const requestId = req.id ?? null;
+    // Notifications omit id and expect no response frame.
+    if (!hasId) {
+      return null;
+    }
+
+    const requestId: JsonRpcId = req.id ?? null;
 
     if (req.method === 'initialize') {
       return {
@@ -370,8 +429,16 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
     }
 
     if (req.method === 'tools/call') {
-      const toolName = String(req.params?.name ?? '');
-      const toolArgs = (req.params?.arguments ?? {}) as Record<string, unknown>;
+      const paramsObj =
+        typeof req.params === 'object' && req.params !== null && !Array.isArray(req.params)
+          ? req.params
+          : {};
+      const toolName = String(paramsObj.name ?? '');
+      const rawArgs = paramsObj.arguments;
+      const toolArgs =
+        typeof rawArgs === 'object' && rawArgs !== null && !Array.isArray(rawArgs)
+          ? (rawArgs as Record<string, unknown>)
+          : {};
       const action = TOOL_TO_ACTION[toolName];
 
       if (!action) {
@@ -386,10 +453,10 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
       const demo = typeof toolArgs.demo === 'boolean' ? toolArgs.demo : Boolean(defaults.demo);
 
       const meta =
-        typeof req.params?._meta === 'object' &&
-        req.params._meta !== null &&
-        !Array.isArray(req.params._meta)
-          ? (req.params._meta as Record<string, unknown>)
+        typeof paramsObj._meta === 'object' &&
+        paramsObj._meta !== null &&
+        !Array.isArray(paramsObj._meta)
+          ? (paramsObj._meta as Record<string, unknown>)
           : undefined;
       const rawToken = meta?.progressToken;
       const progressToken =
@@ -397,12 +464,13 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
           ? rawToken
           : undefined;
 
-      const key = requestKey(requestId);
-      const controller = new AbortController();
-      activeRequests.set(key, controller);
+      const { key, controller } = registerController(requestId);
+      const effectiveSignal = externalSignal
+        ? AbortSignal.any([controller.signal, externalSignal])
+        : controller.signal;
 
       const emitProgress = (progress: number, total: number, message: string): void => {
-        if (progressToken === undefined || controller.signal.aborted || !defaults.sendNotification) return;
+        if (progressToken === undefined || effectiveSignal.aborted || !defaults.sendNotification) return;
         defaults.sendNotification({
           jsonrpc: '2.0',
           method: 'notifications/progress',
@@ -477,14 +545,14 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
           rev: params.rev,
           limit: params.limit,
           runChecks: action === 'pr_review',
-          signal: controller.signal
+          signal: effectiveSignal
         });
-        if (controller.signal.aborted) {
+        if (effectiveSignal.aborted) {
           return null;
         }
         emitProgress(1, 2, `Executing ${toolName}`);
         const result = executeHyperAction(snapshot, action, params);
-        if (controller.signal.aborted) {
+        if (effectiveSignal.aborted) {
           return null;
         }
 
@@ -513,7 +581,7 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
           }
         };
       } catch (err: unknown) {
-        if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        if (effectiveSignal.aborted || (err instanceof Error && err.name === 'AbortError')) {
           return null;
         }
         return {
@@ -526,34 +594,74 @@ export function createMcpRequestHandler(defaults: McpServerDefaults = {}) {
       }
     }
 
-    if (req.id !== undefined) {
-      return {
-        jsonrpc: '2.0',
-        id: req.id,
-        error: { code: -32601, message: `Method not found: ${req.method}` }
-      };
-    }
-
-    return null;
+    return {
+      jsonrpc: '2.0',
+      id: requestId,
+      error: { code: -32601, message: `Method not found: ${req.method}` }
+    };
   }
 
-  return { handleRequest, snapshotLoader, abortAll };
+  return { handleRequest, snapshotLoader, abortAll, registerController, cancelRequest };
+}
+
+/**
+ * Pure JSON-RPC 2.0 MCP message handler for hypergit.
+ */
+export async function handleMcpMessage(
+  raw: unknown,
+  context: McpHandlerContext = {}
+): Promise<JsonRpcResponse | null> {
+  const { handleRequest } = createMcpRequestHandler({
+    repoPath: context.defaults?.repoPath,
+    demo: context.defaults?.demo,
+    snapshotLoader: context.snapshotLoader,
+    sendNotification: context.onProgress
+      ? (msg) => {
+          const notification = msg as {
+            method?: string;
+            params?: {
+              progressToken?: string | number;
+              progress?: number;
+              total?: number;
+              message?: string;
+            };
+          };
+          if (
+            notification.method === 'notifications/progress' &&
+            notification.params?.progressToken !== undefined
+          ) {
+            context.onProgress?.(
+              notification.params.progressToken,
+              notification.params.progress ?? 0,
+              notification.params.total ?? 0,
+              notification.params.message ?? ''
+            );
+          }
+        }
+      : undefined
+  });
+
+  return handleRequest(raw, context.signal);
 }
 
 function sendMessage(output: Writable, msg: unknown): void {
   output.write(`${JSON.stringify(msg)}\n`);
 }
 
+/**
+ * Starts the newline-delimited JSON-RPC 2.0 MCP stdio server.
+ * Diagnostics must go to stderr so stdout remains strictly JSON-RPC frames.
+ */
 export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<void> {
   const input = defaults.input ?? process.stdin;
   const output = defaults.output ?? process.stdout;
   const stderr = defaults.stderr ?? process.stderr;
-  const { handleRequest, abortAll } = createMcpRequestHandler({
+  const { handleRequest, abortAll, registerController, cancelRequest } = createMcpRequestHandler({
     ...defaults,
     sendNotification: (msg) => sendMessage(output, msg)
   });
   const rl = createInterface({ input, crlfDelay: Infinity });
-  const pendingTasks = new Set<Promise<void>>();
+  let dispatchChain: Promise<void> = Promise.resolve();
 
   const lifecycle = createMcpLifecycle({
     serviceName: 'hypergit-mcp',
@@ -561,9 +669,7 @@ export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<vo
     stderr,
     shutdownTimeoutMs: defaults.shutdownTimeoutMs,
     waitForDrain: async () => {
-      if (pendingTasks.size > 0) {
-        await Promise.allSettled([...pendingTasks]);
-      }
+      await dispatchChain;
     },
     onForceShutdown: () => {
       abortAll('Shutdown deadline reached');
@@ -580,34 +686,57 @@ export function startMcpServer(defaults: StartMcpServerOptions = {}): Promise<vo
     const trimmed = line.trim();
     if (!trimmed) return;
 
-    let req: JsonRpcRequest;
+    let parsed: unknown;
     try {
-      req = JSON.parse(trimmed) as JsonRpcRequest;
+      parsed = JSON.parse(trimmed);
     } catch {
-      sendMessage(output, {
-        jsonrpc: '2.0',
-        id: null,
-        error: { code: -32700, message: 'Parse error: invalid JSON-RPC payload' }
+      dispatchChain = dispatchChain.then(() => {
+        sendMessage(output, {
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32700, message: 'Parse error: invalid JSON-RPC payload' }
+        });
       });
       return;
     }
 
-    const task = handleRequest(req).then((response) => {
+    // Handle cancellation notifications immediately so in-flight requests can be aborted.
+    let preRegisteredController: AbortController | undefined;
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+      const req = parsed as Partial<JsonRpcRequest>;
+      const hasId = Object.prototype.hasOwnProperty.call(req, 'id');
+      if (req.jsonrpc === '2.0' && req.method === 'notifications/cancelled' && !hasId) {
+        cancelRequest(req.params?.requestId, req.params?.reason);
+        return;
+      }
+      if (req.jsonrpc === '2.0' && req.method === 'tools/call' && hasId && isValidRequestId(req.id)) {
+        preRegisteredController = registerController(req.id ?? null).controller;
+      }
+    }
+
+    dispatchChain = dispatchChain.then(async () => {
+      let response: JsonRpcResponse | null;
+      try {
+        response = await handleRequest(parsed, preRegisteredController?.signal);
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        response = {
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32603, message }
+        };
+      }
+
       if (response !== null) {
         sendMessage(output, response);
       }
-    });
-
-    pendingTasks.add(task);
-    void task.finally(() => {
-      pendingTasks.delete(task);
     });
   });
 
   return new Promise<void>((resolveDone) => {
     rl.once('close', () => {
       lifecycle.detachSignals();
-      void Promise.allSettled([...pendingTasks]).then(() => {
+      void dispatchChain.finally(() => {
         abortAll('Transport closed');
         resolveDone();
       });
@@ -622,5 +751,9 @@ if (isDirectEntry) {
   const demo = process.argv.includes('--demo');
   const repoIdx = process.argv.indexOf('--repo');
   const repoPath = repoIdx !== -1 ? process.argv[repoIdx + 1] : undefined;
-  startMcpServer({ demo, repoPath });
+  void startMcpServer({ demo, repoPath }).catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`hypergit-mcp error: ${message}\n`);
+    process.exitCode = 1;
+  });
 }
