@@ -3,7 +3,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { executeHyperAction } from '../src/core/engine.js';
+import { executeHyperAction, isHyperActionName } from '../src/core/engine.js';
 import type {
   ActionParams,
   BranchOperation,
@@ -30,6 +30,8 @@ const DEFAULT_ALLOWED_BRIDGE_ORIGINS = [
   'http://localhost:4173',
   'http://127.0.0.1:4173'
 ];
+
+export const MAX_ACTION_BODY_BYTES = DEFAULT_MAX_BODY_BYTES;
 
 function printHelp(): void {
   process.stdout.write(`hypergit — superhypersource Hyper Open-Source Git CLI & MCP Server (AGPLv3)
@@ -129,7 +131,6 @@ function extractPositionalArgs(args: string[], valueFlags: Set<string> = VALUE_F
   }
   return positionals;
 }
-
 function getFlagValues(args: string[], flag: string): string[] {
   const values: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -269,7 +270,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
           res.end(payload);
         })
         .catch((err: unknown) => {
-          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ error: (err as Error).message }));
         });
       return;
@@ -279,12 +280,32 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
       void (async () => {
         try {
           const body = await readLimitedBody(req, maxBodyBytes);
-          const parsed = JSON.parse(body || '{}') as {
-            action?: HyperActionName;
-            params?: ActionParams;
-          };
-          const action = parsed.action ?? 'inspect_repo';
-          const params = parsed.params ?? {};
+          const parsed: unknown = JSON.parse(body || '{}');
+          if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ error: 'Request body must be a JSON object' }));
+            return;
+          }
+          const payload = parsed as { action?: unknown; params?: unknown };
+          const action: HyperActionName =
+            payload.action === undefined
+              ? 'inspect_repo'
+              : isHyperActionName(payload.action)
+                ? payload.action
+                : (() => {
+                    throw new Error(`Unknown action: ${String(payload.action)}`);
+                  })();
+
+          if (
+            payload.params !== undefined &&
+            (typeof payload.params !== 'object' || payload.params === null || Array.isArray(payload.params))
+          ) {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ error: 'params must be a JSON object' }));
+            return;
+          }
+
+          const params: ActionParams = (payload.params as ActionParams | undefined) ?? {};
 
           if (
             action === 'stage' ||
@@ -335,7 +356,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}): Server {
       return;
     }
 
-    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ error: 'Not found' }));
   });
 }

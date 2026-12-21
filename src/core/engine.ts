@@ -799,6 +799,22 @@ export function renderTuiOutput(
   ].join('\n');
 }
 
+export const VALID_HYPER_ACTIONS: readonly HyperActionName[] = [
+  'inspect_repo',
+  'visual_diff',
+  'branch_graph',
+  'pr_review',
+  'secret_check',
+  'stage',
+  'unstage',
+  'commit',
+  'branch'
+] as const;
+
+export function isHyperActionName(value: unknown): value is HyperActionName {
+  return typeof value === 'string' && (VALID_HYPER_ACTIONS as readonly string[]).includes(value);
+}
+
 export function executeHyperAction(
   repo: RepoSnapshot,
   action: HyperActionName,
@@ -972,6 +988,10 @@ export function executeHyperAction(
         } satisfies BranchActionResult;
       }
       break;
+    }
+    default: {
+      const exhaustiveCheck: never = action;
+      throw new Error(`Unsupported hypergit action: ${String(exhaustiveCheck)}`);
     }
   }
 
