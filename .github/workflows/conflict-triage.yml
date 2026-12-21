@@ -5,7 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
+  schedule:
+    # Daily stale unapproved bot PR sweep at 06:30 UTC.
+    - cron: '30 6 * * *'
+  workflow_dispatch:
 
 concurrency:
   group: conflict-triage-${{ github.repository }}
@@ -13,11 +17,13 @@ concurrency:
 
 permissions:
   contents: read
-  pull-requests: write
-  issues: write
 
 jobs:
   triage:
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
     uses: superhypersource/.github/.github/workflows/reusable-conflict-triage.yml@main
     with:
       base-branch: 'main'
