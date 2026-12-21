@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { executeHyperAction } from '../core/engine';
 import type { HyperActionName, RepoSnapshot } from '../core/types';
+import { formatShortcutHint, type ShortcutMode } from '../hooks/useKeyboardShortcuts';
 import { CopyCodeBlock, formatCliCommand } from './CopyCodeBlock';
 import { TerminalIcon } from './Icons';
 
 interface TuiMirrorProps {
   repo: RepoSnapshot;
   selectedSha: string;
+  shortcutMode: ShortcutMode;
   onExitTui: () => void;
 }
 
@@ -18,9 +20,10 @@ const TUI_TABS: { key: string; action: HyperActionName; cmd: string }[] = [
   { key: '5', action: 'secret_check', cmd: ':secret' }
 ];
 
-export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
+export function TuiMirror({ repo, selectedSha, shortcutMode, onExitTui }: TuiMirrorProps) {
   const [action, setAction] = useState<HyperActionName>('branch_graph');
   const [promptInput, setPromptInput] = useState('');
+  const tuiShortcutHint = formatShortcutHint('t', shortcutMode);
   const [promptError, setPromptError] = useState<string | null>(null);
 
   const result = useMemo(
@@ -35,6 +38,8 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (shortcutMode === 'off') return;
+
       const target = e.target as HTMLElement | null;
       const isTyping =
         target &&
@@ -43,9 +48,19 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
-      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isTyping) return;
 
-      const matched = TUI_TABS.find((t) => t.key === e.key);
+      let matchedKey: string | undefined;
+      if (shortcutMode === 'single-key') {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        matchedKey = e.key;
+      } else {
+        if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey) return;
+        const digitMatch = /^Digit([1-5])$/.exec(e.code);
+        matchedKey = digitMatch ? digitMatch[1] : !e.code ? e.key : undefined;
+      }
+
+      const matched = matchedKey ? TUI_TABS.find((t) => t.key === matchedKey) : undefined;
       if (matched) {
         e.preventDefault();
         setAction(matched.action);
@@ -55,7 +70,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [shortcutMode]);
 
   const runPrompt = (e: React.FormEvent) => {
     e.preventDefault();
@@ -135,12 +150,15 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
         </div>
 
         <button type="button" className="hg-pill-btn" onClick={onExitTui}>
-          Return to Workbench (t)
+          {tuiShortcutHint ? `Return to Workbench (${tuiShortcutHint})` : 'Return to Workbench'}
         </button>
       </div>
 
       <pre
-        className="hg-pre-terminal"
+        className="hg-pre-terminal hg-scroll-region"
+        tabIndex={0}
+        role="region"
+        aria-label="TUI terminal output"
         style={{
           flex: 1,
           minHeight: 0,
@@ -186,7 +204,8 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
             hypergit&gt;
           </span>
           <input
-            className="mono"
+            className="hg-input hg-input-bare mono"
+            aria-label="TUI command prompt"
             value={promptInput}
             onChange={(e) => {
               setPromptInput(e.target.value);
@@ -196,9 +215,6 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
             style={{
               flex: 1,
               minWidth: 0,
-              background: 'transparent',
-              border: 'none',
-              outline: 'none',
               fontSize: 12
             }}
           />

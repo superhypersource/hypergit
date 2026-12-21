@@ -192,7 +192,8 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
-                className="mono"
+                className="hg-input mono"
+                aria-label="GitHub organization URL or repository slug"
                 value={ghInput}
                 onChange={(e) => setGhInput(e.target.value)}
                 placeholder="https://github.com/superhypersource or owner/repo"
@@ -204,10 +205,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   height: 34,
                   padding: '0 10px',
                   borderRadius: 6,
-                  background: 'var(--hg-bg-void)',
-                  border: '1px solid var(--hg-border-default)',
-                  fontSize: 12.5,
-                  outline: 'none'
+                  fontSize: 12.5
                 }}
               />
               <button
@@ -279,7 +277,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   <div style={{ display: 'flex', gap: 8 }}>
                     <input
                       type="password"
-                      className="mono"
+                      className="hg-input mono"
                       aria-label="Optional GitHub Personal Access Token"
                       value={ghToken}
                       onChange={(e) => setGhToken(e.target.value)}
@@ -294,10 +292,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                         height: 32,
                         padding: '0 10px',
                         borderRadius: 6,
-                        background: 'var(--hg-bg-void)',
-                        border: '1px solid var(--hg-border-default)',
-                        fontSize: 12,
-                        outline: 'none'
+                        fontSize: 12
                       }}
                     />
                     {ghToken && (
@@ -369,7 +364,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
             />
             <div style={{ display: 'flex', gap: 8 }}>
               <input
-                className="mono"
+                className="hg-input mono"
                 aria-label="Bridge URL"
                 value={bridgeUrl}
                 onChange={(e) => setBridgeUrl(e.target.value)}
@@ -381,10 +376,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   height: 34,
                   padding: '0 10px',
                   borderRadius: 6,
-                  background: 'var(--hg-bg-void)',
-                  border: '1px solid var(--hg-border-default)',
-                  fontSize: 12.5,
-                  outline: 'none'
+                  fontSize: 12.5
                 }}
               />
               <button
@@ -400,7 +392,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
             <div style={{ display: 'flex', gap: 8 }}>
               <input
                 type="password"
-                className="mono"
+                className="hg-input mono"
                 aria-label="Bridge Bearer Token"
                 value={bridgeToken}
                 onChange={(e) => setBridgeToken(e.target.value)}
@@ -415,10 +407,7 @@ export function ConnectGitModal({ open, onClose, onConnected }: ConnectGitModalP
                   height: 32,
                   padding: '0 10px',
                   borderRadius: 6,
-                  background: 'var(--hg-bg-void)',
-                  border: '1px solid var(--hg-border-default)',
-                  fontSize: 12,
-                  outline: 'none'
+                  fontSize: 12
                 }}
               />
               {bridgeToken && (

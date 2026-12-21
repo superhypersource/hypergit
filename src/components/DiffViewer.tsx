@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
 import { analyzeSecretRisk } from '../core/engine';
 import type { CommitNode, DiffFile, DiffHunk, DiffLine } from '../core/types';
+import { formatShortcutHint, type ShortcutMode } from '../hooks/useKeyboardShortcuts';
 import { DiffIcon, ShieldIcon } from './Icons';
 
 interface DiffViewerProps {
   commit: CommitNode;
   diffMode: 'split' | 'unified';
+  shortcutMode: ShortcutMode;
   onToggleDiffMode: () => void;
   selectedFile: string | null;
   onSelectFile: (path: string | null) => void;
@@ -59,6 +61,7 @@ function pairHunkLines(hunk: DiffHunk): SplitPair[] {
 export function DiffViewer({
   commit,
   diffMode,
+  shortcutMode,
   onToggleDiffMode,
   selectedFile,
   onSelectFile,
@@ -72,6 +75,7 @@ export function DiffViewer({
 }: DiffViewerProps) {
   const [filterQuery, setFilterQuery] = useState('');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const diffShortcutHint = formatShortcutHint('d', shortcutMode);
 
   const visibleFiles = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
@@ -104,7 +108,7 @@ export function DiffViewer({
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <input
             type="search"
-            className="hg-diff-filter-input"
+            className="hg-input hg-diff-filter-input"
             aria-label="Filter changed files"
             placeholder="Filter…"
             value={filterQuery}
@@ -114,10 +118,7 @@ export function DiffViewer({
               width: 118,
               padding: '0 8px',
               borderRadius: 4,
-              background: 'var(--hg-bg-void)',
-              border: '1px solid var(--hg-border-default)',
-              fontSize: 11.5,
-              outline: 'none'
+              fontSize: 11.5
             }}
           />
           <button
@@ -125,7 +126,11 @@ export function DiffViewer({
             className={`hg-pill-btn ${diffMode === 'split' ? 'active' : ''}`}
             style={{ height: 24, padding: '0 8px', fontSize: 11 }}
             onClick={onToggleDiffMode}
-            title="Toggle Split / Unified diff (d)"
+            title={
+              diffShortcutHint
+                ? `Toggle Split / Unified diff (${diffShortcutHint})`
+                : 'Toggle Split / Unified diff'
+            }
           >
             {diffMode === 'split' ? 'Split' : 'Unified'}
           </button>
@@ -345,11 +350,17 @@ export function DiffViewer({
                 {file.hunks.map((hunk, hIdx) => {
                   const useSplit =
                     diffMode === 'split' && file.status !== 'added' && file.status !== 'deleted';
+                  const hunkSuffix = file.hunks.length > 1 ? `, hunk ${hIdx + 1}` : '';
                   return (
                   <div key={`${file.path}-hunk-${hIdx}`}>
                     <div className="hg-hunk-bar">{hunk.header}</div>
                     {!useSplit ? (
-                      <div className="hg-diff-scroll">
+                      <div
+                        className="hg-diff-scroll hg-scroll-region"
+                        tabIndex={0}
+                        role="region"
+                        aria-label={`Unified diff for ${file.path}${hunkSuffix}`}
+                      >
                         <table className="hg-diff-table">
                           <tbody>
                             {hunk.lines.map((line, lIdx) => (
@@ -367,7 +378,12 @@ export function DiffViewer({
                       </div>
                     ) : (
                       <div className="hg-split-grid">
-                        <div className="hg-split-col">
+                        <div
+                          className="hg-split-col hg-scroll-region"
+                          tabIndex={0}
+                          role="region"
+                          aria-label={`Split diff left pane for ${file.path}${hunkSuffix}`}
+                        >
                           <table className="hg-diff-table">
                             <tbody>
                               {pairHunkLines(hunk).map((pair, pIdx) => (
@@ -385,7 +401,12 @@ export function DiffViewer({
                             </tbody>
                           </table>
                         </div>
-                        <div className="hg-split-col">
+                        <div
+                          className="hg-split-col hg-scroll-region"
+                          tabIndex={0}
+                          role="region"
+                          aria-label={`Split diff right pane for ${file.path}${hunkSuffix}`}
+                        >
                           <table className="hg-diff-table">
                             <tbody>
                               {pairHunkLines(hunk).map((pair, pIdx) => (
