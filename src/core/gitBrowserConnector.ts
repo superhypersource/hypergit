@@ -1108,12 +1108,36 @@ export async function readDirectoryPickerGitEntries(
   return out;
 }
 
+interface BridgeConnection {
+  url: string;
+  bearerToken: string | null;
+  headerToken: string | null;
+}
+
+const activeBridgeConnections = new Map<string, BridgeConnection>();
+
+function normalizeBridgeSnapshot(snapshot: RepoSnapshot, bridgeUrl: string): RepoSnapshot {
+  return {
+    ...snapshot,
+    id: `bridge:${snapshot.fullName}`,
+    bridgeUrl
+  };
+}
+
+export function getBridgeConnectionUrl(repoId: string): string | undefined {
+  return activeBridgeConnections.get(repoId)?.url;
+}
+
+export function hasBridgeConnection(repoId: string): boolean {
+  return activeBridgeConnections.has(repoId);
+}
+
 export async function connectLocalBridge(
   bridgeUrl: string,
-  token?: string
+  bearerToken?: string
 ): Promise<RepoSnapshot> {
   const cleanUrl = bridgeUrl.trim().replace(/\/+$/, '');
-  const trimmedToken = token?.trim();
+  const trimmedToken = bearerToken?.trim() || null;
   const headers: Record<string, string> = {};
   if (trimmedToken) {
     headers.Authorization = `Bearer ${trimmedToken}`;
@@ -1130,9 +1154,123 @@ export async function connectLocalBridge(
     }
     throw new Error(`hypergit bridge returned HTTP ${res.status}`);
   }
+  const headerToken = res.headers?.get?.('X-Hypergit-Token') ?? null;
   const snapshot = (await res.json()) as RepoSnapshot;
-  return {
-    ...snapshot,
-    id: `bridge:${snapshot.fullName}`
+  const normalized = normalizeBridgeSnapshot(snapshot, cleanUrl);
+  activeBridgeConnections.set(normalized.id, {
+    url: cleanUrl,
+    bearerToken: trimmedToken,
+    headerToken
+  });
+  return normalized;
+}
+
+export async function refreshLocalBridge(repoId: string): Promise<RepoSnapshot> {
+  const conn = activeBridgeConnections.get(repoId);
+  if (!conn) {
+    throw new Error('No active local bridge connection for this repository.');
+  }
+  const headers: Record<string, string> = {};
+  if (conn.bearerToken) {
+    headers.Authorization = `Bearer ${conn.bearerToken}`;
+  }
+  if (conn.headerToken) {
+    headers['X-Hypergit-Token'] = conn.headerToken;
+  }
+  const res = await fetchWithResilience(`${conn.url}/api/snapshot?fresh=1`, { headers });
+  if (!res.ok) {
+    throw new Error(`hypergit bridge returned HTTP ${res.status}`);
+  }
+  const nextHeaderToken = res.headers?.get?.('X-Hypergit-Token') ?? conn.headerToken;
+  const snapshot = (await res.json()) as RepoSnapshot;
+  const normalized = normalizeBridgeSnapshot(snapshot, conn.url);
+  activeBridgeConnections.set(normalized.id, {
+    url: conn.url,
+    bearerToken: conn.bearerToken,
+    headerToken: nextHeaderToken
+  });
+  return normalized;
+}
+
+async function postBridgeMutation<T extends { snapshot: RepoSnapshot }>(
+  repoId: string,
+  endpoint: string,
+  payload: Record<string, unknown>
+): Promise<T> {
+  const conn = activeBridgeConnections.get(repoId);
+  if (!conn) {
+    throw new Error('Write actions require a live local bridge connection.');
+  }
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json'
   };
+  if (conn.bearerToken) {
+    headers.Authorization = `Bearer ${conn.bearerToken}`;
+  }
+  if (conn.headerToken) {
+    headers['X-Hypergit-Token'] = conn.headerToken;
+  }
+  const res = await fetch(`${conn.url}${endpoint}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload)
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<T> & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error ?? `hypergit bridge returned HTTP ${res.status}`);
+  }
+  if (!data.snapshot) {
+    throw new Error('hypergit bridge response did not include an updated snapshot.');
+  }
+  const normalized = normalizeBridgeSnapshot(data.snapshot, conn.url);
+  activeBridgeConnections.set(normalized.id, conn);
+  return {
+    ...(data as T),
+    snapshot: normalized
+  };
+}
+
+export async function bridgeStageFiles(
+  repoId: string,
+  payload: { paths?: string[]; all?: boolean }
+): Promise<RepoSnapshot> {
+  const res = await postBridgeMutation<{ ok: boolean; snapshot: RepoSnapshot }>(
+    repoId,
+    '/api/stage',
+    payload
+  );
+  return res.snapshot;
+}
+
+export async function bridgeUnstageFiles(
+  repoId: string,
+  payload: { paths?: string[]; all?: boolean }
+): Promise<RepoSnapshot> {
+  const res = await postBridgeMutation<{ ok: boolean; snapshot: RepoSnapshot }>(
+    repoId,
+    '/api/unstage',
+    payload
+  );
+  return res.snapshot;
+}
+
+export async function bridgeDiscardFile(repoId: string, filePath: string): Promise<RepoSnapshot> {
+  const res = await postBridgeMutation<{ ok: boolean; snapshot: RepoSnapshot }>(
+    repoId,
+    '/api/discard',
+    { path: filePath }
+  );
+  return res.snapshot;
+}
+
+export async function bridgeCommitChanges(
+  repoId: string,
+  payload: { subject: string; body?: string; amend?: boolean }
+): Promise<{ snapshot: RepoSnapshot; sha?: string; shortSha?: string }> {
+  return postBridgeMutation<{
+    ok: boolean;
+    snapshot: RepoSnapshot;
+    sha?: string;
+    shortSha?: string;
+  }>(repoId, '/api/commit', payload);
 }
