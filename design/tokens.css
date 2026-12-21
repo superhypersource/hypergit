@@ -34,6 +34,8 @@
 
   --hg-font-sans: 'Inter', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --hg-font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --shs-typography-font-size-xs: 12px;
+  --hg-font-size-xs: var(--shs-typography-font-size-xs);
 
   --hg-radius-xs: 3px;
   --hg-radius-sm: 5px;

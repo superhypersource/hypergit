@@ -123,7 +123,7 @@ export function TuiMirror({ repo, selectedSha, onExitTui }: TuiMirrorProps) {
               key={tab.action}
               type="button"
               className={`hg-pill-btn ${action === tab.action ? 'active' : ''}`}
-              style={{ height: 24, fontSize: 11 }}
+              style={{ height: 24, fontSize: 'var(--hg-font-size-xs)' }}
               onClick={() => {
                 setAction(tab.action);
                 setPromptError(null);
