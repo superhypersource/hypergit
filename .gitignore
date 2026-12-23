@@ -3,6 +3,8 @@ node_modules/
 dist/
 dist-cli/
 coverage/
+playwright-report/
+test-results/
 *.tsbuildinfo
 
 # Phase 2 Rust native artifacts

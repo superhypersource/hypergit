@@ -349,7 +349,12 @@ export function DiffViewer({
                   <div key={`${file.path}-hunk-${hIdx}`}>
                     <div className="hg-hunk-bar">{hunk.header}</div>
                     {!useSplit ? (
-                      <div className="hg-diff-scroll">
+                      <div
+                        className="hg-diff-scroll"
+                        tabIndex={0}
+                        role="region"
+                        aria-label={`Unified diff for ${file.path}`}
+                      >
                         <table className="hg-diff-table">
                           <tbody>
                             {hunk.lines.map((line, lIdx) => (
@@ -367,7 +372,12 @@ export function DiffViewer({
                       </div>
                     ) : (
                       <div className="hg-split-grid">
-                        <div className="hg-split-col">
+                        <div
+                          className="hg-split-col"
+                          tabIndex={0}
+                          role="region"
+                          aria-label={`Previous version diff for ${file.path}`}
+                        >
                           <table className="hg-diff-table">
                             <tbody>
                               {pairHunkLines(hunk).map((pair, pIdx) => (
@@ -385,7 +395,12 @@ export function DiffViewer({
                             </tbody>
                           </table>
                         </div>
-                        <div className="hg-split-col">
+                        <div
+                          className="hg-split-col"
+                          tabIndex={0}
+                          role="region"
+                          aria-label={`Updated version diff for ${file.path}`}
+                        >
                           <table className="hg-diff-table">
                             <tbody>
                               {pairHunkLines(hunk).map((pair, pIdx) => (
